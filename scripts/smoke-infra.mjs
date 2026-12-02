@@ -5,7 +5,7 @@
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 
-export async function smokeInfra({ page, check, open, out }) {
+export async function smokeInfra({ page, check, open, out, unzip }) {
   const statusText = () => page.textContent('#status');
   const paintState = () => page.evaluate(() => { const p = window.modelPainter.paint; return Array.from(p.faceMaterial).join('') + '|' + Array.from(p.codes.entries()).sort((a, b) => a[0] - b[0]).join('|'); });
 
@@ -132,6 +132,88 @@ export async function smokeInfra({ page, check, open, out }) {
     for (const id of ['#look-thin', '#look-layers', '#look-smooth']) await page.uncheck(id);
     await page.selectOption('#look-finishes .look-finish:nth-child(2) select', '0');
     await page.click('#view-look');
+  }
+
+  // ---------- recipes: record on one cube, apply to a fresh one and to files ----------
+  {
+    // a stamp as the page's tools paint one: a disc in the middle of the view
+    const stampDisc = () => page.evaluate(() => {
+      const m = window.modelPainter, st = m.stage, p = m.paint, cam = st.camera;
+      const w = Math.round(st.width), h = Math.round(st.height);
+      const labels = new Int16Array(w * h).fill(-1);
+      const r = Math.min(w, h) / 8;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if ((x - w / 2) ** 2 + (y - h / 2) ** 2 < r * r) labels[y * w + x] = 3;
+      const v = cam.position.clone();
+      const ids = new Map();
+      const view = {
+        project: (x, y, z) => { v.set(x, y, z).project(cam); return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h]; },
+        visible: (f, x, y) => {
+          const k = Math.floor(y) * w + Math.floor(x);
+          if (!ids.has(k)) ids.set(k, m.picker.faceAt(cam, Math.floor(x), Math.floor(y), w, h));
+          const g = ids.get(k);
+          return g === f || (g >= 0 && p.touches(f, g));
+        },
+      };
+      p.snapshot();
+      return p.paintLabels({ labels, width: w, height: h }, view, [...Array(p.count).keys()]);
+    });
+    const state = () => page.evaluate(() => {
+      const p = window.modelPainter.paint;
+      return { faces: Array.from(p.faceMaterial).join(''), codes: p.codes.size, count: p.count, palette: window.modelPainter.palette.length, shown: window.modelPainter.shown };
+    });
+    await open(['cube.obj', 'cube.mtl', 'quarters.png']);
+    await page.click('button[data-tab="paint"]');
+    await page.click('#recipe-record');
+    check((await page.textContent('#recipe-record')) === 'Stop and save…', 'Record starts a recipe');
+    await page.evaluate(() => {
+      const m = window.modelPainter, p = m.paint;
+      p.snapshot(); p.fillAll(1);
+      const at = p.nearest(0, 0, 40);
+      p.snapshot(); p.bucket(at.face, at.weights, 2, { mode: 'flat', angle: 30 });
+      p.snapshot(); p.brush({ x: 20, y: -20, z: 0 }, 2, 0);
+    });
+    const stamped = await stampDisc();
+    await page.click('button[data-tab="finish"]');
+    await page.click('#finish-run');
+    await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+    const recorded = await page.textContent('#recipe-info');
+    check(stamped > 0 && /Recording: 5 steps/.test(recorded), `the fills, a brush stroke, a stamp and making it watertight are recorded: ${recorded}`);
+    const first = await state();
+    await page.click('#recipe-record');
+    await page.waitForSelector('#recipe-name-dialog');
+    await page.fill('#recipe-name', 'Smoke recipe');
+    await page.click('#recipe-name-ok');
+    await page.waitForFunction(() => /Kept the recipe/.test(document.getElementById('recipe-info').textContent));
+    check(/Smoke recipe: 4 steps/.test(await page.textContent('#recipe-info')), `it is kept by name: ${await page.textContent('#recipe-info')}`);
+
+    // the same cube again, as it came, and the recipe applied to it
+    await open(['cube.obj', 'cube.mtl', 'quarters.png']);
+    await page.click('#recipes');
+    await page.waitForSelector('#recipes-dialog .recipe');
+    const listed = await page.textContent('#recipes-dialog .recipe');
+    check(/Smoke recipe/.test(listed) && /not done again/.test(listed), `Recipes lists it, with the brush marked as not done again: ${listed.replace(/\s+/g, ' ').slice(0, 160)}`);
+    await page.click('#recipes-dialog .recipe-apply');
+    await page.waitForFunction(() => /steps? done|couldn't be applied/.test(document.getElementById('recipe-info').textContent), null, { timeout: 120000 });
+    const said = await page.textContent('#recipe-info');
+    const again = await state();
+    const sameFaces = [...again.faces].filter((c, i) => c === first.faces[i]).length;
+    check(/4 steps done/.test(said) && again.shown === 'finished' && again.count === first.count && again.palette === first.palette, `applied to a fresh cube: ${said}`);
+    check(sameFaces >= again.count * 0.97 && Math.abs(again.codes - first.codes) <= Math.max(3, first.codes * 0.25), `and it is painted as the first, brush aside: ${sameFaces} of ${again.count} triangles the same colour, ${again.codes} split (first ${first.codes})`);
+
+    // to files: each painted and its 3MF downloaded
+    await page.click('#recipes');
+    await page.waitForSelector('#recipes-dialog .recipe-batch');
+    const chooser = page.waitForEvent('filechooser');
+    await page.click('#recipes-dialog .recipe-batch');
+    const fc = await chooser;
+    const download = page.waitForEvent('download', { timeout: 120000 });
+    await fc.setFiles(['cube.obj', 'cube.mtl', 'quarters.png'].map((f) => join(out, f)));
+    const d = await download;
+    await d.saveAs(join(out, 'recipe-batch.3mf'));
+    const xml = unzip(readFileSync(join(out, 'recipe-batch.3mf'))).get('3D/3dmodel.model').toString();
+    await page.waitForFunction(() => /applied to/.test(document.getElementById('recipe-info').textContent), null, { timeout: 120000 });
+    check(d.suggestedFilename() === 'cube.3mf' && /paint_color="/.test(xml) && /applied to 1 model/.test(await page.textContent('#recipe-info')), `applied to files: ${d.suggestedFilename()}, ${await page.textContent('#recipe-info')}`);
+    await page.click('button[data-tab="paint"]');
   }
 
   // ---------- the brush on a bigger model: a sphere of about 200,000 triangles ----------

@@ -122,10 +122,26 @@ function changeBytes(c: Change | null): number {
 interface Stats { areas: Float64Array; leaves: number; painted: number }
 const STAT_STATES = 64;
 
+/**
+ * A change made to the paint, as `PaintModel.observe` hears of it (a recipe
+ * being recorded keeps them): what was done, not the paint it made.
+ */
+export type PaintOp =
+  | { kind: 'palette'; colours: RGB[]; names: string[] }
+  | { kind: 'remap'; map: number[] }
+  | { kind: 'fill-all'; colour: number }
+  | { kind: 'fill'; face: number; weights: [number, number, number]; colour: number; rule: FillRule }
+  | { kind: 'stamp'; image: LabelImage }
+  | { kind: 'brush'; colour: number }
+  | { kind: 'other'; label: string };
+
 const stateOf = (m: number) => m + 1;
 const colourOf = (s: number) => Math.max(0, s - 1);
 
 export class PaintModel {
+  /** told of each change made to any model's paint (by an undoable step), when set */
+  static observe: ((model: PaintModel, op: PaintOp) => void) | null = null;
+  private tell(op: PaintOp) { PaintModel.observe?.(this, op); }
   /** each mesh triangle's colour; for a triangle with a code, the colour covering most of it */
   readonly faceMaterial: Uint8Array;
   /** triangles painted in more than one colour: their slicer code (state = colour + 1) */
@@ -495,6 +511,7 @@ export class PaintModel {
     }
     this.colours = copyPalette({ colours, names: colours.map((_, i) => names[i] ?? '') });
     this.paletteChanged();
+    if (undoable) this.tell({ kind: 'palette', colours: this.colours.colours.map((c) => c.slice() as RGB), names: this.colours.names.slice() });
   }
 
   /** Called after the palette changed (the viewer shows the new colours). */
@@ -619,7 +636,7 @@ export class PaintModel {
       if (hit) changed++;
       this.settle(f, hit);
     });
-    if (changed) { this.tag(`Brush · colour ${material + 1}`); this.changed(); }
+    if (changed) { this.tag(`Brush · colour ${material + 1}`); this.changed(); this.tell({ kind: 'brush', colour: material }); }
     return changed;
   }
 
@@ -701,7 +718,7 @@ export class PaintModel {
       if (hit) changed++;
       this.settle(f, hit);
     }
-    if (changed) { this.tag('Stamp'); this.changed(); }
+    if (changed) { this.tag('Stamp'); this.changed(); this.tell({ kind: 'stamp', image: img }); }
     return changed;
   }
 
@@ -717,7 +734,8 @@ export class PaintModel {
    */
   bucket(face: number, w: ArrayLike<number>, material: number, rule: FillRule | number): number {
     const r: FillRule = typeof rule === 'number' ? { mode: 'crease', angle: rule } : rule;
-    if (r.mode === 'part') { const n = this.paintFaces(this.part(face), material); if (n) this.tag(`Fill part · colour ${material + 1}`); return n; }
+    const told = (n: number) => { if (n) this.tell({ kind: 'fill', face, weights: [w[0], w[1], w[2]], colour: material, rule: { ...r } }); return n; };
+    if (r.mode === 'part') { const n = this.paintFaces(this.part(face), material); if (n) this.tag(`Fill part · colour ${material + 1}`); return told(n); }
     const colour = this.colourAt(face, w);
     if (colour === material) return 0;
     const adj = this.faceAdjacency, T = this.mesh.triangles;
@@ -790,7 +808,7 @@ export class PaintModel {
       this.settle(f, any);
     }
     if (changed) { this.tag(`Fill · colour ${material + 1}`); this.changed(); }
-    return changed;
+    return told(changed);
   }
 
   /** Every triangle joined to `face` across edges: the piece of the model it belongs to. */
@@ -827,6 +845,7 @@ export class PaintModel {
     this.faceMaterial.fill(material);
     this.all = true;
     this.changed();
+    this.tell({ kind: 'fill-all', colour: material });
   }
 
   /** Sets every triangle's colour (no codes). */
@@ -837,6 +856,7 @@ export class PaintModel {
     this.faceMaterial.set(faceMaterial);
     this.all = true;
     this.changed();
+    this.tell({ kind: 'other', label: 'Colour per triangle' });
   }
 
   /** Puts paint on the model: every triangle's colour and the codes of those painted in part (state = colour + 1). */
@@ -850,6 +870,7 @@ export class PaintModel {
     for (const [f, c] of entries) if (c && f >= 0 && f < this.count) this.codes.set(f, c);
     this.all = true;
     this.changed();
+    if (keepHistory) this.tell({ kind: 'other', label: 'Paint from textures' });
   }
 
   /**
@@ -869,6 +890,7 @@ export class PaintModel {
     }
     this.all = true;
     this.changed();
+    this.tell({ kind: 'remap', map: Array.from(map) });
   }
 
   // ---------- reading the paint ----------

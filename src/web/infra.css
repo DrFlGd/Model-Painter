@@ -43,3 +43,10 @@
 .prep-model canvas { width: 100%; height: 100%; display: block; }
 .prep-views figure.prep-on-model { grid-column: 1 / -1; }
 .prep-on-model .prep-model { aspect-ratio: auto; height: 280px; cursor: grab; }
+/* recipes (recipes.ts) */
+.recipe-row { margin-top: 10px; }
+#recipe-record.recording { color: #fff; background: var(--err); border-color: var(--err); }
+.recipes { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow: auto; }
+.recipe { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.recipe-steps { margin: 4px 0 0; padding-left: 20px; }
+.recipe-actions { flex-wrap: wrap; gap: 6px; }

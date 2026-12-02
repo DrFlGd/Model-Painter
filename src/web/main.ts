@@ -43,6 +43,7 @@ import { readInputs, writeInputs, type InputValues } from './inputs.ts';
 import { DabQueue } from './stroke.ts';
 import { HistoryPanel } from './history-view.ts';
 import { installGlbExport } from './glb-export.ts';
+import { RecipePanel } from './recipes.ts';
 import { LookPanel } from './look.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -80,6 +81,8 @@ const historyPanel = new HistoryPanel($('history'), $('history-info'), {
 const lookPanel = new LookPanel($('look-panel'), $<HTMLButtonElement>('view-look'), {
   stage, paint: () => paint, palette: () => palette, showingPaint: () => look === 'painted' && !!paint,
 });
+// recipes: record what is done, do it again to other models (recipes.ts); made at the start below
+let recipePanel: RecipePanel | null = null;
 
 // ---------- status and progress ----------
 function status(text: string) { $('status').textContent = text; }
@@ -809,6 +812,7 @@ async function runFinish() {
     finishInfo = { request, from, out: rest, triangles: model.mesh.triangles.length / 3, before: l.model.mesh.triangles.length / 3 };
     show('finished');
     edited();
+    recipePanel?.watertight();
     const secs = (performance.now() - t0) / 1000;
     status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This is the model painted and saved now; Original on the Finish tab goes back.`);
   } catch (e) {
@@ -920,6 +924,7 @@ function updateButtons() {
   what.title = pieces ? 'Every piece of the cut model: each in its own file in a new folder, or all in one file' : 'Cut it first (Cut tab)';
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateHistory();
+  recipePanel?.update();
 }
 
 // ---------- palette ----------
@@ -1779,19 +1784,26 @@ async function savePieces(format: PieceFormat): Promise<boolean> {
   return true;
 }
 
+/** The painted 3MF of the model open, as the Save column's settings make it. */
+async function make3mf() {
+  if (!loaded) throw new Error('No model is open');
+  const name = exportName();
+  const used = paint ? [...paint.materialsUsed()].sort((a, b) => a - b) : [0];
+  const bake = !!paint && !$<HTMLInputElement>('export-keep').checked;
+  const baked = bake ? paint!.baked() : null;
+  const model = baked
+    ? { mesh: baked.mesh, codes: [], faceMaterial: baked.faceMaterial }
+    : { mesh: loaded.model.mesh, codes: paint ? paint.paintCodes() : [], faceMaterial: paint?.faceMaterial };
+  const parts = await painted3mf({ name, ...model, palette, names, thumbnail: await thumbnail() });
+  return { name, parts, used, baked };
+}
+
 $('export-3mf').onclick = async () => {
   if (!loaded || await savePieces('3mf')) return;
-  const name = exportName();
   progress('Writing the painted 3MF…', 0.3);
   await frame();
   try {
-    const used = paint ? [...paint.materialsUsed()].sort((a, b) => a - b) : [0];
-    const bake = !!paint && !$<HTMLInputElement>('export-keep').checked;
-    const baked = bake ? paint!.baked() : null;
-    const model = baked
-      ? { mesh: baked.mesh, codes: [], faceMaterial: baked.faceMaterial }
-      : { mesh: loaded.model.mesh, codes: paint ? paint.paintCodes() : [], faceMaterial: paint?.faceMaterial };
-    const parts = await painted3mf({ name, ...model, palette, names, thumbnail: await thumbnail() });
+    const { name, parts, used, baked } = await make3mf();
     progress(null);
     if (await save(`${name}.3mf`, parts)) {
       $('export-info').textContent = `${name}.3mf: ${plural(palette.length, 'filament')} in the palette, ${used.length} used (${used.map((u) => u + 1).join(', ')}). `
@@ -2213,6 +2225,30 @@ window.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   if (k === 's') void saveToLibrary(e.shiftKey);
   else chooseToOpen();
+});
+
+recipePanel = new RecipePanel($<HTMLButtonElement>('recipe-record'), $<HTMLButtonElement>('recipes'), $('recipe-info'), {
+  hasModel: () => !!loaded,
+  paint: () => { ensurePaint(); return paint; },
+  view: () => {
+    if (!paint) return null;
+    const inv = paint.object.matrixWorld.clone().invert();
+    const eye = stage.camera.position.clone().applyMatrix4(inv), target = stage.controls.target.clone().applyMatrix4(inv);
+    const up = stage.camera.up.clone().transformDirection(inv);
+    return { eye: eye.toArray(), target: target.toArray(), up: up.toArray(), fov: stage.camera.fov };
+  },
+  palette: (colours, given) => {
+    if (!paint) return;
+    names = colours.map((_, i) => given[i] ?? '');
+    palette = colours.map((c) => c.slice() as RGB);
+    paint.usePalette(palette, names, true);
+    renderPalette();
+  },
+  watertight: async () => { await runFinish(); return shown === 'finished' && !!finishInfo; },
+  applied: () => { if (paint) setLook('painted'); updatePaintInfo(); updateButtons(); stage.render(); },
+  open: async (src) => { const was = loaded; await openSource(src); return !!loaded && loaded !== was; },
+  make3mf: async () => { const { name, parts } = await make3mf(); return { name, parts }; },
+  save, status, progress: (t, f) => progress(t, f),
 });
 
 // ---------- start ----------
