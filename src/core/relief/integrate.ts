@@ -22,6 +22,8 @@ export interface SlopeLayer {
   texel: number;
   /** how many times the map repeats across the UVs */
   uvScale?: [number, number];
+  /** where the map starts (KHR_texture_transform's offset), after the repeat */
+  uvOffset?: [number, number];
 }
 
 /** Each triangle edge (corner k to k + 1): its two vertices, the height difference wanted, its weight, and whether a layer knew it. */
@@ -35,9 +37,9 @@ export function edgeTargets(mesh: RMesh, layers: Map<number, SlopeLayer>) {
     const f = (c / 3) | 0, k = c % 3, k1 = (k + 1) % 3;
     const layer = layers.get(mesh.material[f]);
     if (!layer) continue;
-    const [su, sv] = layer.uvScale ?? [1, 1];
+    const [su, sv] = layer.uvScale ?? [1, 1], [ou, ov] = layer.uvOffset ?? [0, 0];
     const au = UV[f * 6 + k * 2] * su, av = UV[f * 6 + k * 2 + 1] * sv, bu = UV[f * 6 + k1 * 2] * su, bv = UV[f * 6 + k1 * 2 + 1] * sv;
-    const mu = 0.5 * (au + bu), mv = 0.5 * (av + bv);
+    const mu = 0.5 * (au + bu) + ou, mv = 0.5 * (av + bv) + ov;
     const dx = (bu - au) * layer.p.width, dy = (bv - av) * layer.p.height;
     d[c] = (sampleBicubic(layer.p, mu, mv) * dx + sampleBicubic(layer.q, mu, mv) * dy) * layer.texel;
     known[c] = 1;

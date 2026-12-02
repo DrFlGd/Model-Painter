@@ -14,7 +14,7 @@
 //   model's bones, each vertex keeps its four weights, and a mesh hung on a
 //   bone (not skinned) follows that bone whole. See skin.ts.
 
-import { ModelBuilder, findFile, joinPath, stem, text, type FileSource, type ImportedModel, type ModelMaterial } from '../model.ts';
+import { ModelBuilder, findFile, joinPath, stem, text, type FileSource, type ImportedModel, type ModelMaterial, type MapRef, type MaterialMaps } from '../model.ts';
 import type { RGB } from '../colour.ts';
 import { SkinReader } from './skin.ts';
 
@@ -147,6 +147,37 @@ export async function importGltf(src: FileSource): Promise<ImportedModel> {
     }
     return t;
   };
+  // docs/INTERCHANGE.md §4.2–4.4: the maps Displace reads; the first UV set only
+  const mapOf = async (info: Json, repeat?: unknown): Promise<MapRef | null> => {
+    if (!info || typeof info.index !== 'number' || (info.texCoord ?? 0) !== 0) return null;
+    const tex = await textureOf(info.index);
+    if (!tex?.bytes) return null;
+    const out: MapRef = { texture: tex };
+    const pair = (x: unknown, d: number): [number, number] => Array.isArray(x) && x.length >= 2 && x.every((v) => typeof v === 'number' && Number.isFinite(v)) ? [x[0], x[1]] : [d, d];
+    let rep = pair(repeat, 1);
+    const tt = info.extensions?.KHR_texture_transform;
+    if (tt) { const sc = pair(tt.scale, 1); rep = [rep[0] * sc[0], rep[1] * sc[1]]; const off = pair(tt.offset, 0); if (off[0] || off[1]) out.offset = off; }
+    if (rep[0] !== 1 || rep[1] !== 1) out.repeat = rep;
+    return out;
+  };
+  const mapsOf = async (m: Json): Promise<MaterialMaps | null> => {
+    if (!m) return null;
+    const maps: MaterialMaps = {};
+    const normal = await mapOf(m.normalTexture);
+    if (normal) maps.normal = typeof m.normalTexture.scale === 'number' && m.normalTexture.scale !== 1 ? { ...normal, scale: m.normalTexture.scale } : normal;
+    const mw = m.extras?.modelWorkshop;
+    const h = mw?.height;
+    const height = h && await mapOf(h, h.repeat);
+    if (height) {
+      const mh: NonNullable<MaterialMaps['height']> = maps.height = height;
+      if (typeof h.midLevel === 'number') mh.midLevel = Math.min(Math.max(h.midLevel, 0), 1);
+      if (typeof h.depth === 'number' && h.depth > 0) mh.depth = h.depth;
+    }
+    const d = mw?.detailNormal;
+    const detail = d && await mapOf(d, d.repeat);
+    if (detail) maps.detailNormal = typeof d.strength === 'number' ? { ...detail, strength: d.strength } : detail;
+    return maps.normal || maps.height || maps.detailNormal ? maps : null;
+  };
   const materialIndex = new Map<number, number>();
   const materialFor = async (index: number | undefined): Promise<number> => {
     const key = index ?? -1;
@@ -170,6 +201,8 @@ export async function importGltf(src: FileSource): Promise<ImportedModel> {
     }
     // without a factor glTF's base colour is white
     out.colour = factor ? factor.slice(0, 3).map((v) => Math.round(linearToSrgb(v) * 255)) as RGB : [255, 255, 255];
+    const maps = await mapsOf(m);
+    if (maps) out.maps = maps;
     const i = builder.addMaterial(out);
     materialIndex.set(key, i);
     return i;

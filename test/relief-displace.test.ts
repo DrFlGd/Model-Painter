@@ -1,0 +1,125 @@
+// Mesh and Displace from a model's own maps: a height map and a normal map on
+// the top of a box, the result closed, displaced where the maps say and with
+// the paint carried; the maps read from a glTF as docs/INTERCHANGE.md §4.2–4.4
+// has them.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { box } from './helpers/relief.ts';
+import { glb, fileOf } from './helpers/gltf.ts';
+import { importGltf } from '../src/core/import/gltf.ts';
+import { displaceModel, type DecodedMaps } from '../src/core/relief/displace.ts';
+import { isClosed, faceNormals } from '../src/core/relief/rmesh.ts';
+import type { FinishSource } from '../src/core/finish-map.ts';
+import type { Picture } from '../src/core/texpaint.ts';
+
+/** A 20 × 20 × 10 box, UVs planar from above (u = x / 20, v = 1 − y / 20), its top material 0, the rest 1, painted: x > 10 colour 2. */
+function boxModel(): FinishSource {
+  const mesh = box(20, 20, 10, 2);
+  const P = mesh.positions, T = mesh.triangles, n = T.length / 3;
+  const N = faceNormals(P, T);
+  const uvs = new Float32Array(n * 6), faceMaterial = new Uint16Array(n), colour = new Uint8Array(n);
+  for (let f = 0; f < n; f++) {
+    let cx = 0;
+    for (let k = 0; k < 3; k++) { const v = T[f * 3 + k]; uvs[f * 6 + k * 2] = P[v * 3] / 20; uvs[f * 6 + k * 2 + 1] = 1 - P[v * 3 + 1] / 20; cx += P[v * 3] / 3; }
+    faceMaterial[f] = N[f * 3 + 2] > 0.9 ? 0 : 1;
+    colour[f] = cx > 10 ? 2 : 0;
+  }
+  return { mesh, uvs, vertexColours: null, faceMaterial, faceGroup: new Uint32Array(n), paint: { colour, codes: new Map() } };
+}
+
+const picture = (w: number, h: number, px: (x: number, y: number) => [number, number, number]): Picture => {
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = px(x, y); data.set([...c, 255], (y * w + x) * 4); }
+  return { width: w, height: h, data };
+};
+
+test('a height map raises a disc on the top of a box; the box stays closed and its paint carries', () => {
+  const src = boxModel();
+  // white disc of radius 5 mm in the middle (u, v 0.25..0.75), mid grey elsewhere
+  const pic = picture(64, 64, (x, y) => (Math.hypot(x + 0.5 - 32, y + 0.5 - 32) < 16 ? [255, 255, 255] : [128, 128, 128]));
+  const maps = new Map<number, DecodedMaps>([[0, { height: { pic, midLevel: 128 / 255, depth: 1 } }]]);
+  const out = displaceModel(src, maps, { targetVertices: 12_000, thinParts: true });
+  const m = out.model.mesh, P = m.positions, n = m.triangles.length / 3;
+  assert.equal(out.vertices, 12_000);
+  assert.ok(isClosed(m.triangles, P.length / 3), 'closed');
+  near(out.most, 1 - 128 / 255, 0.02);
+  let inside = 0, outside = 0;
+  for (let v = 0; v < P.length / 3; v++) {
+    const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
+    if (z < 9.5) continue;
+    const r = Math.hypot(x - 10, y - 10);
+    if (r < 3.5) { assert.ok(Math.abs(z - (10 + 1 - 128 / 255)) < 0.03, `raised: ${z}`); inside++; }
+    if (r > 7 && x > 1 && x < 19 && y > 1 && y < 19) { assert.ok(Math.abs(z - 10) < 0.03, `flat: ${z}`); outside++; }
+  }
+  assert.ok(inside > 50 && outside > 200);
+  // the paint: every triangle right of the middle colour 2, the materials as they were
+  for (let f = 0; f < n; f++) {
+    const cx = (P[m.triangles[f * 3] * 3] + P[m.triangles[f * 3 + 1] * 3] + P[m.triangles[f * 3 + 2] * 3]) / 3;
+    if (Math.abs(cx - 10) > 0.6) assert.equal(out.model.paint!.colour[f], cx > 10 ? 2 : 0);
+  }
+  assert.ok(out.model.uvs && out.model.uvs.length === n * 6);
+  // simplified: fewer triangles, still closed, the paint border kept
+  const small = displaceModel(src, maps, { targetVertices: 12_000, simplifyTo: 6000 });
+  const sm = small.model.mesh;
+  assert.ok(sm.triangles.length / 3 <= 6000, `${sm.triangles.length / 3} triangles`);
+  assert.ok(isClosed(sm.triangles, sm.positions.length / 3), 'simplified closed');
+});
+
+function near(a: number, b: number, tol: number) { assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b}`); }
+
+test('a normal map is integrated on the mesh into the relief it was drawn from', () => {
+  const src = boxModel();
+  // h (texels) = A sin(2π x / 32) sin(2π y / 32) over a 64-texel map: slopes drawn as an OpenGL normal map
+  const W = 64, A = 3;
+  const hOf = (x: number, y: number) => A * Math.sin((2 * Math.PI * x) / 32) * Math.sin((2 * Math.PI * y) / 32);
+  const pic = picture(W, W, (x, y) => {
+    const p = (hOf(x + 0.5 + 0.01, y + 0.5) - hOf(x + 0.5 - 0.01, y + 0.5)) / 0.02, q = (hOf(x + 0.5, y + 0.5 + 0.01) - hOf(x + 0.5, y + 0.5 - 0.01)) / 0.02;
+    const inv = 1 / Math.sqrt(1 + p * p + q * q);
+    return [Math.round((-p * inv * 0.5 + 0.5) * 255), Math.round((q * inv * 0.5 + 0.5) * 255), Math.round((inv * 0.5 + 0.5) * 255)];
+  });
+  const out = displaceModel(src, new Map([[0, { normal: { pic } }]]), { targetVertices: 20_000, thinParts: false, detailFraction: 0.5 });
+  const P = out.model.mesh.positions;
+  const texel = 20 / W;
+  // (relief much larger than detailFraction × the picture is left to the mesh: here it's 32 of 64 texels)
+  // compare with the height drawn, in mm, on the top away from its edges
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let v = 0; v < P.length / 3; v++) {
+    const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
+    if (z < 9 || x < 3 || x > 17 || y < 3 || y > 17) continue;
+    const want = hOf(x / texel, (20 - y) / texel) * texel, got = z - 10;
+    sxy += want * got; sxx += want * want; syy += got * got;
+  }
+  const corr = sxy / Math.sqrt(sxx * syy), gain = sxy / sxx;
+  assert.ok(corr > 0.95, `correlation ${corr}`);
+  assert.ok(gain > 0.75 && gain < 1.1, `gain ${gain}`);
+});
+
+test('a glTF material\'s normal, height and detail normal maps are read with their repeats', async () => {
+  const png = 'data:image/png;base64,' + Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString('base64');
+  const bytes = glb({
+    extensionsUsed: ['KHR_texture_transform'],
+    images: [{ uri: png, name: 'normal.png' }, { uri: png, name: 'height.png' }, { uri: png, name: 'detail.png' }],
+    textures: [{ source: 0 }, { source: 1 }, { source: 2 }],
+    materials: [{
+      name: 'Skin', normalTexture: { index: 0, scale: 0.8, extensions: { KHR_texture_transform: { scale: [2, 3], offset: [0.1, 0] } } },
+      extras: { modelWorkshop: { height: { index: 1, texCoord: 0, midLevel: 1, depth: 0.6, repeat: [2, 2] }, detailNormal: { index: 2, repeat: [8, 8], strength: 0.5 } } },
+    }, { name: 'Second set', normalTexture: { index: 0, texCoord: 1 } }],
+    meshes: [{ primitives: [{ attributes: { POSITION: { $: 0 } }, material: 0 }, { attributes: { POSITION: { $: 0 } }, material: 1 }] }],
+    nodes: [{ mesh: 0 }], scenes: [{ nodes: [0] }],
+  }, [{ data: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]), type: 'VEC3' }]);
+  const model = await importGltf(fileOf('m.glb', bytes));
+  const maps = model.materials[0].maps!;
+  assert.equal(maps.normal!.texture.name, 'normal.png');
+  assert.deepEqual(maps.normal!.repeat, [2, 3]);
+  assert.deepEqual(maps.normal!.offset, [0.1, 0]);
+  assert.equal(maps.normal!.scale, 0.8);
+  assert.equal(maps.height!.texture.name, 'height.png');
+  assert.deepEqual(maps.height!.repeat, [2, 2]);
+  assert.equal(maps.height!.midLevel, 1);
+  assert.equal(maps.height!.depth, 0.6);
+  assert.deepEqual(maps.detailNormal!.repeat, [8, 8]);
+  assert.equal(maps.detailNormal!.strength, 0.5);
+  // a map on the second UV set isn't read
+  assert.equal(model.materials[1].maps, undefined);
+});

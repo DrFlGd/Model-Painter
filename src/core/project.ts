@@ -27,7 +27,7 @@
 // (stamps-faces.u32, stamps-paint.u8, stamps-codes.bin). Version 1 files, from
 // before stamps were kept, open as they did. Pure.
 
-import type { ImportedModel, ModelMaterial } from './model.ts';
+import type { ImportedModel, ModelMaterial, MapRef, MaterialMaps, TextureRef } from './model.ts';
 import type { FinishedModel } from './finish-map.ts';
 import type { CutFace, Joint, JointReport } from './cut.ts';
 import type { RGB } from './colour.ts';
@@ -147,7 +147,9 @@ export interface Project {
 // ---------- project.json ----------
 
 interface ArrayNames { uvs: boolean; colours: boolean }
-interface MaterialEntry { name: string; colour?: RGB; tint?: RGB; note?: string; texture?: { name: string; path: string; file: string | null } }
+interface TextureEntry { name: string; path: string; file: string | null }
+type MapEntry = Omit<MapRef, 'texture'> & { texture: TextureEntry; scale?: number; midLevel?: number; depth?: number; strength?: number };
+interface MaterialEntry { name: string; colour?: RGB; tint?: RGB; note?: string; texture?: TextureEntry; maps?: Partial<Record<keyof MaterialMaps, MapEntry>> }
 interface ModelEntry {
   name: string; format: string; units: ImportedModel['units']; notes: string[];
   materials: MaterialEntry[];
@@ -347,6 +349,7 @@ export function decodeCodes(bytes: Uint8Array): Map<number, string> {
 
 const enc = new TextEncoder();
 const STORED = /\.(png|jpe?g|webp|gif)$/i;
+const MAP_KINDS = ['normal', 'height', 'detailNormal'] as const;
 
 /** A name safe as a file name in the zip. */
 const plainName = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+/, '').slice(0, 80) || 'file';
@@ -375,20 +378,25 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
     if (m.colour) e.colour = [...m.colour] as RGB;
     if (m.tint) e.tint = [...m.tint] as RGB;
     if (m.note) e.note = m.note;
-    if (m.texture) {
-      let file: string | null = null;
-      const b = m.texture.bytes;
-      if (b) {
-        file = textures.get(b) ?? null;
-        if (!file) {
-          file = `textures/${textureCount++}-${plainName(m.texture.name.split(/[\\/]/).pop() ?? 'texture')}`;
-          textures.set(b, file);
-          await zip.add(file, [b], STORED.test(file));
-        }
-      }
-      e.texture = { name: m.texture.name, path: m.texture.path, file };
+    if (m.texture) e.texture = await addTexture(m.texture);
+    if (m.maps) {
+      e.maps = {};
+      for (const k of MAP_KINDS) { const r = m.maps[k]; if (r) e.maps[k] = { ...r, texture: await addTexture(r.texture) }; }
     }
     return e;
+  }
+  async function addTexture(t: TextureRef): Promise<TextureEntry> {
+    let file: string | null = null;
+    const b = t.bytes;
+    if (b) {
+      file = textures.get(b) ?? null;
+      if (!file) {
+        file = `textures/${textureCount++}-${plainName(t.name.split(/[\\/]/).pop() ?? 'texture')}`;
+        textures.set(b, file);
+        await zip.add(file, [b], STORED.test(file));
+      }
+    }
+    return { name: t.name, path: t.path, file };
   }
   async function addModel(prefix: string, pm: ProjectModel): Promise<ModelEntry> {
     const m = pm.model;
@@ -545,15 +553,26 @@ export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Proje
     if (e.colour) m.colour = e.colour;
     if (e.tint) m.tint = e.tint;
     if (e.note) m.note = e.note;
-    if (e.texture) {
-      let bytes: Uint8Array | null = null;
-      if (e.texture.file) {
-        bytes = textures.get(e.texture.file) ?? read(e.texture.file) ?? null;
-        if (bytes) textures.set(e.texture.file, bytes);
+    if (e.texture) m.texture = textureRef(e.texture);
+    if (e.maps && typeof e.maps === 'object') {
+      const maps: MaterialMaps = {};
+      for (const k of MAP_KINDS) {
+        const r = e.maps[k];
+        if (!r?.texture) continue;
+        const t = textureRef(r.texture);
+        if (t.bytes) maps[k] = { ...r, texture: t };
       }
-      m.texture = { name: e.texture.name, path: e.texture.path, bytes };
+      if (Object.keys(maps).length) m.maps = maps;
     }
     return m;
+  }
+  function textureRef(t: TextureEntry): TextureRef {
+    let bytes: Uint8Array | null = null;
+    if (t.file) {
+      bytes = textures.get(t.file) ?? read(t.file) ?? null;
+      if (bytes) textures.set(t.file, bytes);
+    }
+    return { name: t.name, path: t.path, bytes };
   }
   function model(prefix: string, e: ModelEntry): ProjectModel {
     const a = arrays(prefix, e);
