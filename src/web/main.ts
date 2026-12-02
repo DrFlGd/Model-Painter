@@ -43,6 +43,7 @@ import { readInputs, writeInputs, type InputValues } from './inputs.ts';
 import { DabQueue } from './stroke.ts';
 import { HistoryPanel } from './history-view.ts';
 import { installGlbExport } from './glb-export.ts';
+import { LookPanel } from './look.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -74,6 +75,10 @@ const historyPanel = new HistoryPanel($('history'), $('history-info'), {
   picture: async () => { const was = look; if (paint) setLook('painted'); try { return await stage.thumbnail(96); } finally { setLook(was); } },
   went: () => { takePalette(); updatePaintInfo(); updateHistory(); },
   busy: () => !!stroke,
+});
+// the realistic preview and the too-thin view mode (look.ts)
+const lookPanel = new LookPanel($('look-panel'), $<HTMLButtonElement>('view-look'), {
+  stage, paint: () => paint, palette: () => palette, showingPaint: () => look === 'painted' && !!paint,
 });
 
 // ---------- status and progress ----------
@@ -857,6 +862,7 @@ function setLook(l: 'original' | 'painted') {
   $('look').classList.toggle('hidden', !paint || !loaded);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.classList.toggle('active', b.dataset.look === l);
   stage.render();
+  lookPanel.schedule();
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.onclick = () => {
   if (b.dataset.look === 'original' && tab === 'paint') setTab('textures');
@@ -865,6 +871,8 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.
 
 function updatePaintInfo() {
   historyPanel.changed();
+  lookPanel.apply();
+  if (!$('look-panel').classList.contains('hidden')) lookPanel.renderFinishes();
   const box = $('paint-info');
   const list = $('filaments');
   if (!paint) {

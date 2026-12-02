@@ -85,6 +85,38 @@ export async function smokeInfra({ page, check, open, out }) {
     await page.uncheck('#export-glb-texture');
   }
 
+  // ---------- the realistic preview: smooth shading, a filament's look, layer lines, too thin to print ----------
+  {
+    await page.click('#view-look');
+    check(await page.isVisible('#look-panel') && (await page.locator('#look-finishes select').count()) >= 4, 'the Look panel opens with a look per filament');
+    await page.check('#look-smooth');
+    await page.selectOption('#look-finishes .look-finish:nth-child(2) select', '1');
+    await page.check('#look-layers');
+    await page.fill('#look-layer-height', '0.3');
+    await page.dispatchEvent('#look-layer-height', 'change');
+    const u = await page.evaluate(() => { const m = window.modelPainter.paint.material.uniforms; return { smooth: m.smoothNormals.value, finish: m.finish.value[1], layer: m.layerHeight.value, normals: !!window.modelPainter.paint.geometry.getAttribute('normal') }; });
+    check(u.smooth === 1 && u.finish === 1 && Math.abs(u.layer - 0.3) < 1e-9 && u.normals, `smooth shading, filament 2 silk and 0.3 mm layer lines reach the paint view: ${JSON.stringify(u)}`);
+    await page.screenshot({ path: join(out, 'look.png') });
+    // a line 0.8 mm wide across the front, then the 2 mm nozzle's view of it
+    await page.evaluate(() => {
+      const p = window.modelPainter.paint;
+      p.snapshot('Thin line');
+      for (let i = 0; i <= 60; i++) p.brush({ x: -15 + i * 0.5, y: -20, z: 20 + Math.sin(i / 8) * 4 }, 0.4, 3);
+      window.modelPainter.stage.render();
+    });
+    await page.check('#look-thin');
+    await page.fill('#look-nozzle', '2');
+    await page.dispatchEvent('#look-nozzle', 'change');
+    await page.waitForTimeout(600);
+    const said = await page.textContent('#look-thin-info');
+    check(/Magenta/.test(said), `a painted line thinner than the nozzle is marked: ${said}`);
+    await page.screenshot({ path: join(out, 'too-thin.png') });
+    // all off again for what follows
+    for (const id of ['#look-thin', '#look-layers', '#look-smooth']) await page.uncheck(id);
+    await page.selectOption('#look-finishes .look-finish:nth-child(2) select', '0');
+    await page.click('#view-look');
+  }
+
   // ---------- the brush on a bigger model: a sphere of about 200,000 triangles ----------
   {
     const n = await page.evaluate(async () => {

@@ -355,6 +355,7 @@
 
       <div id="stage" class="stage">
         <canvas id="overlay"></canvas>
+        <div id="look-panel" class="look-panel hidden" role="dialog" aria-label="How it will look"></div>
         <div class="stage-tools">
           <div class="tool-group segmented look hidden" id="look" role="group" aria-label="Show">
             <button data-look="original" class="active" title="The model in its own textures">Textures</button>
@@ -362,6 +363,7 @@
           </div>
           <div class="tool-group">
             <button id="view-move" class="icon" aria-pressed="false" title="Move the view: drag to slide it across (H). You can also hold Space and drag, or drag with the middle mouse button." aria-label="Move the view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 1.5v13M1.5 8h13M8 1.5 6 3.5M8 1.5l2 2M8 14.5l-2-2M8 14.5l2-2M1.5 8l2-2M1.5 8l2 2M14.5 8l-2-2M14.5 8l-2 2"/></svg></button>
+            <button id="view-look" aria-pressed="false" title="How the print will look: smooth shading, each filament's look, layer lines, and what is too thin to print">Look</button>
             <button id="view-fit" class="icon" title="Fit the model in view (F)" aria-label="Fit in view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/></svg></button>
           </div>
           <div class="tool-group views" id="views" role="group" aria-label="Look from">
