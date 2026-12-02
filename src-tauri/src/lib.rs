@@ -6,8 +6,10 @@
 // into a new folder; open the model the app was started with (dropped on
 // its icon, or "Open with"); keep the library of saved projects as a
 // folder of files (library.rs); and find the slicers, open a 3MF in one, and
-// read the filament presets made in them (slicers.rs).
+// read the filament presets made in them (slicers.rs); and send the picture
+// generators' requests and keep their settings (ai.rs).
 
+mod ai;
 mod library;
 mod slicers;
 
@@ -229,7 +231,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             read_file, path_kind, list_files, pick_file, export_file, pick_folder, make_folder, write_file, startup_file,
             library::library_dir, library::library_list, library::library_read, library::library_write, library::library_rename, library::library_remove,
-            slicers::slicer_list, slicers::slicer_pick, slicers::slicer_open, slicers::slicer_presets
+            slicers::slicer_list, slicers::slicer_pick, slicers::slicer_open, slicers::slicer_presets,
+            ai::ai_request, ai::ai_settings_read, ai::ai_settings_write
         ])
         .run(tauri::generate_context!())
         .expect("error while running Model Workshop");
