@@ -235,6 +235,7 @@
               <button data-tool="text" title="Stamp text (T)">Text</button>
               <button data-tool="image" title="Stamp a picture (I)">Image</button>
               <button data-tool="pick" title="Click to take the colour under the pointer (K)">Pick</button>
+              <button data-tool="measure" title="Click two points to measure between them (M)">Measure</button>
             </div>
             <div id="tool-brush" class="tool">
               <div class="slider">
@@ -313,13 +314,14 @@
                 </div>
                 <div class="field"><span>Outline colour</span><span class="outline-colour"><span id="text-outline-swatch" class="chip-swatch"></span><select id="text-outline-colour" aria-label="Outline colour"></select></span></div>
               </div>
-              <p id="text-info" class="small muted">Move over the model to see where it goes, click to stamp it as seen from the camera. Letter height is the height of a capital.</p>
+              <p id="text-info" class="small muted">Move over the model to see where it goes, click to place it. Letter height is the height of a capital.</p>
             </div>
             <div id="tool-image" class="tool hidden">
               <div id="stamp-preview" class="image-preview checker"><div class="image-empty">No picture yet<br /><span class="muted small">PNG, JPG, WebP, DDS, TGA or SVG, or an icon</span></div></div>
               <div class="row">
                 <label class="btn primary file-btn"><input type="file" id="stamp-file" accept="image/*,.svg,.dds,.tga" />Choose picture…</label>
                 <button id="stamp-icon" title="Over 1,000 one-colour icons, painted in the highlighted colour">Icon…</button>
+                <button id="stamp-emoji" title="Google's Noto emoji: in colour (Prepare image picks the filaments) or as one-colour outlines">Emoji…</button>
                 <button id="stamp-adjust" disabled title="Background, colours, cleanup and exposure">Prepare image…</button>
               </div>
               <div class="slider">
@@ -331,7 +333,32 @@
                 <input type="range" id="stamp-angle" min="-180" max="180" step="5" value="0" />
               </div>
               <label class="check"><input type="checkbox" id="stamp-one" /><span>All of it in the highlighted colour</span></label>
-              <p id="stamp-info" class="small muted">Choose a picture or an icon, move over the model to see where it goes, click to paint it on as seen from the camera. Its colours are added to the palette.</p>
+              <p id="stamp-info" class="small muted">Choose a picture, an icon or an emoji, move over the model to see where it goes, click to place it. Its colours are added to the palette.</p>
+            </div>
+            <div id="stamp-place" class="hidden">
+              <span class="field-label">Lay it on</span>
+              <div class="segmented" id="stamp-mode" role="group" aria-label="Lay it on">
+                <button type="button" data-mode="projection" class="active" title="Flat, as seen from where you look: like a slide projector">Projection</button>
+                <button type="button" data-mode="wrap" title="Over the surface from where you click, following its curves without stretching: like a decal">Wrap</button>
+              </div>
+              <label class="check"><input type="checkbox" id="stamp-border" /><span>Border: a sticker outline under it</span></label>
+              <div id="stamp-border-rows" class="hidden">
+                <div class="slider">
+                  <div class="slider-head"><span title="How far the outline reaches past the stamp">Border width</span><span class="val"><input type="number" id="stamp-border-width-num" step="0.1" min="0.2" max="20" /><span class="unit">mm</span></span></div>
+                  <input type="range" id="stamp-border-width" min="0.2" max="20" step="0.1" value="1.5" />
+                </div>
+                <div class="slider">
+                  <div class="slider-head"><span title="Rounds the outline's corners and bridges gaps narrower than twice this">Rounding</span><span class="val"><input type="number" id="stamp-border-round-num" step="0.1" min="0" max="20" /><span class="unit">mm</span></span></div>
+                  <input type="range" id="stamp-border-round" min="0" max="20" step="0.1" value="1" />
+                </div>
+                <div class="field"><span>Border colour</span><span class="outline-colour"><span id="stamp-border-swatch" class="chip-swatch"></span><select id="stamp-border-colour" aria-label="Border colour"></select></span></div>
+              </div>
+              <label class="check"><input type="checkbox" id="stamp-snap" checked /><span>Snap to the model's middle</span></label>
+              <p class="small muted">A placed stamp stays a stamp until you bake it: drag it to move it, its corners to size it, its round handle to turn it (or Shift + wheel, Alt + wheel over it). Delete removes it, Esc lets it go.</p>
+            </div>
+            <div id="tool-measure" class="tool hidden">
+              <p id="measure-info" class="small muted">Click two points on the model.</p>
+              <div class="row"><button id="measure-clear">Clear</button></div>
             </div>
             <div id="tool-pick" class="tool hidden">
               <p class="small muted">Click the model to paint with the colour under the pointer.</p>
@@ -339,6 +366,10 @@
             <div class="row">
               <button id="fill-all" title="Every triangle in the highlighted colour">Fill all</button>
             </div>
+          </div>
+          <div class="step" id="stamps-step">
+            <h2>Stamps</h2>
+            <div id="stamps-panel"></div>
           </div>
           <div class="step">
             <h2>Paint</h2>

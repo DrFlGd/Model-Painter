@@ -1,7 +1,9 @@
 // Vendored from DrFlGd/Print-Factory (MIT, see LICENSE-print-factory in this folder), adapted to this repo's imports:
-// packages/symbols/src/index.ts, with only its two icon sets (no emoji). The sets are JSON
-// files fetched from icons/ beside the page (public/icons/ here) by a reader the caller can
-// replace (the tests read them from disk); user SVGs are kept by content hash.
+// packages/symbols/src/index.ts, with its two icon sets and Noto Emoji's one-colour outlines
+// (`noto:` ids, from emoji/ beside the page, listed in the emoji picker rather than with the
+// icons). The sets are JSON files fetched from icons/ beside the page (public/icons/ here) by a
+// reader the caller can replace (the tests read them from disk); user SVGs are kept by content
+// hash.
 /**
  * Symbols: small filled pictures to put on a model (a heart, a star, a thumbs up). The
  * bundled sets are Tabler's filled icons (MIT, ~1,000) and Phosphor's filled hands and
@@ -36,7 +38,11 @@ type BundledSet = { viewBox: number; symbols: Entry[] };
 export const SYMBOL_SETS: readonly [prefix: string, file: string][] = [
   ['phosphor', 'phosphor-hands.json'],
   ['tabler', 'tabler-filled.json'],
+  ['noto', '../emoji/noto-emoji.json'],
 ];
+
+/** The sets the icon picker lists (the emoji outlines have a picker of their own). */
+export const ICON_SETS = ['phosphor', 'tabler'];
 
 /** Reads a bundled set's JSON text by file name. */
 export type SetReader = (file: string) => Promise<string>;
@@ -77,9 +83,9 @@ async function find(id: string): Promise<Entry | undefined> {
   return (await loadSet(prefix)).find((x) => x.id === id);
 }
 
-export async function symbolIndex(): Promise<SymbolInfo[]> {
-  const sets = await Promise.all(SYMBOL_SETS.map(([k]) => loadSet(k)));
-  return [...custom.values(), ...sets.flat()].map(({ id, name, category, tags }) => ({ id, name, category, tags }));
+export async function symbolIndex(prefixes: readonly string[] = ICON_SETS): Promise<SymbolInfo[]> {
+  const sets = await Promise.all(SYMBOL_SETS.filter(([k]) => prefixes.includes(k)).map(([k]) => loadSet(k)));
+  return [...(prefixes === ICON_SETS ? custom.values() : []), ...sets.flat()].map(({ id, name, category, tags }) => ({ id, name, category, tags }));
 }
 
 /** A whole SVG document for previews (fill="currentColor"). */
