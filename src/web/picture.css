@@ -1,0 +1,45 @@
+/* Paint from photos (photo-tool.ts) and Generate a picture (ai-generate.ts) */
+.photo-layer { position: absolute; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; }
+.photo-layer.hidden, .photo-markers.hidden { display: none; }
+.photo-layer.moving { pointer-events: auto; cursor: move; }
+.photo-layer .photo-image { position: absolute; left: 0; top: 0; transform-origin: 50% 50%; image-rendering: auto; }
+.photo-markers { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+.photo-marker { position: absolute; transform: translate(-50%, -50%); min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; background: var(--accent); color: var(--accent-text); font: 600 11px/16px system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 1.5px #fff; }
+.photo-panel { position: absolute; left: 12px; top: 52px; z-index: 4; width: 300px; max-height: calc(100% - 64px); overflow-y: auto; padding: 10px 12px; border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow); border: 1px solid var(--line); font-size: 12.5px; }
+.photo-panel.hidden { display: none; }
+.photo-panel header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.photo-panel h3 { margin: 0; font-size: 13px; }
+.photo-panel h4 { margin: 10px 0 4px; font-size: 12.5px; }
+.photo-panel p { margin: 6px 0; }
+.photo-panel .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.photo-list { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.photo-item { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 8px; padding: 4px; border-radius: var(--radius-sm); border: 1px solid var(--line); cursor: pointer; }
+.photo-item.active { border-color: var(--accent); background: var(--accent-soft); }
+.photo-item b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
+.photo-item span { display: block; }
+.photo-item .ok { color: var(--text, inherit); }
+.photo-thumb { display: block; max-width: 40px; max-height: 40px; margin: auto; }
+.photo-edit { margin: 6px 0; }
+.photo-modes { display: flex; margin: 4px 0; }
+.photo-row { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 6px; margin: 4px 0; }
+.photo-row input[type='number'] { width: 64px; }
+.photo-pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+.photo-check { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.photo-colours label { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.photo-points { display: block; width: 100%; height: auto; cursor: crosshair; border-radius: var(--radius-sm); background: repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
+.photo-pairs { margin: 4px 0; padding-left: 20px; max-height: 120px; overflow-y: auto; }
+.photo-pairs li { margin: 2px 0; }
+.photo-keep { display: flex; flex-wrap: wrap; gap: 4px; }
+.photo-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.photo-chip i { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%); }
+.chip-x { border: 0; background: none; padding: 0 2px; cursor: pointer; color: inherit; }
+#photo-pick.active { border-color: var(--accent); background: var(--accent-soft); }
+.ai-dialog textarea { width: 100%; min-height: 70px; font: inherit; box-sizing: border-box; }
+.ai-dialog .ai-row { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 8px; margin: 6px 0; }
+.ai-dialog .ai-row input, .ai-dialog .ai-row select { font: inherit; min-width: 0; }
+.ai-dialog .ai-result { display: flex; justify-content: center; margin: 8px 0; }
+.ai-dialog .ai-result img { max-width: 100%; max-height: 360px; border-radius: var(--radius-sm); box-shadow: var(--shadow); }
+.ai-dialog .ai-warning { color: var(--accent); }
+.ai-dialog fieldset { border: 1px solid var(--line); border-radius: var(--radius-sm); margin: 8px 0; padding: 6px 10px; }
+.ai-dialog legend { font-weight: 600; padding: 0 4px; }
+@media (max-width: 900px) { .photo-panel { width: calc(100% - 24px); max-height: 45%; } }

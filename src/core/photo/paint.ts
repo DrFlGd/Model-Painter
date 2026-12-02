@@ -10,8 +10,12 @@ import { oklab, type RGB } from '../colour.ts';
 import { MAX_COLOURS, paintModel, suggestPalette, type PaintInput, type PaintResult, type Progress, type Suggestion, type TextureSettings } from '../texpaint.ts';
 import { photoLayer, type PhotoLayer, type PhotoView } from './project.ts';
 
-/** Colours closer than this (Oklab distance) count as the same filament when the palettes are joined. */
-export const SAME_COLOUR = 0.04;
+/**
+ * Colours closer than this count as the same filament when the palettes are
+ * joined: Oklab distance with light and dark counting half, as a photo's
+ * colours are its filaments' shaded by the light it was taken in.
+ */
+export const SAME_COLOUR = 0.05;
 
 /** Every photo made ready to paint from (each one's depth pass and weights). */
 export function photoLayers(mesh: IndexedMesh, photos: PhotoView[], progress?: Progress): PhotoLayer[] {
@@ -56,7 +60,7 @@ export function paintFromPhotos(mesh: IndexedMesh, layers: PhotoLayer[], setting
 }
 
 const lab = (c: RGB) => oklab(c[0] / 255, c[1] / 255, c[2] / 255) as number[];
-const distance = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const distance = (a: number[], b: number[]) => Math.hypot((a[0] - b[0]) / 2, a[1] - b[1], a[2] - b[2]);
 
 /**
  * The model's palette with the suggested colours added: each suggested
