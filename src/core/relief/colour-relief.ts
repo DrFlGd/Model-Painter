@@ -20,7 +20,6 @@ import type { Manifold as ManifoldT } from 'manifold-3d';
 import type { IndexedMesh } from '../mesh.ts';
 import { manifold, fromManifold } from '../solid.ts';
 import { Origins } from '../finish.ts';
-import { vertexOffsets } from '../split-colours.ts';
 import { mapFinished, type FinishSource, type FinishedModel } from '../finish-map.ts';
 import { slabMesh } from './slab.ts';
 import { straightenBorders } from './borders.ts';
@@ -87,7 +86,7 @@ export async function raiseColours(input: ColourReliefInput): Promise<ColourReli
       if (!input.classes[c].flat) contour.push(f);
     }
     // one direction per vertex for every slab that follows the surface, so neighbouring slabs share their walls
-    const off = contour.length ? vertexOffsets(input.mesh, contour) : new Float32Array(P.length);
+    const off = contour.length ? mitreOffsets(input.mesh, contour) : new Float64Array(P.length);
     const raised: ManifoldT[] = [], pockets: ManifoldT[] = [];
     const inlayOf = new Map<number, ManifoldT[]>();
     for (let k = 0; k < input.classes.length; k++) {
@@ -210,6 +209,50 @@ function shrink(part: ManifoldT, faces: number[], mesh: IndexedMesh, by: number,
   for (const d of moves) {
     const moved = keep(part.translate(d));
     out = keep(out.intersect(moved));
+  }
+  return out;
+}
+
+/**
+ * How far and which way each vertex of `faces` moves for every unit of height,
+ * so that every face moves its whole height along its own normal: at a crease
+ * the vertex goes out along the mitre (meeting each plane's offset), wherever
+ * the triangles round it are big or small. Each distinct plane round a vertex
+ * counts once (a least-squares fit of o · n = 1, a little damped), and no
+ * vertex moves more than 2.5 times the height.
+ */
+export function mitreOffsets(mesh: IndexedMesh, faces: number[]): Float64Array {
+  const P = mesh.positions, T = mesh.triangles, nv = P.length / 3;
+  const normals: number[][][] = Array.from({ length: nv }, () => []);
+  for (const f of faces) {
+    const a = T[f * 3] * 3, b = T[f * 3 + 1] * 3, c = T[f * 3 + 2] * 3;
+    const u = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], w = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+    const n = cross(u, w), l = Math.hypot(n[0], n[1], n[2]);
+    if (!(l > 1e-12)) continue;
+    const un = [n[0] / l, n[1] / l, n[2] / l];
+    for (let k = 0; k < 3; k++) {
+      const list = normals[T[f * 3 + k]];
+      if (!list.some((m) => m[0] * un[0] + m[1] * un[1] + m[2] * un[2] > 0.9995)) list.push(un);
+    }
+  }
+  const out = new Float64Array(nv * 3);
+  for (let v = 0; v < nv; v++) {
+    const list = normals[v];
+    if (!list.length) continue;
+    if (list.length === 1) { out.set(list[0], v * 3); continue; }
+    // (Σ n nᵀ + λ I) o = Σ n
+    const A = [0, 0, 0, 0, 0, 0, 0, 0, 0], b = [0, 0, 0];
+    for (const n of list) for (let i = 0; i < 3; i++) { b[i] += n[i]; for (let j = 0; j < 3; j++) A[i * 3 + j] += n[i] * n[j]; }
+    const lam = 1e-3 * list.length;
+    A[0] += lam; A[4] += lam; A[8] += lam;
+    const det = (M: number[]) => M[0] * (M[4] * M[8] - M[5] * M[7]) - M[1] * (M[3] * M[8] - M[5] * M[6]) + M[2] * (M[3] * M[7] - M[4] * M[6]);
+    const D = det(A);
+    const o = [0, 0, 0];
+    for (let i = 0; i < 3; i++) { const M = A.slice(); for (let r = 0; r < 3; r++) M[r * 3 + i] = b[r]; o[i] = det(M) / D; }
+    let len = Math.hypot(o[0], o[1], o[2]);
+    if (!Number.isFinite(len) || len < 1e-9) { const m = [b[0], b[1], b[2]]; len = Math.hypot(m[0], m[1], m[2]) || 1; o[0] = m[0] / len; o[1] = m[1] / len; o[2] = m[2] / len; len = 1; }
+    const k = len > 2.5 ? 2.5 / len : 1;
+    out[v * 3] = o[0] * k; out[v * 3 + 1] = o[1] * k; out[v * 3 + 2] = o[2] * k;
   }
   return out;
 }

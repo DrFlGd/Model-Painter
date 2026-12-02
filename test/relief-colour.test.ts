@@ -170,3 +170,20 @@ test('a stamp\'s layers and its flat sticker border take their own heights over 
   const v = signedVolume(out.mesh.positions, out.mesh.triangles);
   assert.ok(Math.abs(v - (4000 + 48 - 8 + 14.4)) < 1.5, `volume ${v}`);
 });
+
+test('raised over a crease of big and small triangles, every face moves its height along its own normal', async () => {
+  const m = box(20, 20, 10, 100); // 12 triangles
+  const n = m.triangles.length / 3, N = faceNormals(m.positions, m.triangles);
+  const cls = new Int32Array(n).fill(-1);
+  // the top and the +x side raised, the +y side only half (one triangle)
+  let half = false;
+  for (let f = 0; f < n; f++) {
+    if (N[f * 3 + 2] > 0.9 || N[f * 3] > 0.9) cls[f] = 0;
+    else if (N[f * 3 + 1] > 0.9 && !half) { cls[f] = 0; half = true; }
+  }
+  const out = await raiseColours({ mesh: m, colour: new Uint8Array(n), cls, classes: [{ height: 1.5 }] });
+  const P = out.mesh.positions, hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < P.length; i++) hi[i % 3] = Math.max(hi[i % 3], P[i]);
+  assert.ok(Math.abs(hi[0] - 21.5) < 1e-3 && Math.abs(hi[1] - 21.5) < 1e-3 && Math.abs(hi[2] - 11.5) < 1e-3, `reaches ${hi}`);
+  assert.ok(isClosed(out.mesh.triangles, P.length / 3));
+});
