@@ -18,7 +18,6 @@ import { desktop, makeFolder, pickFolder, saveFile, writeFile } from './desktop.
 import { CUT_DEFAULTS, JOINT_DEFAULTS, printPose, type CutSettings, type Joint, type JointKind } from '../core/cut.ts';
 import { PaintModel } from '../core/paint-model.ts';
 import { groups3mf, layOut, mergeMeshes, objects3mf, parts3mf, stl, type PaintedObject, type PartGroup } from '../core/export.ts';
-import { splitByMaterial } from '../core/split-colours.ts';
 import { join, ZipWriter } from '../core/zip-write.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
 import type { ImportedModel, ModelMaterial } from '../core/model.ts';
@@ -623,7 +622,7 @@ export class CutTab {
     };
     const split = async (p: (typeof pieces)[number], warnings: string[]) => {
       const baked = p.paint ? p.paint.baked() : { mesh: p.mesh, faceMaterial: new Uint8Array(p.mesh.triangles.length / 3) };
-      const out = await splitByMaterial(baked.mesh, baked.faceMaterial, palette.length, { depth: options.depth });
+      const out = await this.host.jobs.split(baked.mesh, baked.faceMaterial, palette.length, { depth: options.depth });
       warnings.push(...out.warnings.map((w) => `${p.name}: ${w}`));
       return out.parts.map((q) => ({ name: `Colour ${q.material + 1}`, mesh: q.mesh, colour: q.material }));
     };
