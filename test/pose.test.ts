@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { glb, fileOf } from './helpers/gltf.ts';
+import { checkSavedList, deletePose, poseOf, posesFor, savePose } from '../src/core/pose/saved.ts';
 import { importGltf } from '../src/core/import/gltf.ts';
 import { fromTRS, identity, mul3 } from '../src/core/pose/mat4.ts';
 import {
@@ -159,4 +160,21 @@ test('mirroring turns the other side the same way', () => {
 test('a skeleton is known by its bone names, as Dark STL knows it (saved poses carry between the two)', () => {
   assert.equal(skeletonSignature(['root', 'arm', 'hand']), '03f71a12797438c8');
   assert.equal(skeletonSignature(['R_UpperArm', 'Master', 'L_UpperArm', 'Master']), 'd1ead0f93d07b95d');
+});
+
+test('saved poses: kept per skeleton, by name, and used on any model with that skeleton', () => {
+  const sig = skeletonSignature(['root', 'arm', 'hand']);
+  let list = savePose([], ' Wave ', { animation: { name: 'a000_000000', frame: 3 }, bones: { hand: [0, 0, 45], arm: [0, 0, 0] } }, sig, 'c2000', new Date(2026, 11, 2, 9, 5));
+  assert.deepEqual(list, [{ name: 'Wave', animation: 'a000_000000', frame: 3, bones: { hand: [0, 0, 45] }, skeleton: sig, label: 'c2000', saved: '2026-12-02 09:05' }]);
+  list = savePose(list, 'Wave', { bones: { arm: [10, 0, 0] } }, sig, 'c2001');
+  assert.equal(list.length, 1);
+  assert.deepEqual(list[0].bones, { arm: [10, 0, 0] });
+  assert.throws(() => savePose(list, 'Rest', { bones: {} }, sig, 'x'), /bind pose needs no saving/);
+  list = savePose(list, 'Other skeleton', { bones: { Spine: [1, 2, 3] } }, skeletonSignature(['Spine']), 'y');
+  assert.deepEqual(posesFor(list, sig).map((p) => p.name), ['Wave']);
+  // a model with the same skeleton but not the animation: the bones only
+  assert.deepEqual(poseOf(list[0], ['root', 'arm', 'hand'], []), { animation: null, bones: { arm: [10, 0, 0] } });
+  // what the browser kept comes back checked: broken entries left out
+  assert.deepEqual(checkSavedList([...list, { name: '', skeleton: sig }, { name: 'x', skeleton: 'nope' }, 7]), list);
+  assert.deepEqual(deletePose(list, 'Wave', sig).map((p) => p.name), ['Other skeleton']);
 });

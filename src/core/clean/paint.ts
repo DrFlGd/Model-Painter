@@ -78,7 +78,8 @@ export function carryPaint(old: PaintFaces, paint: FacePaint, next: PaintFaces, 
   for (let f = 0; f < old.ids.length; f++) {
     const id = old.ids[f];
     if (still.has(id)) continue;
-    stash.set(id, { colour: paint.faceMaterial[f], code: paint.codes.get(f), perm: old.perm[f] });
+    const code = paint.codes.get(f);
+    stash.set(id, { colour: paint.faceMaterial[f], perm: old.perm[f], ...(code ? { code } : {}) });
   }
   return { faceMaterial, codes };
 }

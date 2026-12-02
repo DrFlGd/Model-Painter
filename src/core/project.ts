@@ -4,7 +4,12 @@
 //
 //   project.json        what the page keeps (see `ProjectFile`), with a version
 //   thumbnail.png       the view when it was saved
-//   original/…          the model as it was imported, and its paint
+//   original/…          the model as it was imported, and its paint (posed,
+//                       attached to and cleaned, when it was: then also
+//   original/source/…   the model as imported, with its skeleton, and the
+//                       models attached to it, so the pose, the attachments
+//                       and the clean-up can be changed again, and
+//   original/faces/…    its faces' stable ids, for paint to follow them)
 //   finished/…          the watertight model made from it, and its paint (when made)
 //   pieces/<n>/…        the pieces it was cut into (when cut)
 //   textures/<n>-name   each texture file as it came, once however many models use it
@@ -22,6 +27,11 @@ import type { ImportedModel, ModelMaterial } from './model.ts';
 import type { FinishedModel } from './finish-map.ts';
 import type { CutFace, Joint, JointReport } from './cut.ts';
 import type { RGB } from './colour.ts';
+import { localsOf, type Animation, type Rig } from './pose/rig.ts';
+import { checkPlace, type Attachment } from './pose/attach.ts';
+import type { SourceState } from './working.ts';
+import { checkOp, emptyClean } from './clean/steps.ts';
+import type { PaintFaces, PaintStash } from './clean/paint.ts';
 import { ZipWriter } from './zip-write.ts';
 import { unzip } from './zip-read.ts';
 
@@ -51,6 +61,21 @@ export interface ProjectModel {
   names?: string[];
   /** shown in its textures or its paint */
   look: 'original' | 'painted';
+  /** what it was made from, when it was posed, attached to or cleaned (absent in older files) */
+  source?: ProjectSource;
+}
+
+/** The model as imported and what the Pose and Clean tabs did to it, so they can be changed again. */
+export interface ProjectSource {
+  /** the model as imported (its vertices as they came), with its skeleton */
+  base: ImportedModel;
+  state: SourceState;
+  /** the model's faces: their stable ids, corner orders and neighbours (for faces a step added) */
+  faces: PaintFaces;
+  /** each vertex's vertex in the model as imported and attached to */
+  vsrc: Int32Array;
+  /** paint of faces taken out, kept for when they come back */
+  stash: PaintStash;
 }
 
 /** One piece of the model as cut. */
@@ -115,6 +140,25 @@ interface ModelEntry {
   triangles: number; vertices: number; arrays: ArrayNames;
   turn: number[]; scale: number; use: Use[]; palette: RGB[]; names?: string[]; look: ProjectModel['look'];
   paint: boolean;
+  source?: SourceEntry;
+}
+interface ImportedEntry {
+  name: string; format: string; units: ImportedModel['units']; notes: string[];
+  materials: MaterialEntry[];
+  triangles: number; vertices: number; arrays: ArrayNames;
+  rig?: RigEntry;
+}
+type ChannelOf = Animation['channels'][number];
+interface RigEntry {
+  names: string[]; parents: number[]; weights: boolean;
+  animations: { name: string; duration: number; fps: number; channels: { bone: number; path: ChannelOf['path']; interpolation: ChannelOf['interpolation']; keys: number; values: number }[] }[];
+}
+interface SourceEntry {
+  base: ImportedEntry;
+  pose: SourceState['pose'];
+  clean: SourceState['clean'];
+  attachments: { id: string; label: string; slot: number; place: Attachment['place']; fit: number; model: ImportedEntry }[];
+  faces: number; vertices: number; donor: boolean; stash: number;
 }
 interface PieceEntry { name: string; kind: ProjectPiece['kind']; faces: CutFace[]; axis?: [number, number, number]; volume: number; nearest: number; triangles: number; vertices: number; arrays: ArrayNames; paint: boolean }
 
@@ -144,7 +188,7 @@ function* bytesOf(a: ArrayBufferView): Generator<Uint8Array> {
   for (let i = 0; i < b.length; i += CHUNK) yield b.subarray(i, Math.min(b.length, i + CHUNK));
 }
 
-type ArrayKind = Float32Array | Uint32Array | Uint16Array | Uint8Array;
+type ArrayKind = Float64Array | Float32Array | Int32Array | Uint32Array | Uint16Array | Uint8Array;
 function arrayFrom<T extends ArrayKind>(bytes: Uint8Array | undefined, Ctor: { new (b: ArrayBuffer, o: number, n: number): T; BYTES_PER_ELEMENT: number }, length: number, what: string): T {
   if (!bytes) throw new Error(`the project has no ${what}`);
   const size = Ctor.BYTES_PER_ELEMENT;
@@ -342,6 +386,56 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
       triangles: n, vertices: m.mesh.positions.length / 3, arrays,
       turn: pm.turn.slice(), scale: pm.scale, use: pm.use.slice(), palette: pm.palette.map((c) => [...c] as RGB), ...(pm.names?.some((n) => n) ? { names: pm.names.slice() } : {}), look: pm.look,
       paint: !!pm.paint,
+      ...(pm.source ? { source: await addSource(prefix, pm.source, n, m.mesh.positions.length / 3) } : {}),
+    };
+  }
+  /** A model as imported, with its skeleton. */
+  async function addImported(prefix: string, m: ImportedModel): Promise<ImportedEntry> {
+    const arrays = await addArrays(prefix, m.mesh, m);
+    const materials: MaterialEntry[] = [];
+    for (const mat of m.materials) materials.push(await addMaterial(mat));
+    const e: ImportedEntry = { name: m.name, format: m.format, units: m.units, notes: m.notes, materials, triangles: m.mesh.triangles.length / 3, vertices: m.mesh.positions.length / 3, arrays };
+    if (m.rig) e.rig = await addRig(`${prefix}/rig`, m.rig);
+    return e;
+  }
+  async function addRig(prefix: string, r: Rig): Promise<RigEntry> {
+    await zip.add(`${prefix}/bind.f64`, bytesOf(r.bindWorld));
+    await zip.add(`${prefix}/rest.f64`, bytesOf(r.rest));
+    await zip.add(`${prefix}/frame.f64`, bytesOf(r.frame));
+    if (r.joints && r.weights) {
+      await zip.add(`${prefix}/joints.i32`, bytesOf(r.joints));
+      await zip.add(`${prefix}/weights.f32`, bytesOf(r.weights));
+    }
+    const animations: RigEntry['animations'] = [];
+    for (const [i, a] of r.animations.entries()) {
+      await zip.add(`${prefix}/animation-${i}.f32`, (function* () { for (const c of a.channels) { yield* bytesOf(c.times); yield* bytesOf(c.values); } })());
+      animations.push({ name: a.name, duration: a.duration, fps: a.fps, channels: a.channels.map((c) => ({ bone: c.bone, path: c.path, interpolation: c.interpolation, keys: c.times.length, values: c.values.length })) });
+    }
+    return { names: r.names.slice(), parents: Array.from(r.parents), weights: !!(r.joints && r.weights), animations };
+  }
+  async function addSource(prefix: string, src: ProjectSource, triangles: number, vertices: number): Promise<SourceEntry> {
+    if (src.faces.ids.length !== triangles || src.vsrc.length !== vertices) throw new Error('the model\'s face ids don\'t match it');
+    const base = await addImported(`${prefix}/source`, src.base);
+    const attachments: SourceEntry['attachments'] = [];
+    for (const [i, a] of src.state.attachments.entries()) {
+      attachments.push({ id: a.id, label: a.label, slot: a.slot, place: a.place, fit: a.fit, model: await addImported(`${prefix}/source/attached-${i}`, a.model) });
+    }
+    await zip.add(`${prefix}/faces/ids.f64`, bytesOf(src.faces.ids));
+    await zip.add(`${prefix}/faces/perm.u8`, bytesOf(src.faces.perm));
+    if (src.faces.donor) await zip.add(`${prefix}/faces/donor.f64`, bytesOf(src.faces.donor));
+    await zip.add(`${prefix}/faces/vsrc.i32`, bytesOf(src.vsrc));
+    const kept = [...src.stash.entries()];
+    if (kept.length) {
+      await zip.add(`${prefix}/faces/stash-ids.f64`, bytesOf(Float64Array.from(kept, ([id]) => id)));
+      await zip.add(`${prefix}/faces/stash-paint.u8`, bytesOf(Uint8Array.from(kept, ([, k]) => k.colour)));
+      await zip.add(`${prefix}/faces/stash-perm.u8`, bytesOf(Uint8Array.from(kept, ([, k]) => k.perm)));
+      const codes = new Map<number, string>();
+      kept.forEach(([, k], i) => { if (k.code) codes.set(i, k.code); });
+      await zip.add(`${prefix}/faces/stash-codes.bin`, encodeCodes(codes));
+    }
+    return {
+      base, pose: src.state.pose, clean: src.state.clean, attachments,
+      faces: triangles, vertices, donor: !!src.faces.donor, stash: kept.length,
     };
   }
 
@@ -437,7 +531,70 @@ export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Proje
       name: e.name, format: e.format, units: e.units, notes: e.notes ?? [], materials: e.materials.map(material),
       mesh: a.mesh, uvs: a.uvs, vertexColours: a.vertexColours, faceMaterial: a.faceMaterial, faceGroup: a.faceGroup,
     };
-    return { model: imported, turn: e.turn, scale: e.scale, use: e.use, palette: e.palette, ...(Array.isArray(e.names) ? { names: e.names.map(String) } : {}), look: e.look, paint: e.paint ? paint(prefix, e.triangles) : null };
+    const out: ProjectModel = { model: imported, turn: e.turn, scale: e.scale, use: e.use, palette: e.palette, ...(Array.isArray(e.names) ? { names: e.names.map(String) } : {}), look: e.look, paint: e.paint ? paint(prefix, e.triangles) : null };
+    if (e.source) out.source = source(prefix, e.source);
+    return out;
+  }
+  function importedModel(prefix: string, e: ImportedEntry): ImportedModel {
+    const a = arrays(prefix, e);
+    const m: ImportedModel = {
+      name: e.name, format: e.format, units: e.units, notes: e.notes ?? [], materials: e.materials.map(material),
+      mesh: a.mesh, uvs: a.uvs, vertexColours: a.vertexColours, faceMaterial: a.faceMaterial, faceGroup: a.faceGroup,
+    };
+    if (e.rig) m.rig = rig(`${prefix}/rig`, e.rig, e.vertices);
+    return m;
+  }
+  function rig(prefix: string, e: RigEntry, vertices: number): Rig {
+    const n = e.names.length;
+    const parents = Int32Array.from(e.parents);
+    const bindWorld = arrayFrom(read(`${prefix}/bind.f64`), Float64Array, n * 16, 'bind pose');
+    const animations: Animation[] = e.animations.map((a, i) => {
+      const total = a.channels.reduce((s, c) => s + c.keys + c.values, 0);
+      const all = arrayFrom(read(`${prefix}/animation-${i}.f32`), Float32Array, total, `animation ${a.name}`);
+      let at = 0;
+      const channels = a.channels.map((c) => {
+        const times = all.slice(at, at + c.keys); at += c.keys;
+        const values = all.slice(at, at + c.values); at += c.values;
+        return { bone: c.bone, path: c.path, interpolation: c.interpolation, times, values };
+      });
+      return { name: a.name, duration: a.duration, fps: a.fps, channels };
+    });
+    return {
+      names: e.names.map(String), parents, bindWorld, bindLocal: localsOf(bindWorld, parents),
+      rest: arrayFrom(read(`${prefix}/rest.f64`), Float64Array, n * 10, 'rest pose'),
+      frame: arrayFrom(read(`${prefix}/frame.f64`), Float64Array, n * 16, 'bone frames'),
+      animations,
+      joints: e.weights ? arrayFrom(read(`${prefix}/joints.i32`), Int32Array, vertices * 4, 'bone weights') : null,
+      weights: e.weights ? arrayFrom(read(`${prefix}/weights.f32`), Float32Array, vertices * 4, 'bone weights') : null,
+    };
+  }
+  function source(prefix: string, e: SourceEntry): ProjectSource {
+    const base = importedModel(`${prefix}/source`, e.base);
+    const attachments: Attachment[] = (e.attachments ?? []).map((a, i) => ({
+      id: String(a.id), label: String(a.label), slot: Number(a.slot) || 0, place: checkPlace(a.place), fit: Number(a.fit) || 1,
+      model: importedModel(`${prefix}/source/attached-${i}`, a.model),
+    }));
+    const clean = { partsOff: (e.clean?.partsOff ?? []).map(Number), steps: (e.clean?.steps ?? []).map(checkOp) };
+    const pose = { animation: e.pose?.animation ?? null, bones: e.pose?.bones ?? {} };
+    const stash: PaintStash = new Map();
+    if (e.stash) {
+      const ids = arrayFrom(read(`${prefix}/faces/stash-ids.f64`), Float64Array, e.stash, 'paint of faces taken out');
+      const colour = arrayFrom(read(`${prefix}/faces/stash-paint.u8`), Uint8Array, e.stash, 'paint of faces taken out');
+      const perm = arrayFrom(read(`${prefix}/faces/stash-perm.u8`), Uint8Array, e.stash, 'paint of faces taken out');
+      const codesFile = read(`${prefix}/faces/stash-codes.bin`);
+      const codes = codesFile ? decodeCodes(codesFile) : new Map<number, string>();
+      ids.forEach((id, i) => stash.set(id, { colour: colour[i], perm: perm[i], ...(codes.has(i) ? { code: codes.get(i) } : {}) }));
+    }
+    return {
+      base, state: { pose, clean: clean.steps.length || clean.partsOff.length ? clean : emptyClean(), attachments },
+      faces: {
+        ids: arrayFrom(read(`${prefix}/faces/ids.f64`), Float64Array, e.faces, 'face ids'),
+        perm: arrayFrom(read(`${prefix}/faces/perm.u8`), Uint8Array, e.faces, 'face ids'),
+        ...(e.donor ? { donor: arrayFrom(read(`${prefix}/faces/donor.f64`), Float64Array, e.faces, 'face ids') } : {}),
+      },
+      vsrc: arrayFrom(read(`${prefix}/faces/vsrc.i32`), Int32Array, e.vertices, 'vertex sources'),
+      stash,
+    };
   }
 
   const original = model('original', head.models.original);
