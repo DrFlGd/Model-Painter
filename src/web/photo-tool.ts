@@ -452,7 +452,7 @@ export class PhotoTool {
       const secs = ((performance.now() - t0) / 1000).toFixed(1);
       this.result.textContent = `Painted from ${ready.length === 1 ? 'the photo' : `${ready.length} photos`}: ${seen.toLocaleString()} triangles seen, ${changed.toLocaleString()} changed, ${r.splitFaces.toLocaleString()} split where colours meet (${secs} s). Undo takes it off.`
         + (r.notes.length ? ` ${r.notes.join(' ')}` : '');
-      host.status('Painted from the photos. Undo takes it off; touch it up on the Paint tab.');
+      host.status('Painted from the photos. Undo takes it off; touch it up on Colour → Paint.');
       return true;
     } catch (e) {
       host.status(e instanceof Cancelled ? 'Painting stopped.' : `Painting from the photos failed: ${(e as Error).message}`);

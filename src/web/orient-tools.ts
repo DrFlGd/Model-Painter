@@ -204,7 +204,7 @@ export class OrientTools {
     this.fit.className = `small ${f.fits ? 'ok' : 'warn'}`;
     this.fit.textContent = (f.fits
       ? `It fits on the ${b.name} (${b.size[0]} × ${b.size[1]} × ${b.height} mm)${f.turned ? ', turned a quarter round' : ''}.`
-      : `Too big for the ${b.name}: ${f.why}. Make it smaller, or cut it into pieces on the Cut tab.`)
+      : `Too big for the ${b.name}: ${f.why}. Make it smaller, or cut it into pieces on Print → Cut.`)
       + (pieces ? (tooBig.length ? ` Cut pieces too big for it: ${tooBig.map((x) => x.name).join(', ')}.` : ' Every cut piece fits laid flat.') : '');
     if (p.showBed && this.active) {
       const [W, D] = b.size;

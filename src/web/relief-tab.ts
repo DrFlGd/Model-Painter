@@ -184,8 +184,8 @@ export class ReliefTab {
     $('relief-texture-need').classList.toggle('hidden', !t || !!w);
     $('relief-need-text').textContent = this.host.hasWatertight()
       ? 'Raised colours and texture relief are made on the watertight model: show it to use them.'
-      : 'Raised colours and texture relief are made on the watertight model: make the model watertight on the Finish tab first.';
-    $('relief-go-finish').textContent = this.host.hasWatertight() ? 'Show the watertight model' : 'To the Finish tab';
+      : 'Raised colours and texture relief are made on the watertight model: make the model watertight on Shape → Watertight first.';
+    $('relief-go-finish').textContent = this.host.hasWatertight() ? 'Show the watertight model' : 'To Shape → Watertight';
     for (const id of ['relief-colours-run', 'relief-texture-run']) $<HTMLButtonElement>(id).disabled = !w;
     // Mesh and Displace, Simplify and Show thickness work on the model shown, as opened or watertight
     for (const id of ['relief-displace-run', 'relief-simplify-run', 'relief-thickness-run']) $<HTMLButtonElement>(id).disabled = !t;
@@ -207,7 +207,7 @@ export class ReliefTab {
     });
     $('relief-colours').replaceChildren(...rows);
     const stamps = w?.stamps?.records.filter((r) => r.relief?.some((x) => x) || r.border?.relief).length ?? 0;
-    $('relief-stamps-note').textContent = stamps ? `${plural(stamps, 'stamp')} with heights of ${stamps === 1 ? 'its' : 'their'} own (set in the stamp's panel): those win over the colours'.` : 'A stamp\'s layers and border can have heights of their own: choose the stamp on the Paint tab.';
+    $('relief-stamps-note').textContent = stamps ? `${plural(stamps, 'stamp')} with heights of ${stamps === 1 ? 'its' : 'their'} own (set in the stamp's panel): those win over the colours'.` : 'A stamp\'s layers and border can have heights of their own: choose the stamp on Colour → Paint.';
     // texture relief: where
     const area = $<HTMLSelectElement>('relief-area').value;
     const which = $<HTMLSelectElement>('relief-area-which');
@@ -281,7 +281,7 @@ export class ReliefTab {
     this.discard();
     const id = this.host.replace(p.model, p.what);
     if (p.inlays?.length) this.inlaysOf.set(id, p.inlays);
-    this.host.status(`${p.what} applied${p.inlays?.length ? `; ${plural(p.inlays.length, 'inlay')} go into Split by colour` : ''}. Undo on the Relief tab takes it back.`);
+    this.host.status(`${p.what} applied${p.inlays?.length ? `; ${plural(p.inlays.length, 'inlay')} go into Split by colour` : ''}. Undo on Detail step takes it back.`);
     this.render();
   }
 
@@ -442,6 +442,6 @@ export class ReliefTab {
       printSize: true,
     };
     await this.host.openModel(model, `${stem} lithophane`);
-    this.host.status(coloured ? 'The lithophane is open, the picture on its relief side: the Textures tab paints it in your filaments for colour layers.' : 'The lithophane is open: save it as a 3MF or STL to print.');
+    this.host.status(coloured ? 'The lithophane is open, the picture on its relief side: Colour → From textures paints it in your filaments for colour layers.' : 'The lithophane is open: save it as a 3MF or STL to print.');
   }
 }

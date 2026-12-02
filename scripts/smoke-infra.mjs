@@ -5,6 +5,18 @@
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 
+// the steps in the header, then the part of the step (when the step has more than one)
+const STEP_OF = { model: 'open', pose: 'shape', clean: 'shape', finish: 'shape', textures: 'colour', paint: 'colour', relief: 'detail', print: 'print', cut: 'print' };
+async function goTab(page, t) {
+  await page.click(`#steps button[data-step="${STEP_OF[t]}"]`);
+  const sub = page.locator(`#subtabs button[data-tab="${t}"]`);
+  if (await sub.isVisible()) await sub.click();
+  await openFolds(page);
+}
+// the folds (More tools, Other formats…) opened, so the checks reach what is in them
+const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details.more')) d.open = true; });
+
+
 export async function smokeInfra({ page, check, open, out, unzip }) {
   const statusText = () => page.textContent('#status');
   const paintState = () => page.evaluate(() => { const p = window.modelPainter.paint; return Array.from(p.faceMaterial).join('') + '|' + Array.from(p.codes.entries()).sort((a, b) => a[0] - b[0]).join('|'); });
@@ -14,7 +26,7 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
 
   // ---------- Prepare texture shows the texture as it will be painted on the model ----------
   {
-    await page.click('button[data-tab="textures"]');
+    await goTab(page, 'textures');
     await page.click('button#prepare-texture');
     await page.waitForSelector('dialog#prepare-texture .prep-model canvas');
     await page.waitForFunction(() => Number(document.querySelector('dialog#prepare-texture .prep-model')?.dataset.shown) > 0, null, { timeout: 30000 });
@@ -38,7 +50,7 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
     await page.click('#tex-cancel');
     check((await page.locator('dialog#prepare-texture').count()) === 0, 'and closes with the dialog');
   }
-  await page.click('button[data-tab="paint"]');
+  await goTab(page, 'paint');
   const box = await page.locator('#stage > canvas').first().boundingBox();
   const mid = [box.x + box.width / 2, box.y + box.height / 2];
   const agree = await page.evaluate(() => {
@@ -172,7 +184,7 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
       return { faces: Array.from(p.faceMaterial).join(''), codes: p.codes.size, count: p.count, palette: window.modelPainter.palette.length, shown: window.modelPainter.shown };
     });
     await open(['cube.obj', 'cube.mtl', 'quarters.png']);
-    await page.click('button[data-tab="paint"]');
+    await goTab(page, 'paint');
     await page.click('#recipe-record');
     check((await page.textContent('#recipe-record')) === 'Stop and save…', 'Record starts a recipe');
     await page.evaluate(() => {
@@ -183,7 +195,7 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
       p.snapshot(); p.brush({ x: 20, y: -20, z: 0 }, 2, 0);
     });
     const stamped = await stampDisc();
-    await page.click('button[data-tab="finish"]');
+    await goTab(page, 'finish');
     await page.click('#finish-run');
     await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
     const recorded = await page.textContent('#recipe-info');
@@ -223,7 +235,7 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
     const xml = unzip(readFileSync(join(out, 'recipe-batch.3mf'))).get('3D/3dmodel.model').toString();
     await page.waitForFunction(() => /applied to/.test(document.getElementById('recipe-info').textContent), null, { timeout: 120000 });
     check(d.suggestedFilename() === 'cube.3mf' && /paint_color="/.test(xml) && /applied to 1 model/.test(await page.textContent('#recipe-info')), `applied to files: ${d.suggestedFilename()}, ${await page.textContent('#recipe-info')}`);
-    await page.click('button[data-tab="paint"]');
+    await goTab(page, 'paint');
   }
 
   // ---------- the brush on a bigger model: a sphere of about 200,000 triangles ----------
@@ -240,7 +252,7 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
       await window.modelPainter.open({ name: 'sphere.stl', bytes: new Uint8Array(buf), read: async () => null, list: async () => [] });
       return tris.length;
     });
-    await page.click('button[data-tab="paint"]');
+    await goTab(page, 'paint');
     await page.click('#paint-tools button[data-tool="brush"]');
     await page.keyboard.press('2');
     // the first dab builds the index

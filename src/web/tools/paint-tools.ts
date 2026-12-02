@@ -256,8 +256,10 @@ export class PaintTools {
       h('button', { type: 'button', id: 'palette-replace', title: 'Paint everything in one colour in another, or swap two', onclick: () => this.replaceDialog() }, 'Replace…'),
       h('button', { type: 'button', id: 'palette-merge', title: 'Paint one colour as another and remove it from the list', onclick: () => this.mergeDialog() }, 'Merge…'),
       h('button', { type: 'button', id: 'palette-sort', title: 'Put the colours in order of how much of the model each covers (colour 1 stays first)', onclick: () => this.sortPalette() }, 'Sort by use'));
-    $('palette-add').parentElement!.after(colourOps, h('div', { class: 'pt-protect' }, h('span', { class: 'field-label' }, 'Protect'), this.rulesBox), this.onlySelect.el,
-      h('p', { class: 'small muted' }, 'A protected colour is never painted over, by any tool. Paint only on: the tools change that colour and nothing else.'));
+    // the rarer colour work, folded away
+    $('palette-add').parentElement!.after(h('details', { class: 'more', id: 'colours-more' }, h('summary', null, 'Replace, merge, protect…'),
+      colourOps, h('div', { class: 'pt-protect' }, h('span', { class: 'field-label' }, 'Protect'), this.rulesBox), this.onlySelect.el,
+      h('p', { class: 'small muted' }, 'A protected colour is never painted over, by any tool. Paint only on: the tools change that colour and nothing else.')));
 
     // brush: tip, eraser, pressure
     this.brushTip = segmented<Tip>('brush-tip', 'Tip', [
@@ -277,7 +279,7 @@ export class PaintTools {
       this.buttons.set(t.id, b);
       return b;
     }));
-    $('paint-tools').after(bar);
+    $('paint-tools-rare').after(bar);
     const anchor = $('fill-all').parentElement!;
     const add = (id: ToolId, ...children: (Node | string | null)[]) => {
       const el = h('div', { id: `tool-${id}`, class: 'tool hidden' }, ...children);
@@ -299,8 +301,8 @@ export class PaintTools {
     this.radialAxis.addEventListener('change', () => this.symmetryChanged());
     this.centreInfo = h('span', { class: 'small muted' }, 'Through the middle of the model.');
     this.ditherGrain = slider('dither-grain', 'Dither dot size', { min: 0.2, max: 2, step: 0.05, value: 0.4, unit: 'mm', title: 'The dots soft edges and soft tips mix two colours with: about a nozzle wide' });
-    const step = h('div', { class: 'step', id: 'symmetry-step' },
-      h('h2', null, 'Symmetry'),
+    const step = h('div', { class: 'step', id: 'symmetry-step' }, h('details', { class: 'more', id: 'symmetry-more' },
+      h('summary', null, 'Symmetry and dither'),
       this.mirror[0].el, this.mirror[1].el, this.mirror[2].el,
       this.radial.el,
       h('div', { class: 'field' }, h('span', null, 'Turned round'), this.radialAxis),
@@ -309,7 +311,7 @@ export class PaintTools {
         h('button', { type: 'button', id: 'sym-reset', onclick: () => { this.centre = null; this.symmetryChanged(); } }, 'Model centre')),
       this.centreInfo,
       h('p', { class: 'small muted' }, 'The brush, Fill, Corners, Text, Image, Line, Shape and Band paint every copy at once, as one step.'),
-      this.ditherGrain.el);
+      this.ditherGrain.el));
     $('paint-tools').closest('.step')!.after(step);
     this.renderPalette();
   }
@@ -334,6 +336,7 @@ export class PaintTools {
     if (t !== this.tool) this.preview.keep();
     this.tool = t;
     for (const [id, b] of this.buttons) b.classList.toggle('active', id === t);
+    if (t) (document.getElementById('tools-more') as HTMLDetailsElement | null)?.setAttribute('open', ''); // kept open while one of its tools is in use
     for (const [id, p] of this.panels) p.classList.toggle('hidden', id !== t);
     if (t) this.host.stepAside();
     if (t !== 'line') { this.points = []; this.paths = []; }

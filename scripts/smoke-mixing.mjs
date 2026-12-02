@@ -7,6 +7,18 @@
 import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 
+// the steps in the header, then the part of the step (when the step has more than one)
+const STEP_OF = { model: 'open', pose: 'shape', clean: 'shape', finish: 'shape', textures: 'colour', paint: 'colour', relief: 'detail', print: 'print', cut: 'print' };
+async function goTab(page, t) {
+  await page.click(`#steps button[data-step="${STEP_OF[t]}"]`);
+  const sub = page.locator(`#subtabs button[data-tab="${t}"]`);
+  if (await sub.isVisible()) await sub.click();
+  await openFolds(page);
+}
+// the folds (More tools, Other formats…) opened, so the checks reach what is in them
+const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details.more')) d.open = true; });
+
+
 const ID = /^[CMYKW]\d+(-[CMYKW]\d+){1,2}$/;
 
 // a few mixes in Bambu Studio's standard_color_recipes.json shape (made up for the test, colours only)
@@ -30,7 +42,7 @@ export async function smokeMixing({ page, check, open, out, unzip }) {
   const recipeFile = join(out, 'standard_color_recipes.json');
   writeFileSync(recipeFile, JSON.stringify(RAW));
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
-  await page.click('button[data-tab="textures"]');
+  await goTab(page, 'textures');
   await page.click('#prepare-texture');
   await page.waitForSelector('dialog#prepare-texture');
   await page.click('#tex-mode button[data-mode="mixing"]');
@@ -99,7 +111,7 @@ export async function smokeMixing({ page, check, open, out, unzip }) {
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   const reopened = await page.evaluate(() => ({ palette: window.modelPainter.palette.length, most: Math.max(...window.modelPainter.paint.faceMaterial) }));
   check(reopened.palette === 20 && reopened.most === 19 && !(await page.isDisabled('#export-mixing')), `a project with 20 mixes opens again with all 20: ${JSON.stringify(reopened)}`);
-  await page.click('button[data-tab="textures"]');
+  await goTab(page, 'textures');
   await page.click('#prepare-texture');
   await page.waitForSelector('dialog#prepare-texture #tex-mode button.active');
   check(await page.getAttribute('#tex-mode button.active', 'data-mode') === 'mixing', 'and Prepare texture opens in Colour mixing');
