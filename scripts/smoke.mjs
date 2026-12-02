@@ -19,6 +19,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, extname } from 'node:path';
 import { deflateSync, inflateRawSync } from 'node:zlib';
+import { smokeInfra } from './smoke-infra.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -1068,6 +1069,9 @@ await page.dispatchEvent('#brush-num', 'change');
   check((await page.locator('#library .lib-card').count()) === 0, 'Delete removes it from the library');
   await page.keyboard.press('Escape');
 }
+
+// 0.5: picking by ray, the brush on a bigger model, history, previews, exports and recipes (smoke-infra.mjs)
+await smokeInfra({ page, check, open, out, unzip });
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

@@ -1,5 +1,6 @@
 name: Desktop app
-# Tests every pull request and push, and builds the Windows app: an installer
+# Tests every pull request and push (and runs the smoke test in Chromium on
+# pull requests), and builds the Windows app: an installer
 # (ModelPainter_<version>_x64-setup.exe) and a portable zip that runs where it
 # is unzipped. A push to main whose version (src-tauri/tauri.conf.json) has no
 # release yet publishes one, tagged v<version>, with the notes in
@@ -36,6 +37,26 @@ jobs:
           echo "package.json $a, tauri.conf.json $b, Cargo.toml $c"
           [ "$a" = "$b" ] && [ "$b" = "$c" ]
           [ -f "docs/releases/$b.md" ] || { echo "docs/releases/$b.md is missing"; exit 1; }
+
+  smoke:
+    # the built app in Chromium (scripts/smoke.mjs), on pull requests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run smoke
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: smoke-screenshots
+          path: /tmp/model-painter-smoke-*/*.png
+          if-no-files-found: ignore
 
   check:
     runs-on: ubuntu-latest

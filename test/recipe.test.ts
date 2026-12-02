@@ -1,0 +1,147 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { PaintModel } from '../src/core/paint-model.ts';
+import type { IndexedMesh } from '../src/core/mesh.ts';
+import type { RGB } from '../src/core/colour.ts';
+import {
+  boxOf, relativePoint, absolutePoint, relativeView, pinhole, pinholeStampView, pinholeCandidates,
+  encodeLabels, decodeLabels, RecipeRecorder, makeRecipe, parseRecipe, replay, REPLAYABLE, describeStep, type Vec3,
+} from '../src/core/recipe.ts';
+
+/** Two boxes side by side (two parts), each split into an n × n grid on every side, `s` mm across, moved by `at`. */
+function twoBoxes(n = 6, s = 10, at: Vec3 = [0, 0, 0]): IndexedMesh {
+  const positions: number[] = [], triangles: number[] = [];
+  const face = (o: Vec3, u: Vec3, v: Vec3) => {
+    const base = positions.length / 3;
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) for (let k = 0; k < 3; k++) positions.push(o[k] + (u[k] * i) / n + (v[k] * j) / n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const a = base + j * (n + 1) + i;
+      triangles.push(a, a + 1, a + n + 2, a, a + n + 2, a + n + 1);
+    }
+  };
+  for (const ox of [0, 2 * s]) {
+    const o = (x: number, y: number, z: number): Vec3 => [at[0] + ox + x, at[1] + y, at[2] + z];
+    face(o(0, 0, 0), [0, s, 0], [s, 0, 0]); // bottom
+    face(o(0, 0, s), [s, 0, 0], [0, s, 0]); // top
+    face(o(0, 0, 0), [s, 0, 0], [0, 0, s]); // front
+    face(o(0, s, 0), [0, 0, s], [s, 0, 0]); // back
+    face(o(0, 0, 0), [0, 0, s], [0, s, 0]); // left
+    face(o(s, 0, 0), [0, s, 0], [0, 0, s]); // right
+  }
+  return { positions: Float32Array.from(positions), triangles: Uint32Array.from(triangles) };
+}
+const scaled = (m: IndexedMesh, k: number, d: Vec3): IndexedMesh => ({
+  positions: m.positions.map((v, i) => v * k + d[i % 3]), triangles: m.triangles.slice(),
+});
+const PALETTE: RGB[] = [[240, 240, 240], [200, 30, 30], [30, 30, 200], [30, 160, 60]];
+
+test('points and views kept against the box land in the same place on a bigger box', () => {
+  const a = boxOf([0, 0, 0, 10, 20, 30]), b = boxOf([5, 5, 5, 25, 45, 65]);
+  const r = relativePoint(a, [5, 10, 30]);
+  assert.deepEqual(r, [0.5, 0.5, 1]);
+  assert.deepEqual(absolutePoint(b, r), [15, 25, 65]);
+  // a flat side: the middle
+  assert.deepEqual(relativePoint(boxOf([0, 0, 0, 10, 10, 0]), [3, 4, 0]), [0.3, 0.4, 0.5]);
+  // a pinhole's ray through a pixel projects back onto it, and the box's middle is the picture's middle
+  const view = relativeView(a, [40, -60, 50], [5, 10, 15], [0, 0, 1], 30);
+  const cam = pinhole(view, b, 400, 300);
+  for (const [px, py] of [[0, 0], [200, 150], [399, 17], [55, 280]]) {
+    const d = cam.ray(px, py);
+    const p = cam.project(cam.eye[0] + d[0] * 7, cam.eye[1] + d[1] * 7, cam.eye[2] + d[2] * 7);
+    assert.ok(Math.abs(p[0] - px) < 1e-6 && Math.abs(p[1] - py) < 1e-6 && p[2] > 0, `${px},${py} → ${p}`);
+  }
+  const mid = cam.project(15, 25, 35);
+  assert.ok(Math.abs(mid[0] - 200) < 1e-6 && Math.abs(mid[1] - 150) < 1e-6);
+});
+
+test('a stamp picture is kept as runs and comes back the same', () => {
+  const labels = new Int16Array(1000).fill(-1);
+  labels.fill(2, 100, 400); labels[500] = 0; labels.fill(15, 900);
+  const text = encodeLabels(labels);
+  assert.ok(text.length < 40, text);
+  assert.deepEqual(decodeLabels(text, 1000), labels);
+  assert.throws(() => decodeLabels(text, 999), /damaged/);
+  assert.throws(() => decodeLabels('1*x', 1), /damaged/);
+});
+
+test('a recipe recorded on one model paints another of another size and place the same', async () => {
+  const meshA = twoBoxes();
+  const a = new PaintModel(meshA);
+  a.usePalette(PALETTE.slice(0, 2));
+  // the stamp is seen from above and in front of the left box
+  const eye: Vec3 = [5, -25, 30], target: Vec3 = [5, 5, 5], up: Vec3 = [0, 0, 1], fov = 30;
+  const rec = new RecipeRecorder(() => ({ eye, target, up, fov }));
+  PaintModel.observe = (m, op) => rec.hear(m, op);
+  try {
+    a.snapshot(); a.usePalette(PALETTE, [], true);
+    a.snapshot(); a.fillAll(1);
+    // the right box's part, from a point on its top
+    const top = a.nearest(25, 5, 10)!;
+    a.snapshot(); a.bucket(top.face, top.weights, 2, { mode: 'part' });
+    // a stroke of three dabs, then another
+    a.snapshot(); a.brush({ x: 5, y: 0, z: 5 }, 1.5, 0); a.brush({ x: 6, y: 0, z: 5 }, 1.5, 0); a.brush({ x: 7, y: 0, z: 5 }, 1.5, 0);
+    a.snapshot(); a.brush({ x: 2, y: 0, z: 2 }, 1.5, 0);
+    // a stamp: a disc in the middle of a 160 × 120 picture
+    const W = 160, H = 120;
+    const labels = new Int16Array(W * H).fill(-1);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x - 80) ** 2 + (y - 60) ** 2 < 15 ** 2) labels[y * W + x] = 3;
+    const camA = pinhole(relativeView(boxOf(meshA.positions), eye, target, up, fov), boxOf(meshA.positions), W, H);
+    a.snapshot();
+    const n = a.paintLabels({ labels, width: W, height: H }, pinholeStampView(a, camA, W), pinholeCandidates(a, camA, labels, W, H));
+    assert.ok(n > 0, 'the stamp painted the model');
+    rec.watertight();
+  } finally { PaintModel.observe = null; }
+
+  assert.deepEqual(rec.steps.map((s) => s.kind), ['palette', 'fill-all', 'fill', 'brush', 'stamp', 'watertight']);
+  assert.equal(rec.steps[3].kind === 'brush' && rec.steps[3].strokes, 2);
+  const recipe = parseRecipe(JSON.stringify(makeRecipe('Two boxes', rec.steps, { finish: { 'finish-sheet': '1' }, base: 'none', save: {} })));
+  assert.equal(recipe.name, 'Two boxes');
+  assert.deepEqual(recipe.steps.filter((s) => !REPLAYABLE[s.kind]).map(describeStep), ['Brush: 2 strokes (not done again)']);
+
+  // B: twice the size, somewhere else; the brush is not done again, so A without it is what B should match
+  const meshB = scaled(meshA, 2, [100, -40, 7]);
+  const b = new PaintModel(meshB);
+  b.usePalette(PALETTE.slice(0, 2));
+  let madeWatertight = 0;
+  let pal: RGB[] = [];
+  const result = await replay(recipe, {
+    paint: () => b,
+    palette: (c, _names, p) => { pal = c; p.usePalette(c, _names, true); },
+    watertight: async () => { madeWatertight++; return true; },
+  });
+  assert.deepEqual(result.skipped, ['Brush: 2 strokes (not done again)']);
+  assert.deepEqual(result.missed, []);
+  assert.equal(result.done, 5);
+  assert.equal(madeWatertight, 1);
+  assert.equal(pal.length, 4);
+  // the right box as on A (its top, a part of its own here, colour 3; the rest colour 2), which no brush touched
+  const half = b.count / 2;
+  assert.deepEqual([...b.faceMaterial.subarray(half)], [...a.faceMaterial.subarray(half)]);
+  assert.ok(b.faceMaterial.subarray(half).includes(2) && b.faceMaterial.subarray(half).includes(1));
+  const stamped = [...b.codes.keys()].filter((f) => f < half).length + [...b.faceMaterial.subarray(0, half)].filter((m) => m === 3).length;
+  assert.ok(stamped > 0, 'the disc reached B');
+  // and on the same triangles as on A (brush aside, which only touched the front's lower left)
+  const disc = (m: PaintModel) => [...Array(half).keys()].filter((f) => m.faceMaterial[f] === 3 || (m.codes.get(f) ?? '').length > 0 && m.colourAt(f, [1 / 3, 1 / 3, 1 / 3]) === 3);
+  const onA = new Set(disc(a)), onB = disc(b);
+  assert.ok(onB.length > 0 && onB.filter((f) => onA.has(f)).length >= onB.length * 0.9, `${onB.length} on B, ${onA.size} on A`);
+});
+
+test('a damaged or foreign recipe is turned away with why', () => {
+  assert.throws(() => parseRecipe('nonsense'), /not JSON/);
+  assert.throws(() => parseRecipe({ format: 'other' }), /not a Model Painter recipe/);
+  assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 99, steps: [] }), /newer/);
+  assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 1, steps: [{ kind: 'fill', colour: 1, at: [0, 0], rule: { mode: 'part' } }] }), /Step 1/);
+  assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 1, steps: [{ kind: 'erase-all' }] }), /Step 1/);
+  const ok = parseRecipe({ format: 'model-painter-recipe', version: 1, name: '  ', steps: [{ kind: 'watertight' }] });
+  assert.equal(ok.name, 'Recipe');
+});
+
+test('a fill whose point is nowhere near the other model is reported, not guessed', async () => {
+  const a = new PaintModel(twoBoxes());
+  const recipe = makeRecipe('Far', [{ kind: 'fill', colour: 1, at: [0.5, 0.5, 0.5], rule: { mode: 'part' } }], null);
+  // the middle of the box between the two boxes is in the gap, a box width from either
+  const r = await replay(recipe, { paint: () => a, palette: () => {}, watertight: async () => true });
+  assert.equal(r.done, 0);
+  assert.equal(r.missed.length, 1);
+  assert.ok(a.faceMaterial.every((m) => m === 0));
+});

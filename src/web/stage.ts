@@ -33,6 +33,8 @@ export class Stage {
   private host: HTMLElement;
   /** called after each frame (the overlay redraws then) */
   onFrame: (() => void) | null = null;
+  /** called before anything is drawn (the paint catches up then, once a frame) */
+  beforeDraw: (() => void) | null = null;
 
   constructor(host: HTMLElement) {
     this.host = host;
@@ -64,6 +66,7 @@ export class Stage {
       if (this.controls.enableDamping && this.controls.update()) this.wanted = true;
       if (!this.wanted) return;
       this.wanted = false;
+      this.beforeDraw?.();
       this.renderer.render(this.scene, this.camera);
       this.onFrame?.();
     };
@@ -144,6 +147,7 @@ export class Stage {
    * not in the view, such as a piece laid flat to print).
    */
   async thumbnail(size = 512, object?: THREE.Object3D): Promise<Uint8Array> {
+    this.beforeDraw?.();
     let scene = this.scene;
     if (object) {
       scene = new THREE.Scene();
