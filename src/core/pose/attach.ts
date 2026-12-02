@@ -86,8 +86,7 @@ export function holderOf(names: string[], bindWorld: Float64Array, bone: string 
 
 const UNIT_MM: Record<ImportedModel['units'], number> = { mm: 1, cm: 10, m: 1000, in: 25.4, unknown: 1 };
 
-/** How many of `onto`'s units one of `model`'s is: 1 when either doesn't say. */
+/** How many of `onto`'s units one of `model`'s is (a model that doesn't say is taken as millimetres, as the app takes it). */
 export function fitOf(model: ImportedModel, onto: ImportedModel): number {
-  if (model.units === 'unknown' || onto.units === 'unknown') return 1;
   return UNIT_MM[model.units] / UNIT_MM[onto.units];
 }

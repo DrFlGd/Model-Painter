@@ -32,6 +32,7 @@ import { checkPlace, type Attachment } from './pose/attach.ts';
 import type { SourceState } from './working.ts';
 import { checkOp, emptyClean } from './clean/steps.ts';
 import type { PaintFaces, PaintStash } from './clean/paint.ts';
+import { checkSavedList, type SavedPose } from './pose/saved.ts';
 import { ZipWriter } from './zip-write.ts';
 import { unzip } from './zip-read.ts';
 
@@ -76,6 +77,8 @@ export interface ProjectSource {
   vsrc: Int32Array;
   /** paint of faces taken out, kept for when they come back */
   stash: PaintStash;
+  /** poses saved for its skeleton */
+  poses?: SavedPose[];
 }
 
 /** One piece of the model as cut. */
@@ -159,6 +162,7 @@ interface SourceEntry {
   clean: SourceState['clean'];
   attachments: { id: string; label: string; slot: number; place: Attachment['place']; fit: number; model: ImportedEntry }[];
   faces: number; vertices: number; donor: boolean; stash: number;
+  poses?: SavedPose[];
 }
 interface PieceEntry { name: string; kind: ProjectPiece['kind']; faces: CutFace[]; axis?: [number, number, number]; volume: number; nearest: number; triangles: number; vertices: number; arrays: ArrayNames; paint: boolean }
 
@@ -436,6 +440,7 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
     return {
       base, pose: src.state.pose, clean: src.state.clean, attachments,
       faces: triangles, vertices, donor: !!src.faces.donor, stash: kept.length,
+      ...(src.poses?.length ? { poses: src.poses } : {}),
     };
   }
 
@@ -594,6 +599,7 @@ export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Proje
       },
       vsrc: arrayFrom(read(`${prefix}/faces/vsrc.i32`), Int32Array, e.vertices, 'vertex sources'),
       stash,
+      ...(e.poses ? { poses: checkSavedList(e.poses) } : {}),
     };
   }
 
