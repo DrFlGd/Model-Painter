@@ -55,7 +55,9 @@ dialog).
    merging similar ones, leaving out ones that cover little, a chip per colour
    with how much of the model it covers (click to drop it, or change it to
    the filament you have), smoothing, specks, exposure, contrast, saturation
-   and the smallest feature kept. **Paint the model** paints every triangle.
+   and the smallest feature kept. Under them the model itself shows the
+   texture as it will be painted, following the settings; drag to turn it,
+   scroll to zoom. **Paint the model** paints every triangle.
 5. **Paint**: up to 16 colours (click one to paint with it, its arrow to
    change it; keys 1 to 9 pick colours 1 to 9, 0 picks colour 10, and Shift
    with 1 to 6 colours 11 to 16). Each colour has a name, its colour in words
@@ -115,6 +117,10 @@ dialog).
    Undo and redo with Ctrl+Z and Ctrl+Y; undo also takes back what a step did
    to the colours (a colour removed, the colours of Paint the model, the new
    colours a picture stamp added). The undo steps are not kept in a project.
+   **History** lists every step with a picture of the paint after it: click
+   one to go back to it. Painting after going back starts a branch; the steps
+   you went back from stay in the list (indented) and come back with a click.
+   The last 100 steps are kept, fewer on a big model.
 
    **Text** is set in one of 64 fonts that come with the app (Print
    Factory's: sans, rounded, condensed, display, serif, stencil, pixel,
@@ -162,7 +168,11 @@ dialog).
 6. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
    object's own filament), a 3MF split into one solid part per colour (for a
    closed model, such as the watertight one; **Colour depth** says how deep
-   each colour goes), or an STL. **Each piece** saves every piece of the cut
+   each colour goes), an STL, or a **coloured GLB** for viewers and other 3D
+   programs: the paint cut into triangles of their own, each one colour, as
+   vertex colours, with a material per filament named after it; or, with
+   **GLB: paint baked into a texture** ticked, the model's own triangles with
+   the paint drawn into a picture on them. **Each piece** saves every piece of the cut
    model to its own file in a new folder `<name>_pieces` (a zip of it in a
    browser), or with **All in one file** to one file with each piece its own
    object, side by side 5 mm apart on the plate. The pieces are laid flat on
@@ -209,6 +219,33 @@ per project, in a `Model Painter Library` folder beside the app (in the
 app's data folder when it can't write there); in a browser the library is
 kept in the browser, and clearing the site's data clears it.
 
+### Recipes
+
+A recipe does again to another model what you did to one. Press **Record**
+in the Project group, do the work, then **Stop and save…** and name it.
+It keeps the Finish and Save settings as they are then, and these steps in
+order: the colours, fill everything, fills (over a colour, up to creases,
+a flat area, a part), stamps (text, pictures, icons, corners), swapping or
+removing colours, and making it watertight. Brush strokes and painting from
+a model's own textures are listed but not done again: they belong to that
+model. **Recipes…** lists them: **Apply** does one to the model open,
+**Apply to a folder…** (desktop) does it to every model in a folder and
+saves each painted 3MF in a new folder beside them (**Apply to files…** in
+a browser, each 3MF downloaded). **Save file…** writes a recipe to pass on,
+and **Open recipe file…** takes one in. Fills and stamps land where they
+did against the model's box, so a recipe suits models of a similar shape
+and pose; a fill whose place is far from the other model is reported and
+left out. Recipes are kept by the app (in the browser's storage in a
+browser), not in the library folder.
+
+### How the print will look
+
+**Look** (over the view) has smooth shading for curved models, a finish per
+filament (matte, silk, metallic or translucent), layer lines at the layer
+height you print at, and **Too thin to print**: painted areas narrower than
+the nozzle (as seen from where you look, at the middle of the view) show in
+magenta. Turn the view to check the other sides.
+
 Moving round the model: the right button turns it while painting (the left
 elsewhere), the middle button, Shift with the turning button, Space with the
 left button, or the Move button (H) slides it, and the wheel zooms towards the
@@ -247,6 +284,7 @@ npm run dev          # the page at http://localhost:5174
 npm test             # the core: painting, textures, finishing, text, pictures, importers, 3MF, projects
 npm run typecheck
 npm run smoke        # builds, then opens every kind of model in Chromium and paints it
+npm run bench        # the brush on a sphere of 1.5 million triangles, timed
 npm run desktop      # the desktop app (needs Rust)
 npx tauri build      # the Windows installer
 ```

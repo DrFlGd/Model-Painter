@@ -13,6 +13,8 @@ import { dialog, h, hex } from './prepare-image.ts';
 import { reducedPicture, MAX_COLOURS, type Picture, type TextureSettings, DEFAULT_SETTINGS } from '../core/texpaint.ts';
 import { parseHex, type RGB } from '../core/colour.ts';
 import { Cancelled, type TextureJobs } from './texture-jobs.ts';
+import type { TexturedView } from './textured.ts';
+import { ModelPreview } from './texture-preview.ts';
 
 export interface ColourEntry {
   /** the suggested colour */
@@ -45,15 +47,20 @@ function drawPicture(canvas: HTMLCanvasElement, p: Picture) {
   canvas.getContext('2d')!.putImageData(new ImageData(data, p.width, p.height), 0, 0);
 }
 
-/** Opens the dialog. Resolves with the plan to paint with, or null when cancelled. */
-export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], initial: TexturePlan | null): Promise<TexturePlan | null> {
+/**
+ * Opens the dialog. Resolves with the plan to paint with, or null when
+ * cancelled. With the model's textured view, the dialog also shows the
+ * texture being prepared on the model itself.
+ */
+export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], initial: TexturePlan | null, model?: TexturedView | null): Promise<TexturePlan | null> {
   return new Promise((resolve) => {
     let s: TextureSettings = { ...DEFAULT_SETTINGS, ...(initial?.settings ?? {}), palette: null, drop: [] };
     let entries: ColourEntry[] | null = initial?.entries.length ? initial.entries.map((e) => ({ ...e })) : null;
     let answer: TexturePlan | null = null;
     let shown = 0;
     let generation = 0;
-    const d = dialog('Prepare texture', true, () => { generation++; resolve(answer); });
+    let onModel: ModelPreview | null = null;
+    const d = dialog('Prepare texture', true, () => { generation++; onModel?.dispose(); onModel = null; resolve(answer); });
     d.element.id = 'prepare-texture';
     const original = h('canvas', { class: 'prep-canvas' });
     const result = h('canvas', { class: 'prep-canvas', id: 'tex-result' });
@@ -63,8 +70,14 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
     const views = h('div', { class: 'prep-views' },
       h('figure', null, h('figcaption', null, 'Texture'), h('div', { class: 'prep-frame' }, original)),
       h('figure', null, h('figcaption', null, 'Painted as'), h('div', { class: 'prep-frame' }, result)));
+    if (model) {
+      const frame = h('div', { class: 'prep-model', title: 'Drag to turn, scroll to zoom' });
+      views.append(h('figure', { class: 'prep-on-model' }, h('figcaption', null, 'On the model'), frame));
+      try { onModel = new ModelPreview(frame, model); } catch { frame.closest('figure')?.remove(); }
+    }
     views.addEventListener('wheel', (e) => {
       if (!e.ctrlKey && !e.metaKey) return;
+      if ((e.target as Element).closest?.('.prep-on-model')) return;
       e.preventDefault();
       zoom = Math.min(8, Math.max(1, zoom * Math.exp(-e.deltaY * 0.002)));
       views.style.setProperty('--zoom', String(zoom));
@@ -167,7 +180,9 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
         status.textContent = 'Reducing the texture…';
         const r = await jobs.reduce(t.material, palette.map(hex), s);
         if (gen !== generation) return;
-        drawPicture(result, reducedPicture(r.labels, r.width, r.height, palette));
+        const painted = reducedPicture(r.labels, r.width, r.height, palette);
+        drawPicture(result, painted);
+        onModel?.show(t.material, painted);
         status.textContent = `${t.picture.width} × ${t.picture.height} px. ${palette.length} colour${palette.length === 1 ? '' : 's'} to paint${entries.length > palette.length ? ` (${entries.length - palette.length} left out)` : ''}.`;
       } catch (err) {
         if (err instanceof Cancelled || gen !== generation) return;

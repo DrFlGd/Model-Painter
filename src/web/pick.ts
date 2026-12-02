@@ -1,6 +1,10 @@
-// Which mesh triangle is under a pixel: the paint view's triangles drawn once
-// more into an off-screen target with their triangle's number as the colour,
-// and read back. The whole triangles are the paint view's own first slots
+// Which mesh triangle is under a pixel. The brush, the bucket and hovering
+// cast a ray from the camera through the pixel into the paint model's
+// triangle index (core/bvh.ts): no drawing and no waiting on the GPU, which
+// on a big model cost a full draw and a stall per dab. A stamp, which wants
+// the triangle under every pixel at once, draws the paint view's triangles
+// once more into an off-screen target with their triangle's number as the
+// colour, and reads it back. The whole triangles are the paint view's own first slots
 // (triangle t is drawn vertices 3t..3t+2, so the number is gl_VertexID / 3);
 // the split ones come from its backing, which draws each of them whole with
 // its number beside it. Both sides count, so the inside of an open cloak is
@@ -61,6 +65,7 @@ export class Picker {
   }
 
   private draw(camera: THREE.Camera, target: THREE.WebGLRenderTarget) {
+    this.view.flush();
     const g = this.view.geometry;
     const range = { start: g.drawRange.start, count: g.drawRange.count };
     g.setDrawRange(0, this.view.count * 3);
@@ -77,6 +82,11 @@ export class Picker {
 
   /** The triangle under pixel (x, y) of a `w` × `h` view (CSS pixels, y down), or −1. */
   faceAt(camera: THREE.PerspectiveCamera, x: number, y: number, w: number, h: number): number {
+    return this.hit(camera, x, y, w, h)?.face ?? -1;
+  }
+
+  /** faceAt the old way, drawing the pixel on the GPU and reading it back (kept to check the ray against). */
+  faceAtGpu(camera: THREE.PerspectiveCamera, x: number, y: number, w: number, h: number): number {
     if (x < 0 || y < 0 || x >= w || y >= h) return -1;
     camera.setViewOffset(w, h, Math.floor(x), Math.floor(y), 1, 1);
     this.draw(camera, this.one);
@@ -86,26 +96,27 @@ export class Picker {
     return id - 1;
   }
 
-  /** The triangle under a pixel and where on it the ray from the camera meets it. */
+  private ray = new THREE.Raycaster();
+  private inverse = new THREE.Matrix4();
+  private ndc = new THREE.Vector2();
+
+  /** The triangle under a pixel and where on it the ray from the camera meets it (a ray into the triangle index, both sides). */
   hit(camera: THREE.PerspectiveCamera, x: number, y: number, w: number, h: number): Hit | null {
-    const face = this.faceAt(camera, x, y, w, h);
-    if (face < 0 || face >= this.view.count) return null;
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2(((x + 0.5) / w) * 2 - 1, -((y + 0.5) / h) * 2 + 1), camera);
+    if (x < 0 || y < 0 || x >= w || y >= h) return null;
+    this.ray.setFromCamera(this.ndc.set(((x + 0.5) / w) * 2 - 1, -((y + 0.5) / h) * 2 + 1), camera);
+    const world = this.view.object.matrixWorld;
+    this.inverse.copy(world).invert();
+    const local = this.ray.ray.clone().applyMatrix4(this.inverse);
+    const found = this.view.raycast([local.origin.x, local.origin.y, local.origin.z], [local.direction.x, local.direction.y, local.direction.z]);
+    if (!found) return null;
+    const face = found.face;
     const P = this.view.mesh.positions, T = this.view.mesh.triangles;
-    const m = this.view.object.matrixWorld;
-    const corner = (k: number) => new THREE.Vector3(P[T[face * 3 + k] * 3], P[T[face * 3 + k] * 3 + 1], P[T[face * 3 + k] * 3 + 2]).applyMatrix4(m);
+    const corner = (k: number) => new THREE.Vector3(P[T[face * 3 + k] * 3], P[T[face * 3 + k] * 3 + 1], P[T[face * 3 + k] * 3 + 2]).applyMatrix4(world);
     const a = corner(0), b = corner(1), c = corner(2);
-    const point = new THREE.Vector3();
-    const plane = new THREE.Plane().setFromCoplanarPoints(a, b, c);
-    if (!ray.ray.intersectPlane(plane, point)) point.copy(a).add(b).add(c).divideScalar(3);
-    const bary = new THREE.Triangle(a, b, c).getBarycoord(point, new THREE.Vector3()) ?? new THREE.Vector3(1 / 3, 1 / 3, 1 / 3);
-    // a pixel's ray can graze past an edge: keep the point on the triangle
-    let wa = Math.max(0, bary.x), wb = Math.max(0, bary.y), wc = Math.max(0, bary.z);
-    const s = wa + wb + wc || 1;
-    wa /= s; wb /= s; wc /= s;
-    point.set(a.x * wa + b.x * wb + c.x * wc, a.y * wa + b.y * wb + c.y * wc, a.z * wa + b.z * wb + c.z * wc);
-    const front = plane.normal.dot(ray.ray.direction) < 0;
+    const [wa, wb, wc] = found.weights;
+    const point = new THREE.Vector3(a.x * wa + b.x * wb + c.x * wc, a.y * wa + b.y * wb + c.y * wc, a.z * wa + b.z * wb + c.z * wc);
+    const normal = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    const front = normal.dot(this.ray.ray.direction) < 0;
     return { face, point, weights: [wa, wb, wc], front };
   }
 

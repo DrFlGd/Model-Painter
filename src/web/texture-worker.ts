@@ -12,6 +12,7 @@ import { parseHex } from '../core/colour.ts';
 import { makeWatertight } from '../core/finish.ts';
 import { mapFinished, type FinishedModel } from '../core/finish-map.ts';
 import { Cutter } from '../core/cut.ts';
+import { splitByMaterial } from '../core/split-colours.ts';
 import type { CutOutput, FinishOutput, Request } from './texture-jobs.ts';
 import { browserDecoder } from './decode.ts';
 
@@ -96,6 +97,12 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         });
         const result: CutOutput = { pieces, notes: cut.notes, joints: cut.joints, volume: cutter.volume };
         post({ id: r.id, result }, pieces.flatMap((p) => buffers(p.model)));
+        break;
+      }
+      case 'split': {
+        const result = await splitByMaterial(r.mesh, r.faceMaterial, r.count, r.options);
+        const transfer = result.parts.flatMap((p) => [p.mesh.positions.buffer, p.mesh.triangles.buffer]) as ArrayBuffer[];
+        post({ id: r.id, result }, [...new Set(transfer)]);
         break;
       }
     }

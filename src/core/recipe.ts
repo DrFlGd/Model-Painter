@@ -1,0 +1,388 @@
+// Recipes: what was done to one model, kept by name to do again to another.
+// A recipe keeps the Finish tab's settings (watertight, base) and the Save
+// column's, and the paint steps in order: the palette, fills (everything,
+// a part, a region), screen stamps (text, pictures, shapes), changes of
+// colour and making it watertight. Points are kept relative to the model's
+// box, so a fill lands on the same place of a model of another size, and a
+// stamp is seen from the same place round the box, at the same size against
+// it. Brush strokes and painting from a model's own textures are listed but
+// not done again: they belong to that one model. Pure (the page records the
+// steps from PaintModel.observe and plays them back with `replay`).
+
+import type { RGB } from './colour.ts';
+import type { FillRule, FillMode } from './paint-fill.ts';
+import type { PaintModel, PaintOp, StampView } from './paint-model.ts';
+
+export type Vec3 = [number, number, number];
+export interface Box { min: Vec3; max: Vec3 }
+
+export const RECIPE_FORMAT = 'model-painter-recipe';
+export const RECIPE_VERSION = 1;
+
+/** Where a stamp was seen from: eye and target from the box's middle, in box diagonals; `fov` vertical, degrees. */
+export interface RecipeView { eye: Vec3; target: Vec3; up: Vec3; fov: number }
+
+/** The settings a recipe puts back: inputs by id (as readInputs gives them) and the base's shape. */
+export interface RecipeSettings {
+  finish: Record<string, string | boolean>;
+  base: string;
+  save: Record<string, string | boolean>;
+}
+
+export type RecipeStep =
+  | { kind: 'palette'; colours: RGB[]; names: string[] }
+  | { kind: 'remap'; map: number[] }
+  | { kind: 'fill-all'; colour: number }
+  | { kind: 'fill'; colour: number; at: Vec3; rule: FillRule }
+  | { kind: 'stamp'; view: RecipeView; width: number; height: number; labels: string }
+  | { kind: 'watertight' }
+  | { kind: 'brush'; strokes: number }
+  | { kind: 'other'; label: string };
+
+export interface Recipe {
+  format: typeof RECIPE_FORMAT;
+  version: number;
+  name: string;
+  created: number;
+  settings: RecipeSettings | null;
+  steps: RecipeStep[];
+}
+
+/** Which steps are done again on another model; the others are listed only. */
+export const REPLAYABLE: Record<RecipeStep['kind'], boolean> = {
+  palette: true, remap: true, 'fill-all': true, fill: true, stamp: true, watertight: true, brush: false, other: false,
+};
+
+const FILL_WORDS: Record<FillMode, string> = { colour: 'the colour there', crease: 'up to sharp edges', flat: 'the flat area', part: 'the part' };
+
+/** A step in words, for the list. */
+export function describeStep(s: RecipeStep): string {
+  switch (s.kind) {
+    case 'palette': return `Colours: ${s.colours.length}`;
+    case 'remap': return 'Colours swapped or removed';
+    case 'fill-all': return `Fill everything with colour ${s.colour + 1}`;
+    case 'fill': return `Fill ${FILL_WORDS[s.rule.mode] ?? 'a region'} with colour ${s.colour + 1}`;
+    case 'stamp': return `Stamp (${s.width} × ${s.height} px view)`;
+    case 'watertight': return 'Make it watertight';
+    case 'brush': return `Brush: ${s.strokes} stroke${s.strokes === 1 ? '' : 's'} (not done again)`;
+    case 'other': return `${s.label} (not done again)`;
+  }
+}
+
+// ---------- the box ----------
+
+export function boxOf(positions: ArrayLike<number>): Box {
+  const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i + 2 < positions.length; i += 3) for (let k = 0; k < 3; k++) {
+    const v = positions[i + k];
+    if (v < min[k]) min[k] = v;
+    if (v > max[k]) max[k] = v;
+  }
+  if (!(min[0] <= max[0])) return { min: [0, 0, 0], max: [0, 0, 0] };
+  return { min, max };
+}
+const middle = (b: Box): Vec3 => [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+const diagonal = (b: Box) => Math.max(1e-9, Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]));
+
+/** A point as fractions of the box along each axis (0.5 across a flat side). */
+export function relativePoint(b: Box, p: ArrayLike<number>): Vec3 {
+  const out: Vec3 = [0.5, 0.5, 0.5];
+  for (let k = 0; k < 3; k++) { const s = b.max[k] - b.min[k]; if (s > 1e-9) out[k] = (p[k] - b.min[k]) / s; }
+  return out;
+}
+export function absolutePoint(b: Box, r: ArrayLike<number>): Vec3 {
+  return [b.min[0] + r[0] * (b.max[0] - b.min[0]), b.min[1] + r[1] * (b.max[1] - b.min[1]), b.min[2] + r[2] * (b.max[2] - b.min[2])];
+}
+
+/** A camera kept from the box's middle in diagonals, so it sees another box as it saw this one. */
+export function relativeView(b: Box, eye: ArrayLike<number>, target: ArrayLike<number>, up: ArrayLike<number>, fov: number): RecipeView {
+  const m = middle(b), d = diagonal(b);
+  const rel = (p: ArrayLike<number>): Vec3 => [(p[0] - m[0]) / d, (p[1] - m[1]) / d, (p[2] - m[2]) / d];
+  return { eye: rel(eye), target: rel(target), up: [up[0], up[1], up[2]], fov };
+}
+
+// ---------- the stamp's picture: runs of a label ----------
+
+/** A label picture (−1 for none) as runs: "label*count" joined by commas. */
+export function encodeLabels(labels: Int16Array): string {
+  const out: string[] = [];
+  let i = 0;
+  while (i < labels.length) {
+    const v = labels[i];
+    let j = i + 1;
+    while (j < labels.length && labels[j] === v) j++;
+    out.push(j - i === 1 ? String(v) : `${v}*${j - i}`);
+    i = j;
+  }
+  return out.join(',');
+}
+
+export function decodeLabels(text: string, count: number): Int16Array {
+  const out = new Int16Array(count).fill(-1);
+  let at = 0;
+  for (const run of text ? text.split(',') : []) {
+    const star = run.indexOf('*');
+    const v = Number(star < 0 ? run : run.slice(0, star)), n = star < 0 ? 1 : Number(run.slice(star + 1));
+    if (!Number.isInteger(v) || !Number.isInteger(n) || n < 1 || at + n > count) throw new Error('the stamp in the recipe is damaged');
+    out.fill(v, at, at + n);
+    at += n;
+  }
+  if (at !== count) throw new Error('the stamp in the recipe is damaged');
+  return out;
+}
+
+// ---------- a camera without a page ----------
+
+export interface Pinhole {
+  eye: Vec3;
+  /** a point → its pixel (x right, y down), and how far in front of the eye it is */
+  project(x: number, y: number, z: number): [number, number, number];
+  /** the direction from the eye through a pixel (not of unit length) */
+  ray(px: number, py: number): Vec3;
+}
+
+/** The view a recipe keeps, placed on box `b`, as a picture `width` × `height`; as three.js's PerspectiveCamera with lookAt sees it. */
+export function pinhole(view: RecipeView, b: Box, width: number, height: number): Pinhole {
+  const m = middle(b), d = diagonal(b);
+  const abs = (p: Vec3): Vec3 => [m[0] + p[0] * d, m[1] + p[1] * d, m[2] + p[2] * d];
+  const eye = abs(view.eye), target = abs(view.target);
+  const norm = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const cross = (a: Vec3, c: Vec3): Vec3 => [a[1] * c[2] - a[2] * c[1], a[2] * c[0] - a[0] * c[2], a[0] * c[1] - a[1] * c[0]];
+  const f = norm([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]);
+  let r = cross(f, view.up);
+  if (Math.hypot(r[0], r[1], r[2]) < 1e-9) r = cross(f, Math.abs(f[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0]);
+  r = norm(r);
+  const u = cross(r, f);
+  const t = Math.tan((view.fov * Math.PI) / 360), aspect = width / height;
+  return {
+    eye,
+    project(x, y, z) {
+      const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
+      const cz = dx * f[0] + dy * f[1] + dz * f[2];
+      const cx = dx * r[0] + dy * r[1] + dz * r[2], cy = dx * u[0] + dy * u[1] + dz * u[2];
+      const nx = cx / (cz * t * aspect), ny = cy / (cz * t);
+      return [((nx + 1) / 2) * width, ((1 - ny) / 2) * height, cz];
+    },
+    ray(px, py) {
+      const nx = (px / width) * 2 - 1, ny = 1 - (py / height) * 2;
+      return [f[0] + (r[0] * nx * aspect + u[0] * ny) * t, f[1] + (r[1] * nx * aspect + u[1] * ny) * t, f[2] + (r[2] * nx * aspect + u[2] * ny) * t];
+    },
+  };
+}
+
+/** How `paint` lies in a pinhole's picture: pixels by projection, what shows at one by a ray into it. */
+export function pinholeStampView(paint: PaintModel, cam: Pinhole, width: number): StampView {
+  const seen = new Map<number, number>();
+  return {
+    project: (x, y, z) => { const p = cam.project(x, y, z); return [p[0], p[1]]; },
+    visible: (f, x, y) => {
+      const px = Math.floor(x), py = Math.floor(y), key = py * width + px;
+      let g = seen.get(key);
+      if (g === undefined) { g = paint.raycast(cam.eye, cam.ray(px + 0.5, py + 0.5))?.face ?? -1; seen.set(key, g); }
+      return g === f || (g >= 0 && paint.touches(f, g));
+    },
+  };
+}
+
+/** The triangles in front of the eye whose picture overlaps the stamp's labelled pixels (a few pixels round them). */
+export function pinholeCandidates(paint: PaintModel, cam: Pinhole, labels: Int16Array, width: number, height: number): number[] {
+  let x0 = width, y0 = height, x1 = -1, y1 = -1;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (labels[y * width + x] >= 0) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return [];
+  x0 -= 2; y0 -= 2; x1 += 3; y1 += 3;
+  const P = paint.mesh.positions, T = paint.mesh.triangles, out: number[] = [];
+  for (let f = 0; f < paint.count; f++) {
+    let lx = Infinity, ly = Infinity, hx = -Infinity, hy = -Infinity, front = false;
+    for (let k = 0; k < 3; k++) {
+      const v = T[f * 3 + k] * 3;
+      const [px, py, cz] = cam.project(P[v], P[v + 1], P[v + 2]);
+      if (cz <= 0) continue;
+      front = true;
+      if (px < lx) lx = px; if (px > hx) hx = px; if (py < ly) ly = py; if (py > hy) hy = py;
+    }
+    if (front && hx >= x0 && lx <= x1 && hy >= y0 && ly <= y1) out.push(f);
+  }
+  return out;
+}
+
+// ---------- recording ----------
+
+/** A camera in the model's own coordinates; `fov` vertical, degrees. */
+export interface RecordedView { eye: ArrayLike<number>; target: ArrayLike<number>; up: ArrayLike<number>; fov: number }
+
+/**
+ * Turns the changes PaintModel.observe hears into recipe steps. `view`
+ * gives the camera a stamp was painted from (in the model's own
+ * coordinates). Brush dabs between two snapshots are one stroke.
+ */
+export class RecipeRecorder {
+  steps: RecipeStep[] = [];
+  private lastBrush: PaintModel | null = null;
+  private brushHead = -1;
+
+  private view: () => RecordedView | null;
+
+  constructor(view: () => RecordedView | null) { this.view = view; }
+
+  /** A paint change (from PaintModel.observe). */
+  hear(model: PaintModel, op: PaintOp): void {
+    const box = boxOf(model.mesh.positions);
+    switch (op.kind) {
+      case 'palette': this.push({ kind: 'palette', colours: op.colours.map((c) => c.slice() as RGB), names: op.names.slice() }); break;
+      case 'remap': this.push({ kind: 'remap', map: op.map.slice() }); break;
+      case 'fill-all': this.push({ kind: 'fill-all', colour: op.colour }); break;
+      case 'fill': {
+        const p = model.point(op.face, op.weights);
+        this.push({ kind: 'fill', colour: op.colour, at: relativePoint(box, p), rule: { ...op.rule } });
+        break;
+      }
+      case 'stamp': {
+        const v = this.view();
+        if (!v) { this.push({ kind: 'other', label: 'Stamp' }); break; }
+        this.push({ kind: 'stamp', view: relativeView(box, v.eye, v.target, v.up, v.fov), width: op.image.width, height: op.image.height, labels: encodeLabels(op.image.labels) });
+        break;
+      }
+      case 'brush': {
+        // one stroke while the dabs go on into the same history step
+        const head = model.historyHead;
+        const last = this.steps[this.steps.length - 1];
+        if (last?.kind === 'brush' && this.lastBrush === model && this.brushHead === head) break;
+        if (last?.kind === 'brush') last.strokes++;
+        else this.push({ kind: 'brush', strokes: 1 });
+        this.lastBrush = model; this.brushHead = head;
+        break;
+      }
+      case 'other': this.push({ kind: 'other', label: op.label }); break;
+    }
+  }
+
+  /** The model was made watertight (its paint goes on on the new model). */
+  watertight(): void { this.push({ kind: 'watertight' }); }
+
+  private push(s: RecipeStep) {
+    // a palette straight after a palette replaces it
+    const last = this.steps[this.steps.length - 1];
+    if (s.kind === 'palette' && last?.kind === 'palette') { this.steps[this.steps.length - 1] = s; return; }
+    this.steps.push(s);
+  }
+}
+
+export function makeRecipe(name: string, steps: RecipeStep[], settings: RecipeSettings | null, created = Date.now()): Recipe {
+  return { format: RECIPE_FORMAT, version: RECIPE_VERSION, name: name.trim() || 'Recipe', created, settings, steps };
+}
+
+// ---------- reading one ----------
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isVec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(isNum);
+const isColour = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((c) => isNum(c) && c >= 0 && c <= 255);
+const isIndex = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 64;
+const isInputs = (v: unknown): v is Record<string, string | boolean> =>
+  !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string' || typeof x === 'boolean');
+
+function validStep(s: unknown): s is RecipeStep {
+  if (!s || typeof s !== 'object') return false;
+  const o = s as Record<string, unknown>;
+  switch (o.kind) {
+    case 'palette': return Array.isArray(o.colours) && o.colours.length > 0 && o.colours.every(isColour) && Array.isArray(o.names) && o.names.every((n) => typeof n === 'string');
+    case 'remap': return Array.isArray(o.map) && o.map.every(isIndex);
+    case 'fill-all': return isIndex(o.colour);
+    case 'fill': {
+      const r = o.rule as Record<string, unknown> | undefined;
+      return isIndex(o.colour) && isVec(o.at) && !!r && typeof r.mode === 'string' && r.mode in FILL_WORDS && (r.angle === undefined || isNum(r.angle));
+    }
+    case 'stamp': {
+      const v = o.view as Record<string, unknown> | undefined;
+      return Number.isInteger(o.width) && Number.isInteger(o.height) && (o.width as number) > 0 && (o.height as number) > 0
+        && (o.width as number) * (o.height as number) <= 64e6 && typeof o.labels === 'string'
+        && !!v && isVec(v.eye) && isVec(v.target) && isVec(v.up) && isNum(v.fov) && v.fov > 0 && v.fov < 180;
+    }
+    case 'watertight': return true;
+    case 'brush': return Number.isInteger(o.strokes);
+    case 'other': return typeof o.label === 'string';
+    default: return false;
+  }
+}
+
+/** A recipe from its JSON (a file or the store), checked; throws with what is wrong. */
+export function parseRecipe(input: string | unknown): Recipe {
+  let o: unknown = input;
+  if (typeof input === 'string') {
+    try { o = JSON.parse(input); } catch { throw new Error('This is not a recipe (it is not JSON).'); }
+  }
+  const r = o as Record<string, unknown>;
+  if (!r || typeof r !== 'object' || r.format !== RECIPE_FORMAT) throw new Error('This is not a Model Painter recipe.');
+  if (!isNum(r.version) || r.version > RECIPE_VERSION) throw new Error('This recipe is from a newer Model Painter.');
+  if (!Array.isArray(r.steps)) throw new Error('The recipe has no steps.');
+  const bad = r.steps.findIndex((s) => !validStep(s));
+  if (bad >= 0) throw new Error(`Step ${bad + 1} of the recipe is damaged.`);
+  let settings: RecipeSettings | null = null;
+  if (r.settings) {
+    const s = r.settings as Record<string, unknown>;
+    if (!isInputs(s.finish) || !isInputs(s.save) || typeof s.base !== 'string') throw new Error('The recipe\'s settings are damaged.');
+    settings = { finish: s.finish, save: s.save, base: s.base };
+  }
+  return { format: RECIPE_FORMAT, version: r.version, name: typeof r.name === 'string' && r.name.trim() ? r.name : 'Recipe', created: isNum(r.created) ? r.created : 0, settings, steps: r.steps as RecipeStep[] };
+}
+
+// ---------- playing one back ----------
+
+export interface ReplayHost {
+  /** the paint of the model open (made when there is none yet), or null when no model is open */
+  paint(): PaintModel | null;
+  /** puts a palette in (the page keeps its own copy of it) */
+  palette(colours: RGB[], names: string[], paint: PaintModel): void;
+  /** makes the model watertight with the settings as they are; false when it failed */
+  watertight(): Promise<boolean>;
+}
+
+export interface ReplayResult { done: number; skipped: string[]; missed: string[] }
+
+/**
+ * Does a recipe's steps to the model open. Steps that cannot be done again
+ * are listed in `skipped`; ones that found nothing on this model (a fill
+ * point far from it, a stamp that misses it) in `missed`.
+ */
+export async function replay(recipe: Recipe, host: ReplayHost, progress?: (done: number, of: number) => void): Promise<ReplayResult> {
+  const out: ReplayResult = { done: 0, skipped: [], missed: [] };
+  for (let i = 0; i < recipe.steps.length; i++) {
+    const s = recipe.steps[i];
+    progress?.(i, recipe.steps.length);
+    if (!REPLAYABLE[s.kind]) { out.skipped.push(describeStep(s)); continue; }
+    if (s.kind === 'watertight') {
+      if (await host.watertight()) out.done++; else out.missed.push(describeStep(s));
+      continue;
+    }
+    const paint = host.paint();
+    if (!paint) throw new Error('Open a model first.');
+    const box = boxOf(paint.mesh.positions);
+    switch (s.kind) {
+      case 'palette': host.palette(s.colours, s.names, paint); out.done++; break;
+      case 'remap': paint.snapshot(); paint.remap(s.map); out.done++; break;
+      case 'fill-all': paint.snapshot(); paint.fillAll(s.colour); out.done++; break;
+      case 'fill': {
+        const p = absolutePoint(box, s.at);
+        const near = paint.nearest(p[0], p[1], p[2]);
+        // a point more than a twentieth of the box away found another part of a model of another shape
+        if (!near || near.distance > diagonal(box) / 20) { out.missed.push(describeStep(s)); break; }
+        paint.snapshot();
+        paint.bucket(near.face, near.weights, s.colour, s.rule);
+        out.done++;
+        break;
+      }
+      case 'stamp': {
+        const labels = decodeLabels(s.labels, s.width * s.height);
+        const cam = pinhole(s.view, box, s.width, s.height);
+        const candidates = pinholeCandidates(paint, cam, labels, s.width, s.height);
+        paint.snapshot();
+        const n = candidates.length ? paint.paintLabels({ labels, width: s.width, height: s.height }, pinholeStampView(paint, cam, s.width), candidates) : 0;
+        if (n) out.done++; else out.missed.push(describeStep(s));
+        break;
+      }
+    }
+  }
+  progress?.(recipe.steps.length, recipe.steps.length);
+  return out;
+}
