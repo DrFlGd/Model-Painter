@@ -90,7 +90,7 @@ export class PaintView extends PaintModel {
   /** called after the paint changed (the app updates its numbers) */
   onChange: (() => void) | null = null;
 
-  constructor(mesh: IndexedMesh, palette: RGB[]) {
+  constructor(mesh: IndexedMesh, palette: RGB[], names: string[] = []) {
     super(mesh);
     this.paletteColours = Array.from({ length: MAX_COLOURS }, () => new THREE.Color(0xdddddd));
     this.material = new THREE.ShaderMaterial({
@@ -102,7 +102,7 @@ export class PaintView extends PaintModel {
       uniforms: { palette: { value: this.paletteColours } },
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2,
     });
-    this.setPalette(palette);
+    this.setPalette(palette, names);
     this.end = this.count;
     this.allocate(this.count + Math.max(4096, this.count >> 3));
     const box = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(mesh.positions, 3));
@@ -119,7 +119,13 @@ export class PaintView extends PaintModel {
     this.sync();
   }
 
-  setPalette(palette: RGB[]): void {
+  /** The colours to show the paint in, and their names (kept as they were when not given). */
+  setPalette(palette: RGB[], names?: string[]): void {
+    this.usePalette(palette, names ?? this.palette.names);
+  }
+
+  protected override paletteChanged(): void {
+    const palette = this.palette.colours;
     for (let i = 0; i < MAX_COLOURS; i++) {
       const c = palette[i] ?? palette[0] ?? [220, 220, 220];
       this.paletteColours[i].setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
