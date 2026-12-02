@@ -18,6 +18,28 @@ Icons (icons/)
 - Phosphor Icons 2.1.1 (filled hands and gestures), MIT, Copyright (c) 2023
   Phosphor Icons. icons/PHOSPHOR-LICENSE.txt. https://phosphoricons.com
 
+Emoji (emoji/)
+
+The emoji are Google's Noto emoji as Print Factory bundles them (its
+tools/fetch-emoji.py), fetched when the emoji picker is first opened.
+
+- Noto Color Emoji artwork (emoji/noto-color/): the colour SVGs from
+  googlefonts/noto-emoji, Copyright 2013 Google LLC. The repository's image
+  resources are under the Apache License 2.0 (emoji/APACHE-2.0.txt) and its
+  fonts under the SIL Open Font License 1.1, which the repository's own
+  LICENSE file gives (emoji/NOTO-COLOR-EMOJI-LICENSE.txt).
+  https://github.com/googlefonts/noto-emoji
+- Country and region flags among them: the region-flags set in that
+  repository's third_party/region-flags, in the public domain or otherwise
+  exempt from copyright (emoji/REGION-FLAGS-LICENSE.txt lists the sources).
+- Noto Emoji one-colour outlines (emoji/noto-emoji.json): drawn from the Noto
+  Emoji font (google/fonts, weight 600), Copyright 2013 Google LLC, SIL Open
+  Font License 1.1 (OFL-1.1). emoji/NOTO-EMOJI-LICENSE.txt.
+  https://github.com/google/fonts/tree/main/ofl/notoemoji
+- Emoji names, categories and search tags: emojibase-data 18.0.0, MIT,
+  Copyright (c) 2017-2019 Miles Johnson. emoji/EMOJIBASE-LICENSE.txt.
+  https://github.com/milesj/emojibase
+
 Fonts (fonts/)
 
 The fonts are from the Google Fonts repository, as Print Factory bundles them.
