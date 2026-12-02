@@ -18,7 +18,14 @@ dialog).
    on the window (or, in a browser, choose the model and its textures
    together) so the textures are found; the desktop app finds them beside the
    model by itself. Set the print height or width and turn it a quarter at a
-   time; it always stands on the plate.
+   time, by any angle round X, Y or Z, or by hand with **Turn in the view**
+   (rings round it, in 5° steps); it always stands on the plate. **Mirror**
+   flips it left to right, front to back or upside down, its paint, textures
+   and colours with it. **Least support** stands it the way that needs the
+   least support, painted faces counting most, as supports leave marks.
+   Choose your **printer** (Bambu Lab, Prusa, Voron, Creality and others, or
+   your own size) and its nozzle: its bed is drawn round the model, and the
+   tab says whether the model (and each cut piece, laid flat) fits on it.
 2. **Finish** (optional): make it watertight for printing, as Dark STL's
    Finish tab does. Game models are parts pushed into each other and open
    sheets; each part is made solid (closed as it is, small openings closed
@@ -26,7 +33,11 @@ dialog).
    voxels) and they are joined into one solid with only the outside left.
    Hollows sealed inside it are filled; narrow gaps (a sleeve round an arm)
    can be bridged under the surface, and loose bits removed. The bottom can
-   be cut flat and a round or square base added under the feet. The paint,
+   be cut flat and a round or square base added under the feet. **Hollow it
+   out** leaves walls as thick as you set (2 mm) with the inside empty, and
+   drain holes up through the bottom into each hollow, for less filament and
+   time; the outside and its paint stay as they are, the inside is colour 1.
+   The paint,
    UVs and materials come along: what is still the model's surface keeps
    them exactly, and what finishing made takes them from the nearest surface
    facing the same way. The original and the watertight model are both kept,
@@ -43,7 +54,10 @@ dialog).
    magnets go on each separate area of the cut face as far from its edge as
    they can, keeping the **wall around joints** (1.6 mm); one that would
    break through the far side of a piece is made shorter or left out, and the
-   tab says where. The original is made solid first (as Make watertight does);
+   tab says where. **Place them by hand…** lays the cut flat: green is where
+   one fits with the wall round it; click to add one, click one to take it
+   away, drag one to move it. A cut turned to another direction forgets the
+   ones placed by hand. The original is made solid first (as Make watertight does);
    the watertight model is cut as it is. The pieces show in colours or in
    their paint, spread apart by a slider, with their size, triangles and
    volume; they keep the model's paint, UVs and materials, the cut faces and
@@ -84,7 +98,24 @@ dialog).
    **Icon…** beside Choose picture opens about 1,000 one-colour icons
    (Tabler's filled icons and Phosphor's hands), searchable by name; an icon
    is stamped like a picture, in the highlighted colour.
-6. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
+6. **Print** (optional): what printing the paint will take, and checks.
+   **Plan the colour changes** slices the paint into layers as a slicer
+   prints it (at the layer height you set) and counts the filament changes,
+   in each layer and in all, the filament purged (at the volume you set per
+   change) and the time they add, with a strip of the layers and the merges
+   of two colours that would save the most changes (**Merge** paints one in
+   the other, undone in one step). **By layer** is for a printer with one
+   nozzle and no filament changer: each layer one colour, in bands up the
+   model no thinner than you set, with the layers to pause at and a list to
+   copy (each pause an M600 colour change); **Paint it in these bands**
+   shows it on the model. **Thin walls** marks walls thinner than the nozzle
+   (red) or two lines of it (amber); **Small details** marks painted areas
+   narrower than the nozzle prints; the **overhang heatmap** shows what leans
+   out past the angle you set and needs support. **Arrange a plate…** lays
+   several models or cut pieces out on your printer's bed (arranged for you,
+   dragged to move, turned a quarter round, copies added) and saves them as
+   one 3MF, each its own object with its own paint, in one palette.
+7. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
    object's own filament), a 3MF split into one solid part per colour (for a
    closed model, such as the watertight one; **Colour depth** says how deep
    each colour goes), or an STL. **Each piece** saves every piece of the cut
@@ -92,7 +123,36 @@ dialog).
    browser), or with **All in one file** to one file with each piece its own
    object, side by side 5 mm apart on the plate. The pieces are laid flat on
    their biggest cut face without pegs or a tongue on it, dowels on end; or
-   turned as they are in the model.
+   turned as they are in the model. In the desktop app **Open in slicer**
+   writes the painted 3MF to a temporary folder and opens it in Bambu
+   Studio, OrcaSlicer or PrusaSlicer, wherever they are installed (or you
+   show it the program once); a browser can't start another program, so
+   there save the 3MF and open it in the slicer.
+
+### Filaments
+
+Under the Filaments list on the right:
+
+- **My filaments…**: the filaments you have, with brand, material, name,
+  colour, notes, grams left and price. Type them in, add them from **All
+  filaments** (thousands of filaments from many brands, searched by brand,
+  material, name or nearest colour), or read them from your slicer: the
+  desktop app reads the filament presets you made in Bambu Studio and
+  OrcaSlicer, and **Preset files…** reads exported preset files. The desktop
+  app keeps them in the library folder; a browser keeps them in the browser.
+- **Match…**: each palette colour snapped to the nearest of your filaments
+  (or of all filaments), with ΔE, how different two colours look (under 2 the
+  same, over 10 plainly different), when within the ΔE you set. The colours
+  take the filaments' names, so the 3MF names the filaments to load. Undo
+  brings the palette back.
+- **Shopping list…**: for each colour none of your filaments comes close to,
+  the nearest filaments to buy, of the brands and materials you pick; copy it
+  as text or CSV, or save it.
+- **Suggest a palette…**: palettes of 4 to 8 filaments for the model, from
+  its paint (or its textures, before it is painted): true to the texture,
+  high contrast, and only filaments you have. Click one to see the model in
+  it; **Use this palette** changes the palette and moves the paint to the
+  nearest new colours, in one undo step.
 
 About the colours in a 3MF: every 3MF this app writes has the slicers' paint
 on its triangles (Bambu Studio and OrcaSlicer read `paint_color`,
@@ -154,6 +214,9 @@ The fonts, icons and code that come from elsewhere are listed in
 it: the fonts are under the SIL Open Font License 1.1 or the Apache License
 2.0 (`fonts/licenses/`), the icons and opentype.js under MIT, and the code
 ported from Print Factory under MIT (`src/vendor/LICENSE-print-factory`).
+The list of all filaments is from SpoolmanDB (MIT, `LICENSE-SpoolmanDB.txt`),
+compacted into `public/filament-catalogue.json` by
+`node scripts/refresh-filaments.mjs` (run it again to bring it up to date).
 
 ## Desktop app
 
