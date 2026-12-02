@@ -9,9 +9,14 @@
 //   texture is its factor's colour. Pictures may be PNG, JPEG, WebP or DDS
 //   (MSFT_texture_dds), inside the file or beside it.
 // * glTF is Y up with V down the picture: positions turn to Z up, UVs are kept.
+// * Its skins and animations (Dark STL's Export for Model Painter carries the
+//   skeleton, the weights and the game's animations): the joints become the
+//   model's bones, each vertex keeps its four weights, and a mesh hung on a
+//   bone (not skinned) follows that bone whole. See skin.ts.
 
 import { ModelBuilder, findFile, joinPath, stem, text, type FileSource, type ImportedModel, type ModelMaterial } from '../model.ts';
 import type { RGB } from '../colour.ts';
+import { SkinReader } from './skin.ts';
 
 const COMPONENT: Record<number, { size: number; read: (dv: DataView, o: number) => number; max: number }> = {
   5120: { size: 1, read: (d, o) => d.getInt8(o), max: 127 },
@@ -176,21 +181,22 @@ export async function importGltf(src: FileSource): Promise<ImportedModel> {
   let roots: number[];
   if (scenes.length) roots = scenes[gltf.scene ?? 0]?.nodes ?? scenes[0].nodes ?? [];
   else { const kids = new Set(nodes.flatMap((n) => n.children ?? [])); roots = nodes.map((_, i) => i).filter((i) => !kids.has(i)); }
-  const placed: { mesh: number; matrix: number[] }[] = [];
+  const placed: { mesh: number; matrix: number[]; node: number }[] = [];
   const seen = new Set<number>();
   const visit = (i: number, parent: number[]) => {
     if (seen.has(i) || !nodes[i]) return;
     seen.add(i);
     const world = mul(parent, nodeMatrix(nodes[i]));
-    if (nodes[i].mesh !== undefined) placed.push({ mesh: nodes[i].mesh, matrix: world });
+    if (nodes[i].mesh !== undefined) placed.push({ mesh: nodes[i].mesh, matrix: world, node: i });
     for (const c of nodes[i].children ?? []) visit(c, world);
   };
   // Y up to Z up: (x, y, z) → (x, −z, y)
   const zUp = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1];
   for (const r of roots) visit(r, zUp);
-  if (!placed.length && !scenes.length) (gltf.meshes ?? []).forEach((_: Json, i: number) => placed.push({ mesh: i, matrix: zUp }));
+  if (!placed.length && !scenes.length) (gltf.meshes ?? []).forEach((_: Json, i: number) => placed.push({ mesh: i, matrix: zUp, node: -1 }));
+  const skins = new SkinReader(gltf, accessor);
   let skipped = 0;
-  for (const [group, { mesh, matrix }] of placed.entries()) {
+  for (const [group, { mesh, matrix, node }] of placed.entries()) {
     for (const prim of gltf.meshes?.[mesh]?.primitives ?? []) {
       const mode = prim.mode ?? 4;
       if (mode < 4 || prim.attributes?.POSITION === undefined) { skipped++; continue; }
@@ -209,12 +215,16 @@ export async function importGltf(src: FileSource): Promise<ImportedModel> {
         for (let i = 0; i < colours.length; i++) if (i % width < 3) colours[i] = linearToSrgb(colours[i]);
       }
       const material = await materialFor(prim.material);
+      skins.add(node, prim, matrix, builder.vertexCount, positions.length / 3);
       builder.add({ positions, indices, uvs, colours, colourWidth: width, colourScale: 1, material, matrix, group });
     }
   }
   if (skipped) notes.push(`${skipped} parts that aren't triangles (or are compressed) were left out.`);
   builder.notes.push(...notes);
-  return builder.build(stem(src.name), isGlb(bytes) ? 'glTF (GLB)' : 'glTF', 'm');
+  const model = builder.build(stem(src.name), isGlb(bytes) ? 'glTF (GLB)' : 'glTF', 'm');
+  const rig = skins.rig(builder.vertexMap!, model.mesh.positions.length / 3, model.notes);
+  if (rig) model.rig = rig;
+  return model;
 }
 
 function strip(I: ArrayLike<number>): Uint32Array {

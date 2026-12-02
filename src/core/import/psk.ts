@@ -6,8 +6,14 @@
 // material file (UModel and FModel write `<material>.mat`, FModel
 // `<material>.json`, UModel `<material>.props.txt`), else from pictures named
 // like the material. Unreal's UVs have V down the picture, as kept here.
+// A skeletal mesh's bones (REFSKELT) and weights (RAWWEIGHTS) make its rig,
+// so it can be posed: each bone's rotation is as ActorX keeps it (the root's
+// as it is, the others' the other way round), mirrored in Y with the mesh.
 
 import { ModelBuilder, baseName, isPicture, stem, text, textureRole, type FileSource, type ImportedModel, type ModelMaterial } from '../model.ts';
+import { fromTRS, identity, mul } from '../pose/mat4.ts';
+import { composeHierarchy, localsOf, type Rig } from '../pose/rig.ts';
+import { weldSkin } from './skin.ts';
 
 const MATERIAL_FILES = ['.mat', '.json', '.props.txt'];
 
@@ -20,7 +26,13 @@ interface Psk {
   materials: string[];
   normals: Float32Array | null;
   bones: number;
+  /** the bones: name, parent, rotation (x, y, z, w) and position, as the file keeps them */
+  skeleton: PskBone[];
+  /** (point, bone, weight) triples */
+  influences: Float32Array | null;
 }
+
+export interface PskBone { name: string; parent: number; rotation: number[]; position: number[] }
 
 export function readPsk(bytes: Uint8Array, name = ''): Psk {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -29,6 +41,8 @@ export function readPsk(bytes: Uint8Array, name = ''): Psk {
   let faces: Uint32Array | null = null, faceMaterial: Uint8Array | null = null, normals: Float32Array | null = null;
   const materials: string[] = [];
   let bones = 0;
+  const skeleton: PskBone[] = [];
+  let influences: Float32Array | null = null;
   while (pos + 32 <= bytes.length) {
     let id = '';
     for (let i = 0; i < 20 && bytes[pos + i]; i++) id += String.fromCharCode(bytes[pos + i]);
@@ -64,7 +78,22 @@ export function readPsk(bytes: Uint8Array, name = ''): Psk {
         for (let k = 0; k < 64 && bytes[pos + i * 88 + k]; k++) s += String.fromCharCode(bytes[pos + i * 88 + k]);
         materials.push(s || `Material ${i}`);
       }
-    } else if (id === 'REFSKELT' || id === 'REFSKEL0') bones = count;
+    } else if (id === 'REFSKELT' || id === 'REFSKEL0') {
+      bones = count;
+      if (size === 120) for (let i = 0; i < count; i++) {
+        const o = pos + i * 120;
+        let s = '';
+        for (let k = 0; k < 64 && bytes[o + k]; k++) s += String.fromCharCode(bytes[o + k]);
+        const f = (k: number) => dv.getFloat32(o + 76 + k * 4, true);
+        skeleton.push({ name: s.trim() || `Bone ${i}`, parent: dv.getInt32(o + 72, true), rotation: [f(0), f(1), f(2), f(3)], position: [f(4), f(5), f(6)] });
+      }
+    } else if ((id === 'RAWWEIGHTS' || id === 'RAWWEIGHT') && size === 12) {
+      influences = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const o = pos + i * 12;
+        influences[i * 3] = dv.getInt32(o + 4, true); influences[i * 3 + 1] = dv.getInt32(o + 8, true); influences[i * 3 + 2] = dv.getFloat32(o, true);
+      }
+    }
     else if (id === 'VTXNORMS' && size === 12) {
       normals = new Float32Array(count * 3);
       for (let i = 0; i < count * 3; i++) normals[i] = dv.getFloat32(pos + i * 4, true);
@@ -76,7 +105,7 @@ export function readPsk(bytes: Uint8Array, name = ''): Psk {
   let most = -1;
   for (const m of faceMaterial) most = Math.max(most, m);
   for (let i = materials.length; i <= most; i++) materials.push(`Material ${i}`);
-  return { points, wedgePoint, wedgeUv, faces, faceMaterial, materials, normals, bones };
+  return { points, wedgePoint, wedgeUv, faces, faceMaterial, materials, normals, bones, skeleton, influences };
 }
 
 // ---------------------------------------------------------------------------
@@ -214,6 +243,68 @@ export async function importPsk(src: FileSource): Promise<ImportedModel> {
   }
   // Unreal → right-handed: mirror Y (which turns every face round as well)
   builder.add({ positions, indices: faces, uvs: psk.wedgeUv, material: psk.faceMaterial, matrix: [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
-  if (psk.bones) builder.notes.push('Its skeleton is not read: it is shown in the pose it was exported in.');
-  return builder.build(stem(src.name), src.name.toLowerCase().endsWith('.pskx') ? 'ActorX static mesh' : 'ActorX skeletal mesh', 'cm');
+  const model = builder.build(stem(src.name), src.name.toLowerCase().endsWith('.pskx') ? 'ActorX static mesh' : 'ActorX skeletal mesh', 'cm');
+  const rig = pskRig(psk, builder.vertexMap!, model.mesh.positions.length / 3);
+  if (rig) model.rig = rig;
+  else if (psk.bones) model.notes.push('Its bones have no weights, so it is shown as it is and can\'t be posed.');
+  return model;
+}
+
+/** The bones' world matrices (Unreal's frame) with each non-root rotation read one way or the other. */
+function pskWorld(bones: PskBone[], conjugate: boolean): { world: Float64Array; parents: Int32Array } {
+  const n = bones.length;
+  const parents = Int32Array.from(bones, (b, i) => (i === 0 || b.parent < 0 || b.parent >= n || b.parent === i ? -1 : b.parent));
+  const local = new Float64Array(n * 16);
+  bones.forEach((b, i) => {
+    const [x, y, z, w] = b.rotation;
+    const q = conjugate && i > 0 ? [-x, -y, -z, w] : [x, y, z, w];
+    const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+    local.set(fromTRS(b.position, q.map((v) => v / l), [1, 1, 1]), i * 16);
+  });
+  return { world: composeHierarchy(local, parents), parents };
+}
+
+/**
+ * The rig of an ActorX skeletal mesh: its bones mirrored in Y as the mesh is,
+ * each vertex's four heaviest bones. ActorX keeps the root's rotation one way
+ * and the others' the other way; a file that seems to keep them all alike
+ * (its bones nearer the vertices they hold read that way) is read so.
+ */
+export function pskRig(psk: Psk, vertexMap: ArrayLike<number>, vertices: number): Rig | null {
+  const nb = psk.skeleton.length, inf = psk.influences;
+  if (!nb || !inf || !inf.length) return null;
+  const np = psk.points.length / 3;
+  // each point's four heaviest bones
+  const per: [number, number][][] = Array.from({ length: np }, () => []);
+  for (let i = 0; i < inf.length; i += 3) {
+    const p = inf[i], b = inf[i + 1], w = inf[i + 2];
+    if (p >= 0 && p < np && b >= 0 && b < nb && w > 0) per[p].push([b, w]);
+  }
+  const pj = new Int32Array(np * 4).fill(-1), pw = new Float32Array(np * 4);
+  per.forEach((list, p) => { list.sort((a, b) => b[1] - a[1]).slice(0, 4).forEach(([b, w], k) => { pj[p * 4 + k] = b; pw[p * 4 + k] = w; }); });
+  // which way the rotations are kept: the reading whose bones sit nearer their vertices
+  const near = (world: Float64Array) => {
+    const sum = new Float64Array(nb * 4);
+    for (let p = 0; p < np; p++) { const b = pj[p * 4]; if (b < 0) continue; for (let d = 0; d < 3; d++) sum[b * 4 + d] += psk.points[p * 3 + d]; sum[b * 4 + 3]++; }
+    let total = 0;
+    for (let b = 0; b < nb; b++) if (sum[b * 4 + 3]) total += Math.hypot(...[0, 1, 2].map((d) => sum[b * 4 + d] / sum[b * 4 + 3] - world[b * 16 + 12 + d]));
+    return total;
+  };
+  const a = pskWorld(psk.skeleton, true), b = pskWorld(psk.skeleton, false);
+  const { world, parents } = near(b.world) < near(a.world) * 0.8 ? b : a;
+  // Unreal → right-handed, as the mesh: S · M · S with S = diag(1, −1, 1)
+  const S = identity(); S[5] = -1;
+  const bindWorld = new Float64Array(nb * 16);
+  for (let i = 0; i < nb; i++) bindWorld.set(mul(mul(S, world.subarray(i * 16, i * 16 + 16)), S), i * 16);
+  // a raw vertex is a wedge: its point's bones
+  const nw = psk.wedgePoint.length;
+  const rj = new Int32Array(nw * 4), rw = new Float32Array(nw * 4);
+  for (let w = 0; w < nw; w++) { const p = Math.min(psk.wedgePoint[w], np - 1); rj.set(pj.subarray(p * 4, p * 4 + 4), w * 4); rw.set(pw.subarray(p * 4, p * 4 + 4), w * 4); }
+  const { joints, weights } = weldSkin(rj, rw, vertexMap, vertices);
+  const bindLocal = localsOf(bindWorld, parents);
+  const rest = new Float64Array(nb * 10);
+  for (let i = 0; i < nb; i++) rest.set([0, 0, 0, 0, 0, 0, 1, 1, 1, 1], i * 10);
+  const frame = new Float64Array(nb * 16);
+  for (let i = 0; i < nb; i++) frame.set(identity(), i * 16);
+  return { names: psk.skeleton.map((x) => x.name), parents, bindWorld, bindLocal, rest, frame, animations: [], joints, weights };
 }

@@ -8,6 +8,7 @@
 import type { IndexedMesh } from './mesh.ts';
 import { pickFaces, weld } from './mesh.ts';
 import type { RGB } from './colour.ts';
+import type { Rig } from './pose/rig.ts';
 
 /** A picture file a material is coloured with: found (with its bytes) or only named. */
 export interface TextureRef {
@@ -58,6 +59,8 @@ export interface ImportedModel {
   /** the unit the file's numbers are in, when it says or it can be told: a print is sized from it */
   units: 'mm' | 'cm' | 'm' | 'in' | 'unknown';
   notes: string[];
+  /** its skeleton and bone weights (per vertex of `mesh`), when the file has them: it can be posed */
+  rig?: Rig;
 }
 
 /** Where an importer reads the model and the files beside it. */
@@ -195,6 +198,11 @@ export class ModelBuilder {
   notes: string[] = [];
   /** after `build`: for each triangle of the model, the triangle it was when added (counting every triangle added) */
   kept: Uint32Array | null = null;
+  /** after `build`: for each vertex added, the vertex of the model it became */
+  vertexMap: Uint32Array | null = null;
+
+  /** how many vertices have been added so far */
+  get vertexCount(): number { return this.pos.length / 3; }
 
   addMaterial(m: ModelMaterial): number { this.materials.push(m); return this.materials.length - 1; }
 
@@ -244,8 +252,9 @@ export class ModelBuilder {
   build(name: string, format: string, units: ImportedModel['units']): ImportedModel {
     if (!this.mat.length) throw new Error(`${name} has no triangles`);
     const raw: IndexedMesh = { positions: this.pos.done(), triangles: this.tri.done() };
-    const { mesh, kept } = weld(raw);
+    const { mesh, kept, remap } = weld(raw);
     this.kept = kept;
+    this.vertexMap = remap;
     if (!kept.length) throw new Error(`${name} has no triangles with any area`);
     const dropped = this.mat.length - kept.length;
     if (dropped) this.notes.push(`${dropped.toLocaleString()} triangles with no area were left out.`);
