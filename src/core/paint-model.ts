@@ -15,10 +15,11 @@
 import type { IndexedMesh } from './mesh.ts';
 import {
   bakePaint, CORNERS, collapse, decodePaint, encodePaint, forEachLeaf, leafCode, majority, setLeaf, splitLong, walkCode,
-  codeShares, type Bary, type PaintNode,
+  cornersShare, type Bary, type PaintNode,
 } from './paint-tree.ts';
 import { faceAdjacency, faceNormals, spreads, type FillRule } from './paint-fill.ts';
 import type { RGB } from './colour.ts';
+import { pointTriangle2, TriangleIndex, type RayHit } from './bvh.ts';
 
 /** A screen picture of what to paint: per pixel a palette index, or −1 for nothing; row 0 at the top. */
 export interface LabelImage { labels: Int16Array; width: number; height: number }
@@ -29,6 +30,27 @@ export interface StampView {
   project(x: number, y: number, z: number): [number, number];
   /** whether mesh triangle `f` is what shows at that pixel (or one touching it, which is close enough at a pixel) */
   visible(f: number, x: number, y: number): boolean;
+  /**
+   * A point of triangle `f` (its corner weights) → its pixel, when the stamp
+   * is laid out over the surface rather than seen from a point (a stamp
+   * wrapped round the model knows where each triangle's corners fall in it).
+   * Used instead of `project` when given.
+   */
+  projectFace?(f: number, w: ArrayLike<number>): [number, number];
+}
+
+/** A triangle's paint: its colour and, painted in part, its slicer code. */
+export interface FaceState { m: number; code: string | undefined }
+
+/**
+ * More state that a step of undo keeps with the paint (the stamps placed on
+ * it): saved before the step changes it, and put back on undo and redo.
+ */
+export interface UndoState {
+  save(): unknown;
+  load(state: unknown): void;
+  /** after the mesh's vertices moved */
+  moved?(): void;
 }
 
 export interface StampOptions {
@@ -58,12 +80,91 @@ interface Change {
   faces: Map<number, { m: number; code: string | undefined }>;
   full?: { faceMaterial: Uint8Array; codes: Map<number, string> };
   palette?: Palette;
+  /** the extra state (`PaintModel.extra`) before the step, when it changed it */
+  extra?: { value: unknown };
 }
+
+/**
+ * A state of the paint in the history: the root is where it started (or the
+ * oldest state kept), each other node a step from its parent. A node's
+ * change takes the paint from it to its parent while the node is on the way
+ * from the root to the current state, and from its parent to it otherwise
+ * (swapping a change gives back the change the other way). Going back and
+ * painting adds a sibling, so the branch left behind stays reachable.
+ */
+interface Step {
+  id: number;
+  parent: Step | null;
+  children: Step[];
+  change: Change | null;
+  label: string;
+  at: number;
+  bytes: number;
+  thumb?: string;
+  /** the child last visited or made, where redo goes */
+  next?: Step;
+}
+
+/** A step of the history as the history panel lists it. */
+export interface HistoryEntry {
+  id: number;
+  label: string;
+  /** when it was made, ms */
+  at: number;
+  /** a small picture of the paint after it (a data or object URL), when the page took one */
+  thumb?: string;
+  /** how many branches in: 0 on the main line (the start, then the branch redo follows) */
+  depth: number;
+  /** the paint as it is now */
+  current: boolean;
+  /** ahead of now, or on a branch left behind: a click (or redo, on the main line) brings it back */
+  undone: boolean;
+  parent: number | null;
+}
+
+/** How many steps back undo reaches (as before branching history) */
+export const HISTORY_STEPS = 100;
+/** at most this many steps kept in all, branches included */
+export const HISTORY_NODES = 300;
+/** and about this much memory, bytes */
+export const HISTORY_BYTES = 384 * 1024 * 1024;
+
+function changeBytes(c: Change | null): number {
+  if (!c) return 0;
+  let n = 64 + c.faces.size * 48;
+  for (const s of c.faces.values()) if (s.code) n += s.code.length * 2;
+  if (c.full) {
+    n += c.full.faceMaterial.byteLength + c.full.codes.size * 48;
+    for (const code of c.full.codes.values()) n += code.length * 2;
+  }
+  if (c.palette) n += c.palette.colours.length * 48;
+  return n;
+}
+
+/** What the paint-info line shows, kept up to date a triangle at a time. */
+interface Stats { areas: Float64Array; leaves: number; painted: number }
+const STAT_STATES = 64;
+
+/**
+ * A change made to the paint, as `PaintModel.observe` hears of it (a recipe
+ * being recorded keeps them): what was done, not the paint it made.
+ */
+export type PaintOp =
+  | { kind: 'palette'; colours: RGB[]; names: string[] }
+  | { kind: 'remap'; map: number[] }
+  | { kind: 'fill-all'; colour: number }
+  | { kind: 'fill'; face: number; weights: [number, number, number]; colour: number; rule: FillRule }
+  | { kind: 'stamp'; image: LabelImage }
+  | { kind: 'brush'; colour: number }
+  | { kind: 'other'; label: string };
 
 const stateOf = (m: number) => m + 1;
 const colourOf = (s: number) => Math.max(0, s - 1);
 
 export class PaintModel {
+  /** told of each change made to any model's paint (by an undoable step), when set */
+  static observe: ((model: PaintModel, op: PaintOp) => void) | null = null;
+  private tell(op: PaintOp) { PaintModel.observe?.(this, op); }
   /** each mesh triangle's colour; for a triangle with a code, the colour covering most of it */
   readonly faceMaterial: Uint8Array;
   /** triangles painted in more than one colour: their slicer code (state = colour + 1) */
@@ -76,14 +177,26 @@ export class PaintModel {
   /** triangles whose look changed since the viewer last caught up; `all` when everything may have */
   protected dirty = new Set<number>();
   protected all = false;
-  private undoStack: Change[] = [];
-  private redoStack: Change[] = [];
-  private current: Change | null = null;
+  private nextStep = 1;
+  private root: Step = { id: 0, parent: null, children: [], change: null, label: 'Start', at: Date.now(), bytes: 0 };
+  private head: Step = this.root;
+  /** the head step takes more changes until the next snapshot */
+  private stepOpen = false;
+  private pendingLabel: string | null = null;
+  private historyBytes = 0;
+  private historyNodes = 1;
+  private index: TriangleIndex | null = null;
+  private indexStale = false;
+  private stats: Stats | null = null;
+  /** triangles changed since the stats were last brought up to date, as they were then */
+  private statOld = new Map<number, { m: number; code: string | undefined }>();
   private colours: Palette = { colours: [], names: [] };
   private adjacency: Int32Array | null = null;
   private normals: Float32Array | null = null;
   /** trees decoded for the step under way */
   private open = new Map<number, PaintNode>();
+  /** more state kept in the undo steps that change it (the stamps) */
+  extra: UndoState | null = null;
 
   constructor(mesh: IndexedMesh) {
     this.mesh = mesh;
@@ -98,6 +211,9 @@ export class PaintModel {
   moved(): void {
     this.measure();
     this.normals = null;
+    this.extra?.moved?.();
+    if (this.index) this.indexStale = true;
+    this.stats = null;
     this.all = true;
     this.changed();
   }
@@ -135,39 +251,165 @@ export class PaintModel {
   get faceNormals(): Float32Array { return (this.normals ??= faceNormals(this.mesh)); }
   get faceAdjacency(): Int32Array { return (this.adjacency ??= faceAdjacency(this.mesh)); }
 
-  // ---------- undo ----------
+  /** The triangles in boxes (bvh.ts), built when first wanted and refitted after the model moved. */
+  get spatial(): TriangleIndex {
+    if (!this.index) { this.index = new TriangleIndex(this.mesh); this.indexStale = false; }
+    else if (this.indexStale) { this.index.refit(); this.indexStale = false; }
+    return this.index;
+  }
 
-  /** Starts a step: what changes from here until the next snapshot is undone together. */
-  snapshot(): void {
+  /** Whether the triangle index is built already (the first brush or pick on a big model builds it). */
+  get spatialReady(): boolean { return !!this.index; }
+
+  /** The nearest triangle a ray meets (model coordinates, either side), or null. */
+  raycast(origin: ArrayLike<number>, direction: ArrayLike<number>, near = 0, far = Infinity): RayHit | null {
+    return this.spatial.raycast(origin[0], origin[1], origin[2], direction[0], direction[1], direction[2], near, far);
+  }
+
+  /** The triangle nearest a point and the point's corner weights on it (clamped onto it), or null. */
+  nearest(x: number, y: number, z: number): { face: number; weights: [number, number, number]; distance: number } | null {
+    const hit = this.spatial.closest(x, y, z);
+    if (!hit) return null;
+    const P = this.mesh.positions, T = this.mesh.triangles, f = hit.face;
+    const a = T[f * 3] * 3, b = T[f * 3 + 1] * 3, c = T[f * 3 + 2] * 3;
+    // the point projected onto the triangle's plane, its weights clamped onto the triangle
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const wx = x - P[a], wy = y - P[a + 1], wz = z - P[a + 2];
+    const uu = ux * ux + uy * uy + uz * uz, uv = ux * vx + uy * vy + uz * vz, vv = vx * vx + vy * vy + vz * vz;
+    const wu = wx * ux + wy * uy + wz * uz, wv = wx * vx + wy * vy + wz * vz;
+    const den = uu * vv - uv * uv;
+    let s = den ? (vv * wu - uv * wv) / den : 1 / 3, t = den ? (uu * wv - uv * wu) / den : 1 / 3;
+    s = Math.max(0, s); t = Math.max(0, t);
+    if (s + t > 1) { const k = s + t; s /= k; t /= k; }
+    return { face: f, weights: [1 - s - t, s, t], distance: Math.sqrt(hit.d2) };
+  }
+
+  // ---------- undo, as a tree of steps ----------
+
+  /** Starts a step: what changes from here until the next snapshot is undone together. `label` names it in the history (else the tool names it). */
+  snapshot(label?: string): void {
     this.endStep();
-    this.current = { faces: new Map() };
+    this.pendingLabel = label ?? null;
+  }
+
+  /** The step under way, made when its first change comes. */
+  private step(): Change {
+    if (this.stepOpen && this.head.change) return this.head.change;
+    const node: Step = { id: this.nextStep++, parent: this.head, children: [], change: { faces: new Map() }, label: this.pendingLabel ?? '', at: Date.now(), bytes: 0 };
+    this.pendingLabel = null;
+    this.head.children.push(node);
+    this.head.next = node;
+    this.head = node;
+    this.stepOpen = true;
+    this.historyNodes++;
+    return node.change!;
+  }
+
+  /** Names the step under way, unless it has a name. */
+  protected tag(label: string): void {
+    if (this.stepOpen && !this.head.label) this.head.label = label;
   }
 
   private endStep() {
-    if (this.current && (this.current.faces.size || this.current.full || this.current.palette)) {
-      this.undoStack.push(this.current);
-      if (this.undoStack.length > 100) this.undoStack.shift();
-      this.redoStack = [];
+    if (!this.stepOpen) return;
+    this.stepOpen = false;
+    const node = this.head, c = node.change!;
+    if (!c.faces.size && !c.full && !c.palette && !c.extra) {
+      // nothing changed after all
+      const p = node.parent!;
+      p.children.splice(p.children.indexOf(node), 1);
+      if (p.next === node) p.next = p.children[p.children.length - 1];
+      this.head = p;
+      this.historyNodes--;
+      return;
     }
-    this.current = null;
+    node.bytes = changeBytes(c);
+    if (!node.label) node.label = 'Paint';
+    this.historyBytes += node.bytes;
+    this.prune();
+  }
+
+  /** Keeps the history within HISTORY_STEPS back, HISTORY_NODES steps and about HISTORY_BYTES. */
+  private prune() {
+    let depth = 0;
+    for (let s: Step | null = this.head; s && s !== this.root; s = s.parent) depth++;
+    while (depth > HISTORY_STEPS) { this.dropRoot(); depth--; }
+    while (this.historyNodes > HISTORY_NODES || this.historyBytes > HISTORY_BYTES) {
+      // first the oldest end of a branch left behind, then the far end of the redo line, then the oldest state
+      const keep = new Set<Step>();
+      for (let s: Step | null = this.head; s; s = s.parent) keep.add(s);
+      const redo = new Set<Step>();
+      for (let s = this.head.next; s; s = s.next) redo.add(s);
+      let leaf: Step | null = null, ahead: Step | null = null;
+      const stack = [this.root];
+      while (stack.length) {
+        const s = stack.pop()!;
+        if (s.children.length) { stack.push(...s.children); continue; }
+        if (keep.has(s)) continue;
+        if (redo.has(s)) ahead = s;
+        else if (!leaf || s.at < leaf.at) leaf = s;
+      }
+      if (leaf) this.dropStep(leaf);
+      else if (this.root !== this.head) this.dropRoot();
+      else if (ahead) this.dropStep(ahead);
+      else break;
+    }
+  }
+
+  private dropStep(s: Step) {
+    const p = s.parent!;
+    p.children.splice(p.children.indexOf(s), 1);
+    if (p.next === s) p.next = p.children[p.children.length - 1];
+    this.historyBytes -= s.bytes;
+    this.historyNodes--;
+  }
+
+  /** The oldest state is forgotten: its child on the way to now becomes the start, and the branches off it go. */
+  private dropRoot() {
+    let next: Step | null = this.head;
+    while (next && next.parent !== this.root) next = next.parent;
+    if (!next) return;
+    for (const c of this.root.children) {
+      if (c === next) continue;
+      const stack = [c];
+      while (stack.length) { const s = stack.pop()!; this.historyNodes--; this.historyBytes -= s.bytes; stack.push(...s.children); }
+    }
+    this.historyNodes--;
+    this.historyBytes -= next.bytes;
+    next.parent = null;
+    next.change = null;
+    next.bytes = 0;
+    this.root = next;
   }
 
   /** Notes triangle `f` as it is now, before the step changes it. */
   private remember(f: number) {
-    if (!this.current) this.current = { faces: new Map() }; // a change without a snapshot is still undoable
-    if (!this.current.full && !this.current.faces.has(f)) this.current.faces.set(f, { m: this.faceMaterial[f], code: this.codes.get(f) });
+    const c = this.step(); // a change without a snapshot is still undoable
+    this.noteStat(f);
+    if (!c.full && !c.faces.has(f)) c.faces.set(f, { m: this.faceMaterial[f], code: this.codes.get(f) });
   }
 
   private swap(change: Change): Change {
+    const back = this.swapPaint(change);
+    if (change.extra && this.extra) {
+      back.extra = { value: this.extra.save() };
+      this.extra.load(change.extra.value);
+    }
+    return back;
+  }
+
+  private swapPaint(change: Change): Change {
     if (change.full) {
       const back: Change = { faces: new Map(), full: { faceMaterial: Uint8Array.from(this.faceMaterial), codes: this.codes } };
       this.faceMaterial.set(change.full.faceMaterial);
       this.codes = new Map(change.full.codes);
       this.all = true;
+      this.stats = null;
       return this.swapPalette(change, back);
     }
     const back: Change = { faces: new Map() };
     for (const [f, s] of change.faces) {
+      this.noteStat(f);
       back.faces.set(f, { m: this.faceMaterial[f], code: this.codes.get(f) });
       this.faceMaterial[f] = s.m;
       if (s.code) this.codes.set(f, s.code); else this.codes.delete(f);
@@ -185,25 +427,112 @@ export class PaintModel {
     return back;
   }
 
+  /** One step back up the tree (without `changed`). */
+  private back(): boolean {
+    const s = this.head;
+    if (!s.parent || !s.change) return false;
+    s.change = this.swap(s.change);
+    s.parent.next = s;
+    this.head = s.parent;
+    return true;
+  }
+
+  /** One step down to child `s` (without `changed`). */
+  private forward(s: Step) {
+    s.change = this.swap(s.change!);
+    this.head.next = s;
+    this.head = s;
+  }
+
   undo(): boolean {
     this.endStep();
-    const c = this.undoStack.pop();
-    if (!c) return false;
-    this.redoStack.push(this.swap(c));
+    if (!this.back()) return false;
     this.changed();
     return true;
   }
 
   redo(): boolean {
     this.endStep();
-    const c = this.redoStack.pop();
-    if (!c) return false;
-    this.undoStack.push(this.swap(c));
+    const s = this.head.next ?? this.head.children[this.head.children.length - 1];
+    if (!s) return false;
+    this.forward(s);
     this.changed();
     return true;
   }
 
-  get canUndo(): boolean { return this.undoStack.length > 0 || !!this.current?.faces.size || !!this.current?.full || !!this.current?.palette; }
+  get canUndo(): boolean { return this.head !== this.root; }
+
+  /** Keeps the extra state as it is now in the step under way (once per step), before a change to it. */
+  rememberExtra(): void {
+    if (!this.extra) return;
+    const c = this.step();
+    c.extra ??= { value: this.extra.save() };
+  }
+
+  /** Goes to any step of the history, back and forward along the tree. False when it is not there. */
+  goTo(id: number): boolean {
+    this.endStep();
+    const target = this.find(id);
+    if (!target) return false;
+    if (target === this.head) return true;
+    const way = new Set<Step>();
+    for (let s: Step | null = target; s; s = s.parent) way.add(s);
+    while (!way.has(this.head)) this.back();
+    const down: Step[] = [];
+    for (let s: Step | null = target; s && s !== this.head; s = s.parent) down.push(s);
+    for (let i = down.length - 1; i >= 0; i--) this.forward(down[i]);
+    this.changed();
+    return true;
+  }
+
+  private find(id: number): Step | null {
+    const stack = [this.root];
+    while (stack.length) { const s = stack.pop()!; if (s.id === id) return s; stack.push(...s.children); }
+    return null;
+  }
+
+  /**
+   * Every step kept, for a history panel, oldest first: the main line (the
+   * start, then the way redo goes) at depth 0, and each branch left behind
+   * after the step it branched from, one level deeper.
+   */
+  history(): HistoryEntry[] {
+    const out: HistoryEntry[] = [];
+    const line = (from: Step, depth: number, undone: boolean) => {
+      let s: Step | undefined = from;
+      let u = undone;
+      while (s) {
+        out.push({ id: s.id, label: s.label, at: s.at, thumb: s.thumb, depth, current: s === this.head, undone: u, parent: s.parent?.id ?? null });
+        if (s === this.head) u = true;
+        const main: Step | undefined = s.next ?? s.children[s.children.length - 1];
+        for (const c of s.children) if (c !== main) line(c, depth + 1, true);
+        s = main;
+      }
+    };
+    line(this.root, 0, false);
+    return out;
+  }
+
+  /** Keeps a small picture of the paint at step `id` (the step it is at now when not given). */
+  setThumb(thumb: string, id = this.head.id): void {
+    const s = this.find(id);
+    if (s) s.thumb = thumb;
+  }
+
+  /** The step the paint is at now. */
+  get historyHead(): number { return this.head.id; }
+
+  /** Roughly how much memory the history holds, bytes. */
+  get historySize(): number { return this.historyBytes; }
+
+  private resetHistory() {
+    this.root = { id: this.nextStep++, parent: null, children: [], change: null, label: 'Start', at: Date.now(), bytes: 0 };
+    this.head = this.root;
+    this.stepOpen = false;
+    this.pendingLabel = null;
+    this.historyBytes = 0;
+    this.historyNodes = 1;
+  }
 
   // ---------- the palette ----------
 
@@ -218,16 +547,18 @@ export class PaintModel {
    */
   usePalette(colours: RGB[], names: string[] = [], undoable = false): void {
     if (undoable) {
-      if (!this.current) this.current = { faces: new Map() };
-      this.current.palette ??= copyPalette(this.colours);
+      const c = this.step();
+      c.palette ??= copyPalette(this.colours);
+      this.tag('Colours');
     }
     this.colours = copyPalette({ colours, names: colours.map((_, i) => names[i] ?? '') });
     this.paletteChanged();
+    if (undoable) this.tell({ kind: 'palette', colours: this.colours.colours.map((c) => c.slice() as RGB), names: this.colours.names.slice() });
   }
 
   /** Called after the palette changed (the viewer shows the new colours). */
   protected paletteChanged(): void {}
-  get canRedo(): boolean { return this.redoStack.length > 0; }
+  get canRedo(): boolean { return this.head.children.length > 0; }
 
   // ---------- trees ----------
 
@@ -283,6 +614,27 @@ export class PaintModel {
     return found < 0 ? this.faceMaterial[f] : colourOf(found);
   }
 
+  /** Triangle `f`'s paint as it is now. */
+  faceState(f: number): FaceState { return { m: this.faceMaterial[f], code: this.codes.get(f) }; }
+
+  /**
+   * Puts paint back on triangles as given (as undo would): part of the step
+   * under way. Returns how many changed.
+   */
+  writeFaces(states: Iterable<[number, FaceState]>): number {
+    let n = 0;
+    for (const [f, s] of states) {
+      if (this.faceMaterial[f] === s.m && this.codes.get(f) === s.code) continue;
+      this.remember(f);
+      this.faceMaterial[f] = s.m;
+      if (s.code) this.codes.set(f, s.code); else this.codes.delete(f);
+      this.dirty.add(f);
+      n++;
+    }
+    if (n) this.changed();
+    return n;
+  }
+
   // ---------- tools ----------
 
   /** Paints whole triangles. Returns how many changed. */
@@ -333,20 +685,21 @@ export class PaintModel {
       for (const ch of n.children!) if (visit(f, ch, depth + 1)) any = true;
       return any;
     };
-    for (let f = 0; f < this.count; f++) {
+    // only the triangles in boxes near the brush (bvh.ts), not every triangle of the model
+    this.spatial.sphere(p.x, p.y, p.z, radius, (f) => {
       const dx = c[f * 3] - p.x, dy = c[f * 3 + 1] - p.y, dz = c[f * 3 + 2] - p.z;
       const reach = radius + this.radii[f];
-      if (dx * dx + dy * dy + dz * dz > reach * reach) continue;
-      if (N && facing && N[f * 3] * facing[0] + N[f * 3 + 1] * facing[1] + N[f * 3 + 2] * facing[2] > 0.05) continue;
+      if (dx * dx + dy * dy + dz * dz > reach * reach) return;
+      if (N && facing && N[f * 3] * facing[0] + N[f * 3 + 1] * facing[1] + N[f * 3 + 2] * facing[2] > 0.05) return;
       corner(T[f * 3], A); corner(T[f * 3 + 1], B); corner(T[f * 3 + 2], C);
-      if (d2(A) <= r2 && d2(B) <= r2 && d2(C) <= r2) { if (this.setFace(f, material)) changed++; continue; }
-      if (!this.codes.has(f) && this.faceMaterial[f] === material) continue;
-      if (triangleDistance2(p, A, B, C) > r2) continue;
+      if (d2(A) <= r2 && d2(B) <= r2 && d2(C) <= r2) { if (this.setFace(f, material)) changed++; return; }
+      if (!this.codes.has(f) && this.faceMaterial[f] === material) return;
+      if (triangleDistance2(p, A, B, C) > r2) return;
       const hit = visit(f, this.editTree(f), 0);
       if (hit) changed++;
       this.settle(f, hit);
-    }
-    if (changed) this.changed();
+    });
+    if (changed) { this.tag(`Brush · colour ${material + 1}`); this.changed(); this.tell({ kind: 'brush', colour: material }); }
     return changed;
   }
 
@@ -387,9 +740,12 @@ export class PaintModel {
     const clampY = (v: number) => Math.max(0, Math.min(H - 1, Math.floor(v)));
     const onImage = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H;
     const A = [0, 0, 0], B = [0, 0, 0], C = [0, 0, 0];
+    const onFace = view.projectFace?.bind(view);
     const visit = (f: number, n: PaintNode, depth: number): boolean => {
       this.point(f, n.v[0], A); this.point(f, n.v[1], B); this.point(f, n.v[2], C);
-      const a = view.project(A[0], A[1], A[2]), b = view.project(B[0], B[1], B[2]), c = view.project(C[0], C[1], C[2]);
+      const a = onFace ? onFace(f, n.v[0]) : view.project(A[0], A[1], A[2]);
+      const b = onFace ? onFace(f, n.v[1]) : view.project(B[0], B[1], B[2]);
+      const c = onFace ? onFace(f, n.v[2]) : view.project(C[0], C[1], C[2]);
       const minx = Math.min(a[0], b[0], c[0]), maxx = Math.max(a[0], b[0], c[0]);
       const miny = Math.min(a[1], b[1], c[1]), maxy = Math.max(a[1], b[1], c[1]);
       if (maxx < lx0 || minx >= lx1 + 1 || maxy < ly0 || miny >= ly1 + 1) return false; // nowhere near the stamp
@@ -428,7 +784,7 @@ export class PaintModel {
       if (hit) changed++;
       this.settle(f, hit);
     }
-    if (changed) this.changed();
+    if (changed) { this.tag('Stamp'); this.changed(); this.tell({ kind: 'stamp', image: img }); }
     return changed;
   }
 
@@ -444,7 +800,8 @@ export class PaintModel {
    */
   bucket(face: number, w: ArrayLike<number>, material: number, rule: FillRule | number): number {
     const r: FillRule = typeof rule === 'number' ? { mode: 'crease', angle: rule } : rule;
-    if (r.mode === 'part') return this.paintFaces(this.part(face), material);
+    const told = (n: number) => { if (n) this.tell({ kind: 'fill', face, weights: [w[0], w[1], w[2]], colour: material, rule: { ...r } }); return n; };
+    if (r.mode === 'part') { const n = this.paintFaces(this.part(face), material); if (n) this.tag(`Fill part · colour ${material + 1}`); return told(n); }
     const colour = this.colourAt(face, w);
     if (colour === material) return 0;
     const adj = this.faceAdjacency, T = this.mesh.triangles;
@@ -516,8 +873,8 @@ export class PaintModel {
       if (any) changed++;
       this.settle(f, any);
     }
-    if (changed) this.changed();
-    return changed;
+    if (changed) { this.tag(`Fill · colour ${material + 1}`); this.changed(); }
+    return told(changed);
   }
 
   /** Every triangle joined to `face` across edges: the piece of the model it belongs to. */
@@ -541,37 +898,45 @@ export class PaintModel {
   /** Keeps the whole paint as it is, before a change to all of it (a step of its own). */
   private rememberAll() {
     this.endStep();
-    this.current = { faces: new Map(), full: { faceMaterial: Uint8Array.from(this.faceMaterial), codes: new Map(this.codes) } };
+    const c = this.step();
+    c.full = { faceMaterial: Uint8Array.from(this.faceMaterial), codes: new Map(this.codes) };
+    this.stats = null;
   }
 
   /** Every triangle one colour. */
   fillAll(material: number): void {
     this.rememberAll();
+    this.tag(`Fill all · colour ${material + 1}`);
     this.codes.clear();
     this.faceMaterial.fill(material);
     this.all = true;
     this.changed();
+    this.tell({ kind: 'fill-all', colour: material });
   }
 
   /** Sets every triangle's colour (no codes). */
   setFaces(faceMaterial: ArrayLike<number>): void {
     this.rememberAll();
+    this.tag('Colour per triangle');
     this.codes.clear();
     this.faceMaterial.set(faceMaterial);
     this.all = true;
     this.changed();
+    this.tell({ kind: 'other', label: 'Colour per triangle' });
   }
 
   /** Puts paint on the model: every triangle's colour and the codes of those painted in part (state = colour + 1). */
   restore(faceMaterial: ArrayLike<number>, codes: Map<number, string> | (string | undefined)[], keepHistory = false): void {
     if (faceMaterial.length !== this.count) throw new Error(`the paint has ${faceMaterial.length} faces, the model ${this.count}`);
-    if (keepHistory) this.rememberAll(); else { this.undoStack = []; this.redoStack = []; this.current = null; }
+    if (keepHistory) { this.rememberAll(); this.tag('Paint from textures'); } else this.resetHistory();
+    this.stats = null;
     this.faceMaterial.set(faceMaterial);
     this.codes = new Map();
     const entries: Iterable<[number, string | undefined]> = codes instanceof Map ? codes : codes.map((c, i) => [i, c] as [number, string | undefined]);
     for (const [f, c] of entries) if (c && f >= 0 && f < this.count) this.codes.set(f, c);
     this.all = true;
     this.changed();
+    if (keepHistory) this.tell({ kind: 'other', label: 'Paint from textures' });
   }
 
   /**
@@ -581,6 +946,7 @@ export class PaintModel {
    */
   remap(map: ArrayLike<number>): void {
     this.rememberAll();
+    this.tag('Colours changed');
     for (let f = 0; f < this.count; f++) this.faceMaterial[f] = map[this.faceMaterial[f]] ?? 0;
     for (const [f, code] of this.codes) {
       const t = decodePaint(code, (s) => map[colourOf(s)] ?? 0);
@@ -590,42 +956,75 @@ export class PaintModel {
     }
     this.all = true;
     this.changed();
+    this.tell({ kind: 'remap', map: Array.from(map) });
   }
 
   // ---------- reading the paint ----------
 
   get painted(): boolean { return this.codes.size > 0 || this.faceMaterial.some((m) => m !== 0); }
 
-  /** Triangles with any paint other than the first colour on them. */
-  get paintedFaces(): number {
-    let n = 0;
-    for (let f = 0; f < this.count; f++) if (this.faceMaterial[f] !== 0 || this.codes.has(f)) n++;
-    return n;
+  /** Before triangle `f` changes: kept as it was, so the stats take its old self out and its new self in. */
+  private noteStat(f: number) {
+    if (!this.stats || this.statOld.has(f)) return;
+    if (this.statOld.size > this.count / 4) { this.stats = null; this.statOld.clear(); return; }
+    this.statOld.set(f, { m: this.faceMaterial[f], code: this.codes.get(f) });
   }
 
-  /** How many leaves the codes hold (a slicer slows down past a few million). */
-  leafCount(): number {
-    let n = 0;
-    for (const code of this.codes.values()) walkCode(code, () => n++);
-    return n + (this.count - this.codes.size);
+  private faceArea(f: number): number {
+    const P = this.mesh.positions, T = this.mesh.triangles;
+    const a = T[f * 3] * 3, b = T[f * 3 + 1] * 3, c = T[f * 3 + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+    const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
   }
+
+  private readonly share = new Float64Array(STAT_STATES + 1);
+  /** Adds (sign 1) or takes out (−1) one triangle's part of the stats. */
+  private countFace(st: Stats, f: number, m: number, code: string | undefined, sign: number) {
+    const area = this.faceArea(f) * sign;
+    if (!code) { st.leaves += sign; if (m < STAT_STATES) st.areas[m] += area; if (m !== 0) st.painted += sign; return; }
+    st.painted += sign;
+    const share = this.share;
+    share.fill(0);
+    let leaves = 0;
+    walkCode(code, (w, state) => { leaves++; if (state <= STAT_STATES) share[state] += cornersShare(w); });
+    st.leaves += leaves * sign;
+    for (let s = 1; s <= STAT_STATES; s++) if (share[s]) st.areas[s - 1] += share[s] * area;
+  }
+
+  /**
+   * The stats, brought up to date: the first time (and after a change to the
+   * whole paint) by walking every code, after that only the triangles changed
+   * since, so the paint info costs nothing like a walk of millions of leaves
+   * after each stroke.
+   */
+  private stat(): Stats {
+    if (!this.stats) {
+      const st: Stats = { areas: new Float64Array(STAT_STATES), leaves: 0, painted: 0 };
+      for (let f = 0; f < this.count; f++) this.countFace(st, f, this.faceMaterial[f], this.codes.get(f), 1);
+      this.statOld.clear();
+      this.stats = st;
+      return st;
+    }
+    const st = this.stats;
+    for (const [f, was] of this.statOld) {
+      this.countFace(st, f, was.m, was.code, -1);
+      this.countFace(st, f, this.faceMaterial[f], this.codes.get(f), 1);
+    }
+    this.statOld.clear();
+    return st;
+  }
+
+  /** Triangles with any paint other than the first colour on them. */
+  get paintedFaces(): number { return this.stat().painted; }
+
+  /** How many leaves the codes hold (a slicer slows down past a few million); a whole triangle counts one. */
+  leafCount(): number { return this.stat().leaves; }
 
   /** The area each colour covers, in the mesh's units squared. */
   colourAreas(colours = MAX_COLOURS): Float64Array {
-    const out = new Float64Array(colours);
-    const P = this.mesh.positions, T = this.mesh.triangles;
-    const share = new Float64Array(colours + 1);
-    for (let f = 0; f < this.count; f++) {
-      const a = T[f * 3] * 3, b = T[f * 3 + 1] * 3, c = T[f * 3 + 2] * 3;
-      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
-      const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
-      const area = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
-      const code = this.codes.get(f);
-      if (!code) { const m = this.faceMaterial[f]; if (m < colours) out[m] += area; continue; }
-      share.fill(0);
-      codeShares(code, share);
-      for (let s = 1; s <= colours; s++) out[s - 1] += share[s] * area;
-    }
+    const st = this.stat(), out = new Float64Array(colours);
+    for (let i = 0; i < Math.min(colours, STAT_STATES); i++) out[i] = Math.max(0, st.areas[i]);
     return out;
   }
 
@@ -651,6 +1050,23 @@ export class PaintModel {
       out[f] = m === 0 ? '' : (whole[m] ??= leafCode(stateOf(m)));
     }
     return out;
+  }
+
+  // ---------- for the tools kept apart from this class (core/paint-ops) ----------
+
+  /** The tree of triangle `f` to change (decoded from its code, or one leaf); hand it back with `editDone`. */
+  editFace(f: number): PaintNode { return this.editTree(f); }
+  /** After changing the tree from `editFace`: kept (merged, encoded, undoable) when `changed`, else dropped. */
+  editDone(f: number, changed: boolean): void { this.settle(f, changed); }
+  /** Colours a whole triangle (undoable). True if that changed it. */
+  paintFace(f: number, material: number): boolean { return this.setFace(f, material); }
+  /** After a tool from outside changed the paint: the viewer catches up. */
+  touched(): void { this.changed(); }
+  /** The triangles the step under way has changed so far (null when it changed all of them). */
+  get stepFaces(): Iterable<number> | null {
+    const c = this.stepOpen ? this.head.change : null;
+    if (c?.full) return null;
+    return c ? c.faces.keys() : [];
   }
 
   /** The paint as whole triangles (leaves made real, T-junctions closed): for a split by colour. */
@@ -723,27 +1139,6 @@ export function triangleDistance2(p: { x: number; y: number; z: number }, a: Arr
   return pointTriangle2(p.x, p.y, p.z, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
 }
 
-/** triangleDistance2 on plain numbers (no arrays or closures, for the hot loops). */
-export function pointTriangle2(px: number, py: number, pz: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number): number {
-  const abx = bx - ax, aby = by - ay, abz = bz - az, acx = cx - ax, acy = cy - ay, acz = cz - az;
-  const apx = px - ax, apy = py - ay, apz = pz - az;
-  const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
-  let s = 0, t = 0;
-  if (d1 <= 0 && d2 <= 0) { s = 0; t = 0; } else {
-    const bpx = px - bx, bpy = py - by, bpz = pz - bz;
-    const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
-    const cpx = px - cx, cpy = py - cy, cpz = pz - cz;
-    const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
-    const vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
-    if (d3 >= 0 && d4 <= d3) { s = 1; t = 0; }
-    else if (vc <= 0 && d1 >= 0 && d3 <= 0) { s = d1 / (d1 - d3); t = 0; }
-    else if (d6 >= 0 && d5 <= d6) { s = 0; t = 1; }
-    else if (vb <= 0 && d2 >= 0 && d6 <= 0) { s = 0; t = d2 / (d2 - d6); }
-    else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); s = 1 - w; t = w; }
-    else { const denom = 1 / (va + vb + vc); s = vb * denom; t = vc * denom; }
-  }
-  const qx = ax + abx * s + acx * t - px, qy = ay + aby * s + acy * t - py, qz = az + abz * s + acz * t - pz;
-  return qx * qx + qy * qy + qz * qz;
-}
+export { pointTriangle2 };
 
 export type { Bary };

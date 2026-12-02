@@ -1,7 +1,14 @@
-# Model Painter
+# Model Workshop
 
-Paint 3D models for multi-colour printing, from their textures or by hand,
-into a painted 3MF that Bambu Studio, OrcaSlicer and PrusaSlicer read.
+Get a 3D model ready to print: make it watertight, cut it into pieces, paint
+it for multi-colour printing from its textures or by hand, check and plan the
+print, and save a painted 3MF that Bambu Studio, OrcaSlicer and PrusaSlicer
+read. It was called Model Painter until 0.9.0.
+
+What a model file must hold for its textures, relief and posing, and what
+Model Workshop writes, is set out in [docs/INTERCHANGE.md](docs/INTERCHANGE.md)
+(`INTERCHANGE.md` in the app's folder), so other apps (Dark STL first) can
+make files for it.
 
 It brings together things built for other projects: Dark STL's painting of a
 model from its textures (each triangle split where the texture's colours
@@ -18,7 +25,14 @@ dialog).
    on the window (or, in a browser, choose the model and its textures
    together) so the textures are found; the desktop app finds them beside the
    model by itself. Set the print height or width and turn it a quarter at a
-   time; it always stands on the plate.
+   time, by any angle round X, Y or Z, or by hand with **Turn in the view**
+   (rings round it, in 5° steps); it always stands on the plate. **Mirror**
+   flips it left to right, front to back or upside down, its paint, textures
+   and colours with it. **Least support** stands it the way that needs the
+   least support, painted faces counting most, as supports leave marks.
+   Choose your **printer** (Bambu Lab, Prusa, Voron, Creality and others, or
+   your own size) and its nozzle: its bed is drawn round the model, and the
+   tab says whether the model (and each cut piece, laid flat) fits on it.
 2. **Finish** (optional): make it watertight for printing, as Dark STL's
    Finish tab does. Game models are parts pushed into each other and open
    sheets; each part is made solid (closed as it is, openings facing down
@@ -28,7 +42,11 @@ dialog).
    only the outside left.
    Hollows sealed inside it are filled; narrow gaps (a sleeve round an arm)
    can be bridged under the surface, and loose bits removed. The bottom can
-   be cut flat and a round or square base added under the feet. The paint,
+   be cut flat and a round or square base added under the feet. **Hollow it
+   out** leaves walls as thick as you set (2 mm) with the inside empty, and
+   drain holes up through the bottom into each hollow, for less filament and
+   time; the outside and its paint stay as they are, the inside is colour 1.
+   The paint,
    UVs and materials come along: what is still the model's surface keeps
    them exactly, and what finishing made takes them from the nearest surface
    facing the same way. The original and the watertight model are both kept,
@@ -45,7 +63,10 @@ dialog).
    magnets go on each separate area of the cut face as far from its edge as
    they can, keeping the **wall around joints** (1.6 mm); one that would
    break through the far side of a piece is made shorter or left out, and the
-   tab says where. The original is made solid first (as Make watertight does);
+   tab says where. **Place them by hand…** lays the cut flat: green is where
+   one fits with the wall round it; click to add one, click one to take it
+   away, drag one to move it. A cut turned to another direction forgets the
+   ones placed by hand. The original is made solid first (as Make watertight does);
    the watertight model is cut as it is. The pieces show in colours or in
    their paint, spread apart by a slider, with their size, triangles and
    volume; they keep the model's paint, UVs and materials, the cut faces and
@@ -57,7 +78,9 @@ dialog).
    merging similar ones, leaving out ones that cover little, a chip per colour
    with how much of the model it covers (click to drop it, or change it to
    the filament you have), smoothing, specks, exposure, contrast, saturation
-   and the smallest feature kept. **Paint the model** paints every triangle.
+   and the smallest feature kept. Under them the model itself shows the
+   texture as it will be painted, following the settings; drag to turn it,
+   scroll to zoom. **Paint the model** paints every triangle.
 5. **Paint**: up to 16 colours (click one to paint with it, its arrow to
    change it; keys 1 to 9 pick colours 1 to 9, 0 picks colour 10, and Shift
    with 1 to 6 colours 11 to 16). Each colour has a name, its colour in words
@@ -67,9 +90,60 @@ dialog).
    a whole part; corners, text, picture stamps (any picture goes through
    **Prepare image**: background removal, colours, cleanup), and pick a
    colour from the model.
+   The brush has a **tip**: round, square (square to the screen), soft (it
+   fades out towards its edge in dots that print as a blend) or sponge (a
+   speckled dab). **Eraser** (E) paints colour 1, the object's own filament.
+   With a pen, pressing harder paints bigger, up to the radius.
+
+   **Symmetry** paints every copy at once: mirrored across X, Y or Z (any of
+   them together), and turned round an axis in 2 to 24 copies, through the
+   middle of the model or a point you pick. It works for the brush, Fill,
+   Corners, Line, Shape, Band and Pattern. Stamps (text, pictures, icons and
+   emoji, which stay movable until you bake them) are not mirrored yet.
+
+   **Protect** a colour (the chips under the palette) and no tool paints over
+   it (stamps are the exception for now: they sit on top until baked); **Paint only on** a colour and the tools change that colour and
+   nothing else.
+
+   More tools, under the first ones:
+   - **Line** (N): click points; the line runs the shortest way over the
+     surface between them, as wide as you set. Double-click or Enter paints
+     it, Backspace takes the last point off, Esc starts over.
+   - **Shape** (O): a circle, rectangle, hexagon, star or heart laid on the
+     surface where you click, filled or just its outline, at any angle.
+   - **Band** (J): a band right round the model where you click, level (Z),
+     round X or Y, or square to the way you look, tilted if you like; on the
+     part you click or through every part it passes.
+   - **Height**: colour everything above a height, or in bands of height,
+     each its own colour; or everything facing up (or down, the overhangs)
+     within an angle. A soft edge mixes the two colours in dots over a band.
+     **Preview** shows it on the model and follows the settings; **Apply**
+     keeps it, **Cancel** takes it off.
+   - **Pattern**: stripes, checks, hexagons, dots, camouflage or cells in
+     two or more colours (in the order you click them), with size, angle and
+     shift, over the whole model, a region or a part you click, or the
+     selection. The flat patterns are laid on from the three sides the
+     surface faces, mixed where it turns between two.
+   - **Parts** (P): click the model to pick the part round the click that a
+     fold closes off (an eye, a hand, a belt); Smaller and Bigger step
+     through the parts round it. Or cut the whole model at its creases and
+     click a piece; **Colour them** shows every piece in its own colour.
+     **Fill it** paints the selection; **Paint only inside the selection**
+     keeps every tool inside it.
+   - **Clean up**: grow or shrink a colour by a distance, smooth jagged
+     borders, and remove specks smaller than an area.
+
+   Under the palette, **Replace…** paints one colour as another (or swaps
+   two), **Merge…** paints one as another and takes it off the palette, and
+   **Sort by use** puts the colours in order of how much each covers.
+
    Undo and redo with Ctrl+Z and Ctrl+Y; undo also takes back what a step did
    to the colours (a colour removed, the colours of Paint the model, the new
    colours a picture stamp added). The undo steps are not kept in a project.
+   **History** lists every step with a picture of the paint after it: click
+   one to go back to it. Painting after going back starts a branch; the steps
+   you went back from stay in the list (indented) and come back with a click.
+   The last 100 steps are kept, fewer on a big model.
 
    **Text** is set in one of 64 fonts that come with the app (Print
    Factory's: sans, rounded, condensed, display, serif, stencil, pixel,
@@ -86,15 +160,93 @@ dialog).
    **Icon…** beside Choose picture opens about 1,000 one-colour icons
    (Tabler's filled icons and Phosphor's hands), searchable by name; an icon
    is stamped like a picture, in the highlighted colour.
-6. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
+
+   **Emoji…** opens Google's Noto emoji, searchable by name and tag, by
+   category, a page at a time. **Colour** emoji (about 1,900, with a skin
+   tone for the ones that have them) go through Prepare image like any
+   picture; **One colour** emoji (about 1,900 outlines) are stamped like an
+   icon, in the highlighted colour.
+
+   **Stamps stay stamps.** Text, pictures, icons and emoji are placed as
+   stamps that can be changed until you bake them. **Lay it on** by
+   **Projection** (straight on from where you look, like a light through a
+   slide) or **Wrap** (laid over the surface from the point you click, like a
+   sticker or a decal, so it follows a curve or goes round an edge without
+   stretching). **Border** puts a sticker outline under it: the stamp's shape
+   grown by the width you set, its corners rounded, in a colour of its own.
+   With **Snap to the model's middle** a stamp near the model's centre line
+   jumps onto it, and a ruler under the stamp shows its size and where it is.
+   Click a placed stamp to choose it: drag it to move it, its corners to size
+   it, its round handle to turn it (or Shift and Alt with the mouse wheel over
+   it); Delete removes it and Esc lets it go. The **Stamps** list shows every
+   stamp with a picture, its name and colours: hide one, move it over or
+   under the others, remove it, or change its width, angle, projection or
+   wrap, the colour of each of its parts and its border. **Bake into paint**
+   keeps the paint as it is and forgets the stamps. Undo covers all of it.
+   Painting by hand where a stamp is stays under the stamp when it moves.
+
+   **Measure** (key M): click two points on the model for the distance
+   between them, straight across (with how far apart they are along X, Y and
+   Z) and over the surface. A third click starts again.
+6. **Print** (optional): what printing the paint will take, and checks.
+   **Plan the colour changes** slices the paint into layers as a slicer
+   prints it (at the layer height you set) and counts the filament changes,
+   in each layer and in all, the filament purged (at the volume you set per
+   change) and the time they add, with a strip of the layers and the merges
+   of two colours that would save the most changes (**Merge** paints one in
+   the other, undone in one step). **By layer** is for a printer with one
+   nozzle and no filament changer: each layer one colour, in bands up the
+   model no thinner than you set, with the layers to pause at and a list to
+   copy (each pause an M600 colour change); **Paint it in these bands**
+   shows it on the model. **Thin walls** marks walls thinner than the nozzle
+   (red) or two lines of it (amber); **Small details** marks painted areas
+   narrower than the nozzle prints; the **overhang heatmap** shows what leans
+   out past the angle you set and needs support. **Arrange a plate…** lays
+   several models or cut pieces out on your printer's bed (arranged for you,
+   dragged to move, turned a quarter round, copies added) and saves them as
+   one 3MF, each its own object with its own paint, in one palette.
+7. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
    object's own filament), a 3MF split into one solid part per colour (for a
    closed model, such as the watertight one; **Colour depth** says how deep
-   each colour goes), or an STL. **Each piece** saves every piece of the cut
+   each colour goes), an STL, or a **coloured GLB** for viewers and other 3D
+   programs: the paint cut into triangles of their own, each one colour, as
+   vertex colours, with a material per filament named after it; or, with
+   **GLB: paint baked into a texture** ticked, the model's own triangles with
+   the paint drawn into a picture on them. **Each piece** saves every piece of the cut
    model to its own file in a new folder `<name>_pieces` (a zip of it in a
    browser), or with **All in one file** to one file with each piece its own
    object, side by side 5 mm apart on the plate. The pieces are laid flat on
    their biggest cut face without pegs or a tongue on it, dowels on end; or
-   turned as they are in the model.
+   turned as they are in the model. In the desktop app **Open in slicer**
+   writes the painted 3MF to a temporary folder and opens it in Bambu
+   Studio, OrcaSlicer or PrusaSlicer, wherever they are installed (or you
+   show it the program once); a browser can't start another program, so
+   there save the 3MF and open it in the slicer.
+
+### Filaments
+
+Under the Filaments list on the right:
+
+- **My filaments…**: the filaments you have, with brand, material, name,
+  colour, notes, grams left and price. Type them in, add them from **All
+  filaments** (thousands of filaments from many brands, searched by brand,
+  material, name or nearest colour), or read them from your slicer: the
+  desktop app reads the filament presets you made in Bambu Studio and
+  OrcaSlicer, and **Preset files…** reads exported preset files. The desktop
+  app keeps them in the library folder; a browser keeps them in the browser.
+- **Match…**: each palette colour snapped to the nearest of your filaments
+  (or of all filaments), with ΔE, how different two colours look (under 2 the
+  same, over 10 plainly different), when within the ΔE you set. The colours
+  take the filaments' names, so the 3MF names the filaments to load. Undo
+  brings the palette back.
+- **Shopping list…**: for each colour none of your filaments comes close to,
+  the nearest filaments to buy, of the brands and materials you pick; copy it
+  as text or CSV, or save it.
+- **Suggest a palette…**: palettes of 4 to 8 filaments for the model, from
+  its paint (or its textures, before it is painted): true to the texture,
+  high contrast, and only filaments you have. Click one to see the model in
+  it; **Use this palette** changes the palette and moves the paint to the
+  nearest new colours, in one undo step.
 
 About the colours in a 3MF: every 3MF this app writes has the slicers' paint
 on its triangles (Bambu Studio and OrcaSlicer read `paint_color`,
@@ -113,8 +265,8 @@ them.
 **Save to library** (Ctrl+S) keeps the work as it is, to open again later:
 the model as it came with its textures, its size and turn, the watertight
 model, the cuts with their joints and the pieces, the paint and palette of
-each model, the Prepare texture colours, the picture stamp and the settings of
-every tab and tool. The first time it asks for a name, tags and notes;
+each model, the stamps not yet baked, the Prepare texture colours, the
+picture stamp and the settings of every tab and tool. The first time it asks for a name, tags and notes;
 after that Ctrl+S saves over it, and the save before is kept with it (the
 last 20). **Save as** (Ctrl+Shift+S) saves it as a new project.
 
@@ -132,9 +284,36 @@ before is saved over. Turn it off in the Project group on the right.
 **Save file** writes the project as a `.mpaint` file to keep or pass on.
 Open it like a model: choose it (Ctrl+O), drop it on the window, or open it
 with the desktop app. The desktop app keeps its library as files, a folder
-per project, in a `Model Painter Library` folder beside the app (in the
+per project, in a `Model Workshop Library` folder beside the app (in the
 app's data folder when it can't write there); in a browser the library is
 kept in the browser, and clearing the site's data clears it.
+
+### Recipes
+
+A recipe does again to another model what you did to one. Press **Record**
+in the Project group, do the work, then **Stop and save…** and name it.
+It keeps the Finish and Save settings as they are then, and these steps in
+order: the colours, fill everything, fills (over a colour, up to creases,
+a flat area, a part), stamps (text, pictures, icons, corners), swapping or
+removing colours, and making it watertight. Brush strokes and painting from
+a model's own textures are listed but not done again: they belong to that
+model. **Recipes…** lists them: **Apply** does one to the model open,
+**Apply to a folder…** (desktop) does it to every model in a folder and
+saves each painted 3MF in a new folder beside them (**Apply to files…** in
+a browser, each 3MF downloaded). **Save file…** writes a recipe to pass on,
+and **Open recipe file…** takes one in. Fills and stamps land where they
+did against the model's box, so a recipe suits models of a similar shape
+and pose; a fill whose place is far from the other model is reported and
+left out. Recipes are kept by the app (in the browser's storage in a
+browser), not in the library folder.
+
+### How the print will look
+
+**Look** (over the view) has smooth shading for curved models, a finish per
+filament (matte, silk, metallic or translucent), layer lines at the layer
+height you print at, and **Too thin to print**: painted areas narrower than
+the nozzle (as seen from where you look, at the middle of the view) show in
+magenta. Turn the view to check the other sides.
 
 Moving round the model: the right button turns it while painting (the left
 elsewhere), the middle button, Shift with the turning button, Space with the
@@ -151,17 +330,32 @@ JPEG, WebP, BMP and GIF.
 
 ## Licences
 
-The fonts, icons and code that come from elsewhere are listed in
+The fonts, icons, emoji and code that come from elsewhere are listed in
 `public/NOTICE.txt` (`NOTICE.txt` in the app), with their licence texts beside
 it: the fonts are under the SIL Open Font License 1.1 or the Apache License
-2.0 (`fonts/licenses/`), the icons and opentype.js under MIT, and the code
-ported from Print Factory under MIT (`src/vendor/LICENSE-print-factory`).
+2.0 (`fonts/licenses/`), the icons and opentype.js under MIT, the code
+ported from Print Factory under MIT (`src/vendor/LICENSE-print-factory`). The
+emoji (`emoji/`) are Google's Noto: the colour artwork under the Apache
+License 2.0, its flags in the public domain, the one-colour outlines under
+the SIL Open Font License 1.1, with names and tags from emojibase (MIT).
+The list of all filaments is from SpoolmanDB (MIT, `LICENSE-SpoolmanDB.txt`),
+compacted into `public/filament-catalogue.json` by
+`node scripts/refresh-filaments.mjs` (run it again to bring it up to date).
 
 ## Desktop app
 
-Windows releases carry an installer (`ModelPainter_<version>_x64-setup.exe`)
-and a portable zip (`ModelPainter_<version>_x64-portable.zip`): unzip it
-anywhere and run `Model Painter.exe`. Nothing else is needed.
+Windows releases carry an installer (`ModelWorkshop_<version>_x64-setup.exe`)
+and a portable zip (`ModelWorkshop_<version>_x64-portable.zip`): unzip it
+anywhere and run `Model Workshop.exe`. Nothing else is needed. Both carry
+`INTERCHANGE.md`, the file formats Model Workshop reads.
+
+Coming from Model Painter (0.8 and before): the installer moves the library
+from the Model Painter folder into Model Workshop's and removes Model
+Painter. A portable copy unzipped next to the old `Model Painter` folder (or
+inside it) moves the library over the first time it starts. Settings,
+filaments and slicer choices carry over, since the app's identifier
+(`com.drflgd.modelpainter`) is unchanged; so do projects (`.mpaint`) and
+recipes.
 
 ## Building
 
@@ -171,6 +365,7 @@ npm run dev          # the page at http://localhost:5174
 npm test             # the core: painting, textures, finishing, text, pictures, importers, 3MF, projects
 npm run typecheck
 npm run smoke        # builds, then opens every kind of model in Chromium and paints it
+npm run bench        # the brush on a sphere of 1.5 million triangles, timed
 npm run desktop      # the desktop app (needs Rust)
 npx tauri build      # the Windows installer
 ```

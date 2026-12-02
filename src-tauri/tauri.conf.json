@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Model Painter",
-  "version": "0.4.0",
+  "productName": "Model Workshop",
+  "version": "0.9.0",
   "identifier": "com.drflgd.modelpainter",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Model Painter",
+        "title": "Model Workshop",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
@@ -29,8 +29,11 @@
     "active": true,
     "targets": ["nsis"],
     "category": "GraphicsAndDesign",
-    "shortDescription": "Paint 3D models for colour printing",
-    "longDescription": "Open a model in glTF, OBJ, FBX, Collada, 3DS, PLY, PSK, STL or 3MF with its textures, paint it from them or by hand, and save a painted 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer.",
+    "shortDescription": "Get 3D models ready to print",
+    "longDescription": "Open a model in glTF, OBJ, FBX, Collada, 3DS, PLY, PSK, STL or 3MF with its textures, make it watertight, cut it into pieces, paint it from its textures or by hand, and save a painted 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer.",
+    "resources": {
+      "../docs/INTERCHANGE.md": "INTERCHANGE.md"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -40,7 +43,8 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh"
       }
     }
   }

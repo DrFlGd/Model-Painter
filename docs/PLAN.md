@@ -1,4 +1,6 @@
-# Model Painter plan
+# Model Workshop plan
+
+Called Model Painter until 0.9.0.
 
 ## 0.1 (built)
 
@@ -134,13 +136,227 @@ Parity with Gus Gus Goose and Print Factory:
   a project of its own, and the last 20 of those are kept.
 - Not kept in a project: the undo history.
 
+## 0.5 (built)
+
+Paint tools, the first piece of the improvement menu (Jerred, 2026-12-02):
+- One engine for tools that paint by place (core/paint-ops/field.ts): a field
+  gives each point of the surface a colour or leaves it; `paintField` paints
+  it like the brush, splitting triangles only where the field's edge crosses
+  them (fields that know their distance to their edge answer for whole
+  pieces at once). It never paints over a protected colour and can be held
+  to a set of triangles. PaintModel gained `editFace`/`editDone`,
+  `paintFace`, `touched` and `stepFaces` for tools outside it.
+- B1 Symmetry (symmetry.ts): mirrors across X, Y, Z and N-fold turns about
+  an axis, through the model's middle or a picked point; a field becomes the
+  union of its copies. Fill seeds its copies at the nearest surface point of
+  each mirrored click (within 3 % of the model's size); screen stamps
+  (corners, text, pictures) paint each copy through its mirrored place
+  (labels.ts, a copy of paintLabels: a copy shows where the stamp's pixel
+  shows a surface within a hair of it). Wrap stamps (feat/stamps) would
+  need the same hook.
+- B2 Height and slope (height.ts): bands of height, each a colour; faces up
+  or down within an angle; soft edges by 8 × 8 ordered dithering in the
+  plane the surface faces most. Preview is a real undo step undone again.
+- B3 Lines, shapes, bands (geodesic.ts, shapes.ts): a path over the surface
+  by A* over corners and edge middles, painted as a tube; shapes as prisms
+  over the surface (outlines from Print Factory); bands as slabs.
+- B4 Tips: round, square to the screen, soft (dithered falloff), sponge
+  (noise); the eraser paints colour 1; pen pressure scales the radius.
+- B5 Protect and "paint only on" for every tool here, the fill and the
+  screen stamps.
+- B6 Pattern fill (pattern.ts): stripes, checks, hexagons, dots (2D,
+  triplanar with a dithered blend), camouflage and cells (3D); a fill region
+  is found by the bucket in a stand-in colour, then patterned.
+- B7 Clean-up (cleanup.ts): grow and shrink measure from the colour's
+  border segments (sub-triangle); smoothing (Gus Gus Goose's smoothBorders
+  and modeFilter on the leaves made real, border triangles split finer near
+  the borders first) and speck removal. Auto-segment (segment.ts) cuts at
+  inward folds (and optionally sharp ridges), merging small pieces.
+- D2 Smart parts: a minimax flood from the click (each triangle gets the
+  weakest "strongest fold crossed" to reach it); where the flood breaks
+  through a fold the area before it is a part, nested small to big. About
+  0.2 s on half a million triangles; stops at 60 % of the model.
+- B8 Replace, swap, merge and sort by use, each one undo step with the
+  palette (palette-ops.ts).
+- Not yet: the brush's own BVH (feat/infra) is not used by these tools; the
+  symmetric fill finds mirrored clicks by a linear search; the selection is
+  whole triangles.
+
+## 0.6 (built)
+
+Stamps, the second piece of the improvement menu:
+- Stamps kept as stamps (core/stamps.ts, web/stamp-tool.ts,
+  web/stamps-panel.ts): each placed text, picture, icon or emoji is a record
+  of its shapes (layers, each a palette colour, with room for a relief in mm
+  per layer for raised or sunk stamps later), size, angle, mode and place (a
+  triangle and its weights, its up and look kept in that triangle's own
+  frame so they turn with the model). The paint is the paint under the
+  stamps with the stamps painted over it in order; a change paints again
+  only the triangles the stamp covered and covers. Hand paint over a stamp
+  is kept under it. Bake makes them paint. Undo steps carry the stamps.
+  Remove colour remaps them; Paint the model drops them.
+- Projection is flat along the direction the stamp was placed from (with a
+  depth test of its own, so it does not depend on the view any more); Wrap
+  unrolls the surface round the point (core/surface-map.ts: a discrete
+  exponential map by unfolding triangles, Dijkstra by distance, each corner
+  at the mean of the unfoldings that agree with the nearest), out to the
+  stamp's radius and only over the surface joined to the point. Tested: a
+  square keeps its sides on a cylinder (within 0.4 mm) and a sphere (4 %),
+  and goes exactly round a box's corner.
+- Border: the stamp's shapes joined and grown by CrossSection offset (grow
+  by width + rounding, shrink by rounding), as Print Factory's clicker and
+  magnet outlines; painted under the stamp, its outline kept on the record.
+- Stamps panel: picture, name, colours; choose, hide, up, down, remove,
+  width, angle, projection or wrap, layer colours, border width, rounding
+  and colour; Bake into paint. On the model: drag to move, corner handles to
+  size, a round handle to turn, Shift / Alt + wheel, Delete, Esc.
+- Projects: version 2 lists each model's stamps in project.json and keeps
+  the paint under them in stamps-faces.u32, stamps-paint.u8 and
+  stamps-codes.bin; version 1 files open as before.
+- Google Noto emoji (src/vendor/emoji.ts, web/emoji-picker.ts, public/emoji/):
+  1,915 colour SVGs (Apache 2.0, flags public domain) in a file per
+  category, 1,884 one-colour outlines (OFL 1.1), names and tags from
+  emojibase (MIT); a picker with search, categories, skin tones and pages,
+  fetched only when it opens. Colour emoji are drawn at 512 px and go through
+  Prepare image; outlines stamp like icons. The 3D renders are left out.
+- Measure (core/measure.ts, web/measure-tool.ts): two points, straight and
+  over the surface (on the unrolled map, up to three times the straight
+  distance). Placing a stamp snaps to the model's centre planes and shows a
+  ruler of its size and place.
+
+## 0.7 (built)
+
+Speed, history, recipes, tests and previews:
+- Fast brush (E1): a triangle index (core/bvh.ts: a bounding volume
+  hierarchy in flat typed arrays, refitted when the model turns or scales)
+  for the brush's sphere, picking by a ray instead of reading a GPU face-id
+  picture, dabs queued and painted within 10 ms a frame (web/stroke.ts), the
+  paint view's triangles caught up once a frame, and the paint info counted
+  a triangle at a time. Split by colour runs in the worker. On a sphere of
+  1.5 million triangles (`npm run bench`, Node) a 3 mm dab went from 12.3 ms
+  to 1.6 ms (median 11.4 to 1.2) and the paint info from 511 ms to 3 ms;
+  building the index takes 0.6 s.
+- History panel (E3): the undo steps are a tree; each has a label and a
+  picture, click one to go there, painting after going back starts a branch
+  (the old one stays). At most 100 steps on the line, 300 in all and 384 MB.
+- Recipes (E5, core/recipe.ts, web/recipes.ts): PaintModel.observe tells of
+  each undoable change; a recorder turns them into steps, points relative to
+  the model's box (per axis for fills, from its middle in diagonals for a
+  stamp's camera), stamps as run-length label pictures. Done again: palette,
+  colour swaps, fill all, fills by rule, stamps (the camera rebuilt as a
+  pinhole, what shows found by rays into the triangle index), making it
+  watertight, with the Finish and Save settings. Listed only: brush
+  strokes, paint from textures, colour per triangle. Kept in IndexedDB (the
+  desktop's too), passed on as .mprecipe.json; applied to the model open, a
+  folder of models on the desktop, or chosen files in a browser.
+  Limits: stamps scale with the box and assume a similar pose; a stamp
+  painted by another tool that does not go through paintLabels is not
+  recorded.
+- Tests and CI (E7): Node tests for the glTF, OBJ with MTL and PSK
+  importers and the vendored picture code; Playwright pinned as a dev
+  dependency; the smoke test runs on pull requests.
+- Prepare texture shows the reduced texture on the model (D4).
+- Coloured GLB (D5, core/glb.ts): vertex colours as 16-bit linear values,
+  one primitive and material per filament; optionally the paint baked into a
+  texture atlas (two triangles a cell, nearest sampling) on the model's own
+  triangles.
+- Look (B9): smooth shading (corner normals, creases over 50 degrees kept
+  sharp), a finish per filament, layer lines in the shader, and the too-thin
+  view: the paint seen from the camera, measured with two exact distance
+  transforms (core/thin.ts: an opening by a disc the nozzle's width).
+  Approximate: measured in the view's pixels at the orbit target's depth.
+
+## 0.8 (built)
+
+Print smarts:
+
+- Filaments (core/filaments.ts, web/filaments-view.ts, web/filament-store.ts):
+  My filaments (brand, material, name, hex, notes, grams left, price), kept as
+  `my-filaments.json` in the library folder on the desktop (the library's
+  own Rust commands) and in localStorage in a browser; read from Bambu Studio
+  and OrcaSlicer user presets (`%APPDATA%\BambuStudio|OrcaSlicer\user\*\filament`,
+  and the macOS and Linux equivalents; slicers.rs `slicer_presets`) or from
+  preset files picked by hand, brand and material taken from `inherits` or
+  the name when the preset doesn't say. All filaments: SpoolmanDB (MIT,
+  checked), 1.75 mm only, compacted by scripts/refresh-filaments.mjs into
+  public/filament-catalogue.json (6,592 filaments, 87 brands; 229 kB, 60 kB
+  gzipped) and fetched when the dialog first needs it. Match snaps palette
+  colours to the nearest owned or catalogue filament within a ΔE (Oklab ×
+  100), the filament's name becoming the colour's name in the 3MF; one undo
+  step. Shopping list: catalogue filaments for colours no owned filament is
+  within reach of, by brand and material, copied or saved as text or CSV.
+- Suggest a palette (core/palette-suggest.ts, web/palette-view.ts): weighted
+  k-means in Oklab over the paint's areas, or the textures' pixels before
+  painting; true to the texture, high contrast (spread clusters, a little
+  more chroma) and only owned filaments (greedy pick with swaps); 4 to 8
+  colours or as many as suit it; shown on the paint before Use, which
+  remaps the paint in one undo step.
+- Colour changes (core/layers.ts, the Print tab): the paint's leaves sliced
+  at the layer height into a colour mask per layer; changes per layer with
+  the inside in colour 1, purge grams and time, and the merges that save
+  most. By layer: bands no thinner than a minimum, the layers to pause at and
+  an M600 list, and the bands painted on the model to see it.
+- Checks (core/print-checks.ts, core/orient.ts): walls thinner than the
+  nozzle (a ray in from each face, a BVH, on the page's thread in chunks),
+  painted details narrower than the nozzle, an overhang heatmap; drawn over
+  the model. Hollowing (core/hollow.ts, a Finish setting): voxel distance,
+  level set of the cavity, drain-hole cylinders from the bottom to each
+  cavity's lowest point, subtracted as finishing faces so the inside is
+  colour 1 and the outside keeps its paint.
+- Turning (web/orient-tools.ts): any angle, TransformControls rings in 5°
+  steps (previewed, then baked into the turn), mirrors (core/mirror.ts: the
+  triangles turned round and the paint mapped through finish-map), and
+  least support (core/orient.ts: the six sides, the biggest flats and 64
+  directions all round, painted faces weighted). Printers (core/beds.ts,
+  after Print Factory's plates): 18 beds and your own size, the bed drawn
+  round the model, whether it and each cut piece fit.
+- Joints placed by hand (web/cut-view.ts, after Gus Gus Goose's cut view):
+  the cut laid flat in the worker (Cutter.section), the room where a feature
+  has its wall, sites clicked, dragged and removed; cut.ts takes them in
+  place of placeFeatures, keeping its depth and break-through checks.
+- Plates (core/plate.ts, web/plate-view.ts): models, cut pieces and models
+  from files on the chosen bed, arranged (a shelf packer, quarter turns) or
+  dragged, saved as one 3MF through objects3mf with one shared palette
+  (colours within ΔE 1.5 merged, past 16 the nearest), placed in the bed's
+  own coordinates.
+- Open in slicer (src-tauri/src/slicers.rs, web/slicer.ts): Bambu Studio,
+  OrcaSlicer and PrusaSlicer found in their install folders, the Windows
+  registry (App Paths, Uninstall) or PATH, or picked by hand once; the 3MF
+  written to `%TEMP%\Model Workshop` and opened. A browser explains instead.
+- Not yet tried on a real Windows install: the registry and default-path
+  detection, opening the slicers and reading their presets (the Rust is
+  checked for the Windows target only). Whether the slicers keep a plate's
+  positions on their own beds is not checked.
+
+## 0.9 (built)
+
+- Renamed Model Workshop (Jerred, 2026-12-02): productName, window, header,
+  installer and download names, the crate (model-workshop) and npm package,
+  the library folder ("Model Workshop Library"). Kept: the identifier
+  com.drflgd.modelpainter (WebView data, app data folder), the repository
+  name, .mpaint and its format id, the recipe format id, the 3MF
+  ModelPainter:Palette key, storage keys and window.modelPainter.
+- The move: the NSIS pre-install hook (src-tauri/installer-hooks.nsh)
+  renames the old install's library into the new install folder and runs
+  the old uninstaller silently (it deletes only its own files and keeps app
+  data when silent). library.rs moves a library under the old name from
+  beside the app, a "Model Painter" folder next to it, its parent or the app
+  data folder, else uses it where it is.
+- docs/INTERCHANGE.md, version 1 of the file formats (agreed with Dark STL's
+  Export for Model Workshop): GLB, metres, Y up; normalTexture in glTF's
+  convention; height and detail normals under material
+  extras.modelWorkshop; skins, rest pose and animations; the outputs.
+  Shipped as a Tauri resource and in the portable zip, and in the app under
+  Formats (imported raw). asset.extras.modelWorkshop.printSize is read.
+
 ## Next
 
-- Dark STL retires its Finish, Cut and Paint tabs now that Model Painter has
+- Stamps: raised and sunk stamps from each layer's relief; symmetry and
+  protected colours for stamps kept as stamps (today they apply to the brush,
+  fill, corners, line, shape, band and pattern).
+
+- Dark STL retires its Finish, Cut and Paint tabs now that Model Workshop has
   them (Jerred, 2026-11-09).
 
-- Smooth (non-faceted) shading in the paint view for organic models.
-- Show the reduced textures on the model inside Prepare texture.
 - Library: move the library folder (Gus Gus Goose's Settings), duplicate a
   project, a file association for `.mpaint` in the installer.
-- Skeletal poses for game models (Dark STL has them).

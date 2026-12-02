@@ -3,23 +3,25 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Model Painter</title>
+  <title>Model Workshop</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/src/web/style.css" />
 </head>
 <body>
   <div id="app" class="app">
     <header class="top">
-      <div class="title"><h1>Model Painter</h1><span class="subtitle" id="subtitle">paint models for colour printing</span></div>
+      <div class="title"><h1>Model Workshop</h1><span class="subtitle" id="subtitle">get 3D models ready to print</span></div>
       <nav class="tabs segmented" aria-label="Mode">
         <button data-tab="model" class="active">Model</button>
         <button data-tab="finish" id="finish-tab-button">Finish</button>
         <button data-tab="cut" id="cut-tab-button">Cut</button>
         <button data-tab="textures" id="textures-tab-button">Textures</button>
         <button data-tab="paint" id="paint-tab-button">Paint</button>
+        <button data-tab="print" id="print-tab-button" title="Colour changes, print checks and plates">Print</button>
       </nav>
       <div class="top-actions">
         <button id="library" title="Saved projects and autosaves" aria-label="Library">Library</button>
+        <button id="formats" title="What a model file must hold for textures, relief and posing (INTERCHANGE.md)">Formats</button>
         <span class="sep"></span>
         <button id="undo" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M5.5 3 2.5 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H7"/></svg></button>
         <button id="redo" class="icon" title="Redo (Ctrl+Y)" aria-label="Redo" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M10.5 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H9"/></svg></button>
@@ -73,6 +75,12 @@
             <label class="check"><input type="checkbox" id="finish-loose" /><span>Remove loose bits<small class="block muted">Separate pieces too small to print on their own.</small></span></label>
             <div class="field sub" id="finish-loose-row"><span>Smaller than</span><span class="val"><input type="number" id="finish-loose-pct" min="0.1" max="100" step="0.5" value="1" /><span class="unit">% of it</span></span></div>
             <div class="field"><span>Open surfaces made</span><span class="val"><input type="number" id="finish-sheet" min="0.2" max="20" step="0.2" value="1.2" /><span class="unit">mm thick</span></span></div>
+            <label class="check"><input type="checkbox" id="finish-hollow" /><span>Hollow it out<small class="block muted">Less filament and time for a big model: the outside and its paint stay as they are, the inside is empty.</small></span></label>
+            <div id="finish-hollow-rows" class="hidden">
+              <div class="field sub" title="How thick the shell is left all round"><span>Walls</span><span class="val"><input type="number" id="finish-hollow-wall" min="0.4" max="20" step="0.2" value="2" /><span class="unit">mm</span></span></div>
+              <div class="field sub" title="Holes up through the bottom into each hollow, to let resin or air out; 0 for none"><span>Drain holes</span><span class="val"><input type="number" id="finish-drain-holes" min="0" max="8" step="1" value="1" /><span class="unit">each</span></span></div>
+              <div class="field sub"><span>Hole diameter</span><span class="val"><input type="number" id="finish-drain-d" min="0.5" max="20" step="0.5" value="3" /><span class="unit">mm</span></span></div>
+            </div>
           </div>
           <div class="step">
             <h2><span class="n">2</span>Stand it on the plate</h2>
@@ -161,6 +169,7 @@
             <div class="field" id="cut-count-row" title="How many on each separate area of the cut face. Automatic puts two where they fit (so the pieces can't turn), else one."><span>How many</span>
               <select id="cut-count"><option value="0">Automatic</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
             </div>
+            <div class="row" id="cut-hand-row" title="Lay the cut flat and put each one where you want it"><button type="button" id="cut-hand">Place them by hand…</button><small class="muted" id="cut-hand-note"></small></div>
             <label class="check" id="cut-flip-row"><input type="checkbox" id="cut-flip" /><span><span id="cut-flip-label">Pegs on the other side</span><small class="block muted">Normally on the side the round handle points to.</small></span></label>
             <label class="check" id="cut-print-dowels-row"><input type="checkbox" id="cut-print-dowels" checked /><span>Make the dowels as pieces too<small class="block muted">Off: holes only, for bought pins or filament of that diameter.</small></span></label>
             <div class="row hidden" id="cut-joint-all-row"><button type="button" id="cut-joint-all" title="Every cut gets this joint and its sizes">Use this joint for every cut</button></div>
@@ -236,6 +245,7 @@
               <button data-tool="text" title="Stamp text (T)">Text</button>
               <button data-tool="image" title="Stamp a picture (I)">Image</button>
               <button data-tool="pick" title="Click to take the colour under the pointer (K)">Pick</button>
+              <button data-tool="measure" title="Click two points to measure between them (M)">Measure</button>
             </div>
             <div id="tool-brush" class="tool">
               <div class="slider">
@@ -314,13 +324,14 @@
                 </div>
                 <div class="field"><span>Outline colour</span><span class="outline-colour"><span id="text-outline-swatch" class="chip-swatch"></span><select id="text-outline-colour" aria-label="Outline colour"></select></span></div>
               </div>
-              <p id="text-info" class="small muted">Move over the model to see where it goes, click to stamp it as seen from the camera. Letter height is the height of a capital.</p>
+              <p id="text-info" class="small muted">Move over the model to see where it goes, click to place it. Letter height is the height of a capital.</p>
             </div>
             <div id="tool-image" class="tool hidden">
               <div id="stamp-preview" class="image-preview checker"><div class="image-empty">No picture yet<br /><span class="muted small">PNG, JPG, WebP, DDS, TGA or SVG, or an icon</span></div></div>
               <div class="row">
                 <label class="btn primary file-btn"><input type="file" id="stamp-file" accept="image/*,.svg,.dds,.tga" />Choose picture…</label>
                 <button id="stamp-icon" title="Over 1,000 one-colour icons, painted in the highlighted colour">Icon…</button>
+                <button id="stamp-emoji" title="Google's Noto emoji: in colour (Prepare image picks the filaments) or as one-colour outlines">Emoji…</button>
                 <button id="stamp-adjust" disabled title="Background, colours, cleanup and exposure">Prepare image…</button>
               </div>
               <div class="slider">
@@ -332,7 +343,32 @@
                 <input type="range" id="stamp-angle" min="-180" max="180" step="5" value="0" />
               </div>
               <label class="check"><input type="checkbox" id="stamp-one" /><span>All of it in the highlighted colour</span></label>
-              <p id="stamp-info" class="small muted">Choose a picture or an icon, move over the model to see where it goes, click to paint it on as seen from the camera. Its colours are added to the palette.</p>
+              <p id="stamp-info" class="small muted">Choose a picture, an icon or an emoji, move over the model to see where it goes, click to place it. Its colours are added to the palette.</p>
+            </div>
+            <div id="stamp-place" class="hidden">
+              <span class="field-label">Lay it on</span>
+              <div class="segmented" id="stamp-mode" role="group" aria-label="Lay it on">
+                <button type="button" data-mode="projection" class="active" title="Flat, as seen from where you look: like a slide projector">Projection</button>
+                <button type="button" data-mode="wrap" title="Over the surface from where you click, following its curves without stretching: like a decal">Wrap</button>
+              </div>
+              <label class="check"><input type="checkbox" id="stamp-border" /><span>Border: a sticker outline under it</span></label>
+              <div id="stamp-border-rows" class="hidden">
+                <div class="slider">
+                  <div class="slider-head"><span title="How far the outline reaches past the stamp">Border width</span><span class="val"><input type="number" id="stamp-border-width-num" step="0.1" min="0.2" max="20" /><span class="unit">mm</span></span></div>
+                  <input type="range" id="stamp-border-width" min="0.2" max="20" step="0.1" value="1.5" />
+                </div>
+                <div class="slider">
+                  <div class="slider-head"><span title="Rounds the outline's corners and bridges gaps narrower than twice this">Rounding</span><span class="val"><input type="number" id="stamp-border-round-num" step="0.1" min="0" max="20" /><span class="unit">mm</span></span></div>
+                  <input type="range" id="stamp-border-round" min="0" max="20" step="0.1" value="1" />
+                </div>
+                <div class="field"><span>Border colour</span><span class="outline-colour"><span id="stamp-border-swatch" class="chip-swatch"></span><select id="stamp-border-colour" aria-label="Border colour"></select></span></div>
+              </div>
+              <label class="check"><input type="checkbox" id="stamp-snap" checked /><span>Snap to the model's middle</span></label>
+              <p class="small muted">A placed stamp stays a stamp until you bake it: drag it to move it, its corners to size it, its round handle to turn it (or Shift + wheel, Alt + wheel over it). Delete removes it, Esc lets it go.</p>
+            </div>
+            <div id="tool-measure" class="tool hidden">
+              <p id="measure-info" class="small muted">Click two points on the model.</p>
+              <div class="row"><button id="measure-clear">Clear</button></div>
             </div>
             <div id="tool-pick" class="tool hidden">
               <p class="small muted">Click the model to paint with the colour under the pointer.</p>
@@ -341,15 +377,29 @@
               <button id="fill-all" title="Every triangle in the highlighted colour">Fill all</button>
             </div>
           </div>
+          <div class="step" id="stamps-step">
+            <h2>Stamps</h2>
+            <div id="stamps-panel"></div>
+          </div>
           <div class="step">
             <h2>Paint</h2>
             <p id="paint-info" class="small muted"></p>
           </div>
+          <div class="step" id="history-step">
+            <h2>History</h2>
+            <p class="small muted">Click a step to go back to it. Painting after going back keeps the steps you left as a branch below, so you can still go to them.</p>
+            <ol id="history" class="history"><li class="muted small">Paint something and each step shows here.</li></ol>
+            <p id="history-info" class="small muted"></p>
+          </div>
         </section>
+
+        <!-- ============ Print (print-tab.ts) ============ -->
+        <section id="tab-print" class="tab hidden"></section>
       </aside>
 
       <div id="stage" class="stage">
         <canvas id="overlay"></canvas>
+        <div id="look-panel" class="look-panel hidden" role="dialog" aria-label="How it will look"></div>
         <div class="stage-tools">
           <div class="tool-group segmented look hidden" id="look" role="group" aria-label="Show">
             <button data-look="original" class="active" title="The model in its own textures">Textures</button>
@@ -357,6 +407,7 @@
           </div>
           <div class="tool-group">
             <button id="view-move" class="icon" aria-pressed="false" title="Move the view: drag to slide it across (H). You can also hold Space and drag, or drag with the middle mouse button." aria-label="Move the view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 1.5v13M1.5 8h13M8 1.5 6 3.5M8 1.5l2 2M8 14.5l-2-2M8 14.5l2-2M1.5 8l2-2M1.5 8l2 2M14.5 8l-2-2M14.5 8l-2 2"/></svg></button>
+            <button id="view-look" aria-pressed="false" title="How the print will look: smooth shading, each filament's look, layer lines, and what is too thin to print">Look</button>
             <button id="view-fit" class="icon" title="Fit the model in view (F)" aria-label="Fit in view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/></svg></button>
           </div>
           <div class="tool-group views" id="views" role="group" aria-label="Look from">
@@ -395,6 +446,11 @@
           </div>
           <label class="check"><input type="checkbox" id="autosave" checked /><span>Autosave to the library<small class="block muted">When you pause, so the work is not lost if the app or the page closes.</small></span></label>
           <p id="project-info" class="small muted">Open a model, or a project from the library.</p>
+          <div class="row project-row recipe-row">
+            <button id="recipe-record" disabled title="Keep what you do to this model as a recipe, to do again to another">Record</button>
+            <button id="recipes" title="Recipes kept: apply one to this model, or to many models at once">Recipes…</button>
+          </div>
+          <p id="recipe-info" class="small muted">Record what you do to this model, then do it again to another.</p>
         </div>
         <div class="group-static" id="export-panel">
           <h3 class="panel-title">Save</h3>
@@ -409,7 +465,9 @@
             <button class="export-btn primary" id="export-3mf" disabled>Painted 3MF<small>Its paint for Bambu Studio, OrcaSlicer and PrusaSlicer, and its colours by name for any 3MF reader</small></button>
             <button class="export-btn" id="export-split" disabled>3MF split by colour<small>A solid part per colour, for slicers without paint (needs a closed model)</small></button>
             <button class="export-btn" id="export-stl" disabled>STL<small>The shape only, at print size</small></button>
+            <button class="export-btn" id="export-glb" disabled>Coloured GLB<small>The painted model for Blender and other 3D apps, to share or render (the whole model)</small></button>
           </div>
+          <label class="check" title="Off: the paint cut into triangles of their own, each with its colour as vertex colours. On: the model's own triangles with the paint drawn into a texture."><input type="checkbox" id="export-glb-texture" /><span>GLB: paint baked into a texture<small class="block muted">Off: vertex colours on triangles of their own.</small></span></label>
           <label class="check" title="Untick to cut the paint into triangles of their own, each one colour: any 3MF reader shows the colours, and Bambu Studio asks which of your filaments prints each. OrcaSlicer and PrusaSlicer read only slicer paint, so leave it ticked for them."><input type="checkbox" id="export-keep" checked /><span>Paint inside triangles stays slicer paint<small class="block muted">Off: the paint is cut into triangles of its own, for 3MF readers without slicer paint.</small></span></label>
           <div class="field" id="split-depth-row" title="How deep each colour reaches into the model in a 3MF split by colour"><span>Colour depth (split by colour)</span><span class="val"><input type="number" id="split-depth" min="0.2" max="10" step="0.1" value="1.2" /><span class="unit">mm</span></span></div>
           <label class="check"><input type="checkbox" id="export-thumb" checked /><span>Picture for the slicer's file list</span></label>

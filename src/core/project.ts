@@ -1,4 +1,4 @@
-// A Model Painter project (.mpaint): everything about the work open in the
+// A Model Workshop project (.mpaint): everything about the work open in the
 // app, so it can be closed and opened again as it was. It is a zip of plain
 // parts:
 //
@@ -9,6 +9,7 @@
 //   pieces/<n>/…        the pieces it was cut into (when cut)
 //   textures/<n>-name   each texture file as it came, once however many models use it
 //   images/<name>.rgba  pictures the page keeps (the picture stamp as chosen)
+//   <model>/stamps-*    the paint under the stamps not yet baked (version 2)
 //
 // A model is its arrays as they are in memory, little-endian, one file each
 // (positions.f32, triangles.u32, uvs.f32, colours.u8, materials.u16,
@@ -16,7 +17,10 @@
 // byte per triangle (paint.u8) and the slicer codes of the triangles painted
 // in part (codes.bin, below): a model painted from its textures has millions
 // of those, so they are packed four bits a digit and written a piece at a
-// time, never as one string. Pure.
+// time, never as one string. Stamps not yet baked (stamps.ts) are listed with
+// their model in project.json, and the paint under them kept beside its paint
+// (stamps-faces.u32, stamps-paint.u8, stamps-codes.bin). Version 1 files, from
+// before stamps were kept, open as they did. Pure.
 
 import type { ImportedModel, ModelMaterial } from './model.ts';
 import type { FinishedModel } from './finish-map.ts';
@@ -24,10 +28,12 @@ import type { CutFace, Joint, JointReport } from './cut.ts';
 import type { RGB } from './colour.ts';
 import { ZipWriter } from './zip-write.ts';
 import { unzip } from './zip-read.ts';
+import type { FaceState } from './paint-model.ts';
+import type { StampRecord } from './stamps.ts';
 
 export const PROJECT_FORMAT = 'model-painter-project';
 /** this format's version: a file of a later one is refused rather than half read */
-export const PROJECT_VERSION = 1;
+export const PROJECT_VERSION = 2;
 export const PROJECT_EXTENSION = '.mpaint';
 
 export type Use = 'texture' | 'colour' | 'vertex' | 'none';
@@ -51,7 +57,12 @@ export interface ProjectModel {
   names?: string[];
   /** shown in its textures or its paint */
   look: 'original' | 'painted';
+  /** stamps placed and not yet baked, bottom first, and the paint under them (version 2) */
+  stamps?: ProjectStamps;
 }
+
+/** Stamps kept as records over a model's paint: the records as JSON, and each covered triangle's paint under them. */
+export interface ProjectStamps { records: StampRecord[]; under: Map<number, FaceState> }
 
 /** One piece of the model as cut. */
 export interface ProjectPiece {
@@ -115,6 +126,8 @@ interface ModelEntry {
   triangles: number; vertices: number; arrays: ArrayNames;
   turn: number[]; scale: number; use: Use[]; palette: RGB[]; names?: string[]; look: ProjectModel['look'];
   paint: boolean;
+  /** the stamps' records; the paint under them is in stamps-*.  */
+  stamps?: { records: StampRecord[]; under: number };
 }
 interface PieceEntry { name: string; kind: ProjectPiece['kind']; faces: CutFace[]; axis?: [number, number, number]; volume: number; nearest: number; triangles: number; vertices: number; arrays: ArrayNames; paint: boolean }
 
@@ -335,6 +348,17 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
     if (pm.paint && pm.paint.faceMaterial.length !== n) throw new Error(`the paint has ${pm.paint.faceMaterial.length} triangles, the model ${n}`);
     const arrays = await addArrays(prefix, m.mesh, m);
     if (pm.paint) await addPaint(prefix, pm.paint.faceMaterial, pm.paint.codes);
+    let stamps: ModelEntry['stamps'];
+    if (pm.stamps && (pm.stamps.records.length || pm.stamps.under.size)) {
+      const faces = Uint32Array.from([...pm.stamps.under.keys()].filter((f) => f >= 0 && f < n)).sort();
+      const paint = Uint8Array.from(faces, (f) => pm.stamps!.under.get(f)!.m);
+      const codes = new Map<number, string>();
+      for (const f of faces) { const c = pm.stamps.under.get(f)!.code; if (c) codes.set(f, c); }
+      await zip.add(`${prefix}/stamps-faces.u32`, bytesOf(faces));
+      await zip.add(`${prefix}/stamps-paint.u8`, bytesOf(paint));
+      await zip.add(`${prefix}/stamps-codes.bin`, encodeCodes(codes));
+      stamps = { records: pm.stamps.records, under: faces.length };
+    }
     const materials: MaterialEntry[] = [];
     for (const mat of m.materials) materials.push(await addMaterial(mat));
     return {
@@ -342,6 +366,7 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
       triangles: n, vertices: m.mesh.positions.length / 3, arrays,
       turn: pm.turn.slice(), scale: pm.scale, use: pm.use.slice(), palette: pm.palette.map((c) => [...c] as RGB), ...(pm.names?.some((n) => n) ? { names: pm.names.slice() } : {}), look: pm.look,
       paint: !!pm.paint,
+      ...(stamps ? { stamps } : {}),
     };
   }
 
@@ -391,13 +416,13 @@ export function isProjectName(name: string): boolean {
 /** A project from its file. */
 export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Project> {
   let files: Map<string, Uint8Array>;
-  try { files = await unzip(data); } catch { throw new Error('it is not a Model Painter project (not a zip)'); }
+  try { files = await unzip(data); } catch { throw new Error('it is not a Model Workshop project (not a zip)'); }
   const json = files.get('project.json');
-  if (!json) throw new Error('it is not a Model Painter project (no project.json in it)');
+  if (!json) throw new Error('it is not a Model Workshop project (no project.json in it)');
   const head = JSON.parse(new TextDecoder().decode(json)) as ProjectFile;
-  if (head.format !== PROJECT_FORMAT) throw new Error('it is not a Model Painter project');
+  if (head.format !== PROJECT_FORMAT) throw new Error('it is not a Model Workshop project');
   if (!(head.version >= 1)) throw new Error('its version is missing');
-  if (head.version > PROJECT_VERSION) throw new Error(`it was saved by a newer Model Painter (project version ${head.version}; this one reads up to ${PROJECT_VERSION})`);
+  if (head.version > PROJECT_VERSION) throw new Error(`it was saved by a newer Model Workshop (project version ${head.version}; this one reads up to ${PROJECT_VERSION})`);
 
   const read = (path: string) => files.get(path);
   function arrays(prefix: string, e: { triangles: number; vertices: number; arrays: ArrayNames }) {
@@ -437,7 +462,20 @@ export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Proje
       name: e.name, format: e.format, units: e.units, notes: e.notes ?? [], materials: e.materials.map(material),
       mesh: a.mesh, uvs: a.uvs, vertexColours: a.vertexColours, faceMaterial: a.faceMaterial, faceGroup: a.faceGroup,
     };
-    return { model: imported, turn: e.turn, scale: e.scale, use: e.use, palette: e.palette, ...(Array.isArray(e.names) ? { names: e.names.map(String) } : {}), look: e.look, paint: e.paint ? paint(prefix, e.triangles) : null };
+    return {
+      model: imported, turn: e.turn, scale: e.scale, use: e.use, palette: e.palette, ...(Array.isArray(e.names) ? { names: e.names.map(String) } : {}), look: e.look,
+      paint: e.paint ? paint(prefix, e.triangles) : null,
+      ...(e.stamps ? { stamps: stampsOf(prefix, e.stamps) } : {}),
+    };
+  }
+  function stampsOf(prefix: string, s: NonNullable<ModelEntry['stamps']>): ProjectStamps {
+    const faces = arrayFrom(read(`${prefix}/stamps-faces.u32`), Uint32Array, s.under, `${prefix} stamps`);
+    const paint = arrayFrom(read(`${prefix}/stamps-paint.u8`), Uint8Array, s.under, `${prefix} stamps paint`);
+    const codesBytes = read(`${prefix}/stamps-codes.bin`);
+    const codes = codesBytes ? decodeCodes(codesBytes) : new Map<number, string>();
+    const under = new Map<number, FaceState>();
+    faces.forEach((f, i) => under.set(f, { m: paint[i], code: codes.get(f) }));
+    return { records: Array.isArray(s.records) ? s.records : [], under };
   }
 
   const original = model('original', head.models.original);

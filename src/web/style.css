@@ -1,4 +1,4 @@
-/* Model Painter: the Print Factory shell's look (tokens, three columns, controls), as Gus Gus Goose has it, with this app's panels. */
+/* Model Workshop: the Print Factory shell's look (tokens, three columns, controls), as Gus Gus Goose has it, with this app's panels. */
 
 :root {
   --font: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -228,7 +228,7 @@ button.icon.on, button.on { background: var(--accent-soft); color: var(--accent)
 /* a dialog without a set height sizes to its body (WebKit collapses a flex: 1 body to nothing there) */
 .dialog:not(.wide) .dialog-body { flex: 0 1 auto; }
 
-/* ------------------------------------------------------------------ Model Painter */
+/* ------------------------------------------------------------------ Model Workshop */
 .field.stack { flex-direction: column; align-items: stretch; gap: 4px; }
 .field.stack > input { max-width: none; margin: 0; }
 .field-stack { display: flex; flex-direction: column; gap: 4px; margin: 0; }
@@ -414,3 +414,30 @@ textarea:focus { outline: none; border-color: var(--focus); }
 input[type='search'] { width: 100%; min-height: 32px; padding: 5px 9px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
 @media (max-width: 760px) { .lib-main { grid-template-columns: 1fr; } }
 button.danger { color: var(--err); }
+
+/* stamps kept as stamps (stamps-panel.ts), placing them, emoji */
+#stamp-place { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+#stamp-place .segmented { margin-bottom: 10px; }
+.stamp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.stamp-row { display: flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 2px; }
+.stamp-row.active { border-color: var(--accent); background: var(--accent-soft); }
+.stamp-row.hidden-stamp .stamp-thumb, .stamp-row.hidden-stamp .stamp-name { opacity: 0.45; }
+.stamp-pick { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; border: 0; background: transparent; padding: 2px; text-align: left; color: var(--text); }
+.stamp-thumb { flex: none; border-radius: 4px; background: var(--panel-2); }
+.stamp-name { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stamp-name small { display: block; color: var(--muted); font-size: 11px; }
+.stamp-chips { display: flex; gap: 2px; }
+.stamp-chips i { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 15%); }
+.stamp-actions { display: flex; }
+.stamp-actions button.icon { min-width: 24px; padding: 0 4px; }
+.stamp-edit { margin-top: 10px; }
+.stamp-edit .segmented { margin-top: 10px; }
+.stamp-edit .field .val { display: inline-flex; align-items: center; gap: 4px; max-width: 62%; }
+.stamp-edit .field .val input { margin: 0; width: 90px; }
+.emoji-tones { display: flex; gap: 4px; align-items: center; }
+.emoji-tone { width: 22px; min-width: 22px; height: 22px; min-height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+.emoji-tone.active { border-color: var(--accent); }
+.emoji-grid img { display: block; }
+
+/* the File formats dialog: the interchange spec as written */
+.spec { white-space: pre-wrap; font: 12px/1.5 ui-monospace, Consolas, monospace; margin: 0; }

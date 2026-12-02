@@ -9,6 +9,10 @@
 // the split triangles, whole and pushed back, fills the hairline cracks a GPU
 // leaves where leaves meet a neighbour's edge, and is what picking sees of
 // them (pick.ts): every mesh triangle drawn whole exactly once.
+//
+// With `PaintView.deferSync` on (the page sets it), the drawn triangles catch
+// up with the paint once per frame, just before it is drawn, however many
+// dabs a pointer move made; the backing is kept up a triangle at a time.
 
 import * as THREE from 'three';
 import type { IndexedMesh } from '../core/mesh.ts';
@@ -19,17 +23,81 @@ import type { RGB } from '../core/colour.ts';
 const VERTEX = /* glsl */ `
 attribute float paint;
 uniform vec3 palette[${MAX_COLOURS}];
+uniform float finish[${MAX_COLOURS}];
 varying vec3 vColour;
+varying float vFinish;
 varying vec3 vView;
 varying vec3 vWorld;
+varying vec3 vNormal;
 void main() {
   int i = int(paint + 0.5);
-  vColour = palette[i < ${MAX_COLOURS} ? i : 0];
+  int k = i < ${MAX_COLOURS} ? i : 0;
+  vColour = palette[k];
+  vFinish = finish[k];
   vec4 world = modelMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
   vec4 view = viewMatrix * world;
   vView = view.xyz;
+  vNormal = normalMatrix * normal;
   gl_Position = projectionMatrix * view;
+}`;
+
+/**
+ * The light on the paint: the flat key-and-fill light from the viewer it
+ * always had, and with the realistic preview (look.ts) smooth normals, a look
+ * per filament (0 matte as before, 1 silk, 2 metallic, 3 translucent) and the
+ * print's layer lines as stripes up Z.
+ */
+const SHADE = /* glsl */ `
+uniform float smoothNormals;
+uniform float layerHeight;
+vec3 shade(vec3 base, float look, vec3 view, vec3 world, vec3 smoothN) {
+  vec3 n = normalize(cross(dFdx(view), dFdy(view)));
+  if (smoothNormals > 0.5 && dot(smoothN, smoothN) > 1e-6) {
+    vec3 s = normalize(smoothN);
+    n = dot(s, n) < 0.0 ? -s : s; // the side that faces the way the face does
+  }
+  vec3 key = normalize(vec3(-0.35, 0.55, 0.75));
+  vec3 fill = normalize(vec3(0.6, -0.2, 0.4));
+  vec3 v = normalize(-view);
+  if (dot(n, v) < 0.0) n = -n; // the inside of an open shell lit as its outside
+  float kd = max(dot(n, key), 0.0), fd = max(dot(n, fill), 0.0);
+  vec3 c;
+  int f = int(look + 0.5);
+  if (f == 1) {
+    // silk: a bright sheen that runs along the surface, a little more colour
+    vec3 h = normalize(key + v);
+    float spec = pow(max(dot(n, h), 0.0), 18.0);
+    float rim = pow(1.0 - max(dot(n, v), 0.0), 2.0);
+    vec3 rich = mix(vec3(dot(base, vec3(0.333))), base, 1.25);
+    c = rich * (0.34 + 0.55 * kd + 0.15 * fd) + mix(rich, vec3(1.0), 0.5) * (0.55 * spec + 0.25 * rim);
+  } else if (f == 2) {
+    // metallic: darker body, highlights in its own colour, a sky-and-floor reflection
+    vec3 h = normalize(key + v);
+    float spec = pow(max(dot(n, h), 0.0), 48.0);
+    vec3 r = reflect(-v, n);
+    float sky = 0.5 + 0.5 * r.y;
+    c = base * (0.18 + 0.32 * kd) + base * mix(0.25, 0.85, sky) * 0.55 + mix(base, vec3(1.0), 0.25) * spec * 1.1;
+  } else if (f == 3) {
+    // translucent: light wraps round and comes through the edges, softer and lighter
+    float wrap = (dot(n, key) + 0.6) / 1.6;
+    float rim = pow(1.0 - max(dot(n, v), 0.0), 1.5);
+    vec3 h = normalize(key + v);
+    float spec = pow(max(dot(n, h), 0.0), 40.0);
+    vec3 lit = mix(base, vec3(1.0), 0.12);
+    c = lit * (0.42 + 0.48 * max(wrap, 0.0)) + lit * rim * 0.45 + vec3(0.35 * spec);
+  } else {
+    c = base * (0.38 + 0.55 * kd + 0.17 * fd);
+  }
+  if (layerHeight > 0.0) {
+    // each layer a rounded bead: darker where two layers meet, faded out where the layers are under a pixel apart
+    float t = world.z / layerHeight;
+    float w = fwidth(t);
+    float x = fract(t) * 2.0 - 1.0;
+    float bead = 0.8 + 0.2 * sqrt(max(0.0, 1.0 - x * x));
+    c *= mix(bead, 0.93, smoothstep(0.35, 0.9, w));
+  }
+  return c;
 }`;
 
 const FRAGMENT = /* glsl */ `
@@ -38,14 +106,13 @@ uniform vec3 brushColour;
 uniform float highlight;
 uniform float pickColour;
 varying vec3 vColour;
+varying float vFinish;
 varying vec3 vView;
 varying vec3 vWorld;
+varying vec3 vNormal;
+${SHADE}
 void main() {
-  vec3 n = normalize(cross(dFdx(vView), dFdy(vView)));
-  vec3 key = normalize(vec3(-0.35, 0.55, 0.75));
-  vec3 fill = normalize(vec3(0.6, -0.2, 0.4));
-  float light = 0.38 + 0.55 * max(dot(n, key), 0.0) + 0.17 * max(dot(n, fill), 0.0);
-  vec3 c = vColour * light;
+  vec3 c = shade(vColour, vFinish, vView, vWorld, vNormal);
   if (brush.w > 0.0) {
     float d = length(vWorld - brush.xyz);
     float px = length(fwidth(vWorld)) * 1.2;
@@ -60,17 +127,44 @@ void main() {
 
 const BACKING_FRAGMENT = /* glsl */ `
 varying vec3 vColour;
+varying float vFinish;
 varying vec3 vView;
+varying vec3 vWorld;
+${SHADE}
 void main() {
-  vec3 n = normalize(cross(dFdx(vView), dFdy(vView)));
-  vec3 key = normalize(vec3(-0.35, 0.55, 0.75));
-  vec3 fill = normalize(vec3(0.6, -0.2, 0.4));
-  float light = 0.38 + 0.55 * max(dot(n, key), 0.0) + 0.17 * max(dot(n, fill), 0.0);
-  gl_FragColor = vec4(vColour * light, 1.0);
+  gl_FragColor = vec4(shade(vColour, vFinish, vView, vWorld, vec3(0.0)), 1.0);
   #include <colorspace_fragment>
 }`;
 
-const BACKING_VERTEX = VERTEX.replace('varying vec3 vWorld;', '').replace('vWorld = world.xyz;', '');
+const BACKING_VERTEX = /* glsl */ `
+attribute float paint;
+uniform vec3 palette[${MAX_COLOURS}];
+uniform float finish[${MAX_COLOURS}];
+varying vec3 vColour;
+varying float vFinish;
+varying vec3 vView;
+varying vec3 vWorld;
+void main() {
+  int i = int(paint + 0.5);
+  int k = i < ${MAX_COLOURS} ? i : 0;
+  vColour = palette[k];
+  vFinish = finish[k];
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  vec4 view = viewMatrix * world;
+  vView = view.xyz;
+  gl_Position = projectionMatrix * view;
+}`;
+
+/** How the paint view shows the paint: the realistic preview's settings (look.ts). */
+export interface PaintLook {
+  /** smooth shading across edges under about 50° */
+  smooth: boolean;
+  /** each palette colour's look: 0 matte, 1 silk, 2 metallic, 3 translucent */
+  finishes: number[];
+  /** the print's layer height to show as lines, mm; 0 for none */
+  layerHeight: number;
+}
 
 export class PaintView extends PaintModel {
   readonly geometry = new THREE.BufferGeometry();
@@ -87,19 +181,41 @@ export class PaintView extends PaintModel {
   private ranges: [number, number][] = [];
   private full = false;
   private paletteColours: THREE.Color[];
+  private finishes = new Array<number>(MAX_COLOURS).fill(0);
+  /** with smooth shading: each triangle corner's normal (the faces round its vertex within about 50° of its own, by area) */
+  private cornerNormals: Float32Array | null = null;
+  private smoothOn = false;
+  private nor = new Int8Array(0);
   /** called after the paint changed (the app updates its numbers) */
   onChange: (() => void) | null = null;
+  /** the paint changed since the drawn triangles last caught up */
+  private pending = false;
+  /** each split triangle's slot in the backing */
+  private backingSlot = new Map<number, number>();
+  private backingFaces: number[] = [];
+  private backingLow = Infinity;
+  private backingHigh = -1;
+  private backingAll = true;
+
+  /** Catch up once per frame (PaintView.flushAll before drawing) rather than after every change. */
+  static deferSync = false;
+  private static live = new Set<PaintView>();
+  /** Brings every paint view's drawn triangles up to date: call before drawing. */
+  static flushAll(): void { for (const v of PaintView.live) v.flush(); }
 
   constructor(mesh: IndexedMesh, palette: RGB[], names: string[] = []) {
     super(mesh);
     this.paletteColours = Array.from({ length: MAX_COLOURS }, () => new THREE.Color(0xdddddd));
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.DoubleSide,
-      uniforms: { palette: { value: this.paletteColours }, brush: { value: new THREE.Vector4(0, 0, 0, 0) }, brushColour: { value: new THREE.Color() }, highlight: { value: 1 }, pickColour: { value: 0 } },
+      uniforms: {
+        palette: { value: this.paletteColours }, brush: { value: new THREE.Vector4(0, 0, 0, 0) }, brushColour: { value: new THREE.Color() }, highlight: { value: 1 }, pickColour: { value: 0 },
+        finish: { value: this.finishes }, smoothNormals: { value: 0 }, layerHeight: { value: 0 },
+      },
     });
     this.backingMaterial = new THREE.ShaderMaterial({
       vertexShader: BACKING_VERTEX, fragmentShader: BACKING_FRAGMENT, side: THREE.DoubleSide,
-      uniforms: { palette: { value: this.paletteColours } },
+      uniforms: { palette: { value: this.paletteColours }, finish: { value: this.finishes }, smoothNormals: { value: 0 }, layerHeight: { value: 0 } },
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2,
     });
     this.setPalette(palette, names);
@@ -117,6 +233,7 @@ export class PaintView extends PaintModel {
     this.object.add(back, front);
     this.all = true;
     this.sync();
+    PaintView.live.add(this);
   }
 
   /** The colours to show the paint in, and their names (kept as they were when not given). */
@@ -132,6 +249,23 @@ export class PaintView extends PaintModel {
     }
   }
 
+  /** The realistic preview's settings: smooth shading, each colour's look, layer lines. */
+  setLook(look: PaintLook): void {
+    for (let i = 0; i < MAX_COLOURS; i++) this.finishes[i] = look.finishes[i] ?? 0;
+    for (const m of [this.material, this.backingMaterial]) m.uniforms.layerHeight.value = Math.max(0, look.layerHeight);
+    this.material.uniforms.smoothNormals.value = look.smooth ? 1 : 0;
+    if (look.smooth !== this.smoothOn) {
+      this.smoothOn = look.smooth;
+      if (look.smooth) this.cornerNormals = cornerNormals(this.mesh);
+      else this.cornerNormals = null;
+      // every drawn triangle again, with or without its normals
+      this.allocate(this.capacity);
+      this.all = true;
+      this.pending = true;
+      this.flush();
+    }
+  }
+
   /** The brush's ring on the surface (radius 0 hides it). */
   showBrush(at: THREE.Vector3 | null, radius: number, colour?: RGB): void {
     const u = this.material.uniforms;
@@ -142,6 +276,7 @@ export class PaintView extends PaintModel {
 
   /** After the mesh's vertices moved (the model turned or scaled): the paint stays on its triangles. */
   override moved(): void {
+    if (this.smoothOn) this.cornerNormals = cornerNormals(this.mesh);
     const box = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(this.mesh.positions, 3));
     this.geometry.boundingBox = box;
     this.geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
@@ -150,9 +285,22 @@ export class PaintView extends PaintModel {
     super.moved();
   }
 
-  protected override changed(): void { super.changed(); this.sync(); this.onChange?.(); }
+  protected override changed(): void {
+    super.changed();
+    this.pending = true;
+    if (!PaintView.deferSync) this.flush();
+    this.onChange?.();
+  }
+
+  /** The drawn triangles caught up with the paint (now, rather than before the next frame). */
+  flush(): void {
+    if (!this.pending) return;
+    this.pending = false;
+    this.sync();
+  }
 
   dispose(): void {
+    PaintView.live.delete(this);
     this.geometry.dispose(); this.backing.dispose(); this.material.dispose(); this.backingMaterial.dispose();
   }
 
@@ -167,6 +315,16 @@ export class PaintView extends PaintModel {
     const c = new THREE.BufferAttribute(col, 1); c.setUsage(THREE.DynamicDrawUsage);
     this.geometry.setAttribute('position', p);
     this.geometry.setAttribute('paint', c);
+    if (this.smoothOn) {
+      const nor = new Int8Array(capacity * 9);
+      if (keep && this.nor.length) nor.set(this.nor.subarray(0, Math.min(this.nor.length, keep * 9)));
+      this.nor = nor;
+      const n = new THREE.BufferAttribute(nor, 3, true); n.setUsage(THREE.DynamicDrawUsage);
+      this.geometry.setAttribute('normal', n);
+    } else {
+      this.nor = new Int8Array(0);
+      if (this.geometry.getAttribute('normal')) this.geometry.deleteAttribute('normal');
+    }
     this.full = true;
   }
 
@@ -184,6 +342,19 @@ export class PaintView extends PaintModel {
       pos[o + k * 3 + 2] = P[a + 2] * w0 + P[b + 2] * w1 + P[c + 2] * w2;
     }
     col[t * 3] = col[t * 3 + 1] = col[t * 3 + 2] = colour;
+    const N = this.cornerNormals;
+    if (N && this.nor.length) {
+      const nor = this.nor;
+      for (let k = 0; k < 3; k++) {
+        const w0 = w[k * 3], w1 = w[k * 3 + 1], w2 = w[k * 3 + 2];
+        let x = N[f * 9] * w0 + N[f * 9 + 3] * w1 + N[f * 9 + 6] * w2;
+        let y = N[f * 9 + 1] * w0 + N[f * 9 + 4] * w1 + N[f * 9 + 7] * w2;
+        let z = N[f * 9 + 2] * w0 + N[f * 9 + 5] * w1 + N[f * 9 + 8] * w2;
+        const l = Math.hypot(x, y, z) || 1;
+        x /= l; y /= l; z /= l;
+        nor[o + k * 3] = Math.round(x * 127); nor[o + k * 3 + 1] = Math.round(y * 127); nor[o + k * 3 + 2] = Math.round(z * 127);
+      }
+    }
   }
 
   private static readonly WHOLE = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -241,14 +412,17 @@ export class PaintView extends PaintModel {
       this.ranges = [];
       for (let f = 0; f < this.count; f++) this.writeFace(f);
       this.all = false;
+      this.backingAll = true;
     } else {
       for (const f of this.dirty) this.writeFace(f);
       if (this.stale > Math.max(65536, (this.end - this.count) >> 1)) { this.all = true; this.dirty.clear(); this.sync(); return; }
+      if (!this.backingAll) for (const f of this.dirty) this.backFace(f);
     }
     this.dirty.clear();
     this.geometry.setDrawRange(0, this.end * 3);
-    for (const [name, width] of [['position', 9], ['paint', 3]] as const) {
-      const a = this.geometry.getAttribute(name) as THREE.BufferAttribute;
+    for (const [name, width] of [['position', 9], ['paint', 3], ['normal', 9]] as const) {
+      const a = this.geometry.getAttribute(name) as THREE.BufferAttribute | undefined;
+      if (!a) continue;
       a.clearUpdateRanges();
       if (!this.full) for (const [s, n] of this.ranges) a.addUpdateRange(s * width, n * width);
       a.needsUpdate = true;
@@ -259,35 +433,124 @@ export class PaintView extends PaintModel {
   }
 
   private backingCapacity = 0;
-  private syncBacking() {
-    const n = this.codes.size;
-    if (!this.backingCapacity || n > this.backingCapacity || (this.backingCapacity > 4096 && n < this.backingCapacity / 4)) {
-      this.backing.dispose();
-      this.backingCapacity = Math.max(256, Math.ceil(n * 1.5));
-      this.backing.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.backingCapacity * 9), 3));
-      this.backing.setAttribute('paint', new THREE.BufferAttribute(new Uint8Array(this.backingCapacity * 3), 1));
-      this.backing.setAttribute('face', new THREE.BufferAttribute(new Float32Array(this.backingCapacity * 3), 1));
-    }
+
+  /** Room for `n` split triangles in the backing, its contents kept. */
+  private backingRoom(n: number, shrink = false): boolean {
+    if (this.backingCapacity && n <= this.backingCapacity && !(shrink && this.backingCapacity > 4096 && n < this.backingCapacity / 4)) return false;
+    const old = this.backingCapacity ? {
+      pos: (this.backing.getAttribute('position') as THREE.BufferAttribute).array as Float32Array,
+      col: (this.backing.getAttribute('paint') as THREE.BufferAttribute).array as Uint8Array,
+      ids: (this.backing.getAttribute('face') as THREE.BufferAttribute).array as Float32Array,
+    } : null;
+    this.backing.dispose();
+    this.backingCapacity = Math.max(256, Math.ceil(n * 1.5));
+    const pos = new Float32Array(this.backingCapacity * 9), col = new Uint8Array(this.backingCapacity * 3), ids = new Float32Array(this.backingCapacity * 3);
+    const keep = Math.min(this.backingFaces.length, this.backingCapacity);
+    if (old) { pos.set(old.pos.subarray(0, keep * 9)); col.set(old.col.subarray(0, keep * 3)); ids.set(old.ids.subarray(0, keep * 3)); }
+    this.backing.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.backing.setAttribute('paint', new THREE.BufferAttribute(col, 1));
+    this.backing.setAttribute('face', new THREE.BufferAttribute(ids, 1));
+    return true;
+  }
+
+  /** Writes split triangle `f` whole into backing slot `t`. */
+  private backWrite(t: number, f: number) {
     const pos = (this.backing.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
     const col = (this.backing.getAttribute('paint') as THREE.BufferAttribute).array as Uint8Array;
     const ids = (this.backing.getAttribute('face') as THREE.BufferAttribute).array as Float32Array;
     const P = this.mesh.positions, T = this.mesh.triangles;
-    let t = 0;
-    for (const f of this.codes.keys()) {
-      for (let k = 0; k < 3; k++) {
-        const v = T[f * 3 + k] * 3;
-        pos[t * 9 + k * 3] = P[v]; pos[t * 9 + k * 3 + 1] = P[v + 1]; pos[t * 9 + k * 3 + 2] = P[v + 2];
-      }
-      col[t * 3] = col[t * 3 + 1] = col[t * 3 + 2] = this.faceMaterial[f];
-      ids[t * 3] = ids[t * 3 + 1] = ids[t * 3 + 2] = f;
-      t++;
+    for (let k = 0; k < 3; k++) {
+      const v = T[f * 3 + k] * 3;
+      pos[t * 9 + k * 3] = P[v]; pos[t * 9 + k * 3 + 1] = P[v + 1]; pos[t * 9 + k * 3 + 2] = P[v + 2];
     }
-    this.backing.setDrawRange(0, n * 3);
-    for (const name of ['position', 'paint', 'face']) {
-      const a = this.backing.getAttribute(name) as THREE.BufferAttribute;
-      a.clearUpdateRanges();
-      a.addUpdateRange(0, Math.max(1, n * (name === 'position' ? 9 : 3)));
-      a.needsUpdate = true;
+    col[t * 3] = col[t * 3 + 1] = col[t * 3 + 2] = this.faceMaterial[f];
+    ids[t * 3] = ids[t * 3 + 1] = ids[t * 3 + 2] = f;
+    if (t < this.backingLow) this.backingLow = t;
+    if (t > this.backingHigh) this.backingHigh = t;
+  }
+
+  /** Triangle `f` changed: its place in the backing (added, rewritten, or taken out with the last one moved into its slot). */
+  private backFace(f: number) {
+    const slot = this.backingSlot.get(f);
+    if (this.codes.has(f)) {
+      if (slot !== undefined) { this.backWrite(slot, f); return; }
+      const t = this.backingFaces.length;
+      if (this.backingRoom(t + 1)) { this.backingLow = 0; this.backingHigh = t; }
+      this.backingFaces.push(f);
+      this.backingSlot.set(f, t);
+      this.backWrite(t, f);
+    } else if (slot !== undefined) {
+      const last = this.backingFaces.pop()!;
+      this.backingSlot.delete(f);
+      if (last !== f) { this.backingFaces[slot] = last; this.backingSlot.set(last, slot); this.backWrite(slot, last); }
+      if (this.backingHigh >= this.backingFaces.length) this.backingHigh = Math.max(this.backingLow, this.backingFaces.length - 1);
     }
   }
+
+  private syncBacking() {
+    if (this.backingAll) {
+      // every split triangle again
+      this.backingAll = false;
+      this.backingFaces = [...this.codes.keys()];
+      this.backingSlot = new Map(this.backingFaces.map((f, i) => [f, i]));
+      this.backingRoom(this.backingFaces.length, true);
+      this.backingLow = 0; this.backingHigh = -1;
+      for (let t = 0; t < this.backingFaces.length; t++) this.backWrite(t, this.backingFaces[t]);
+      this.backingLow = 0;
+    }
+    const n = this.backingFaces.length;
+    this.backing.setDrawRange(0, n * 3);
+    if (this.backingHigh >= this.backingLow) {
+      for (const name of ['position', 'paint', 'face']) {
+        const a = this.backing.getAttribute(name) as THREE.BufferAttribute;
+        const w = name === 'position' ? 9 : 3;
+        a.clearUpdateRanges();
+        a.addUpdateRange(this.backingLow * w, Math.max(1, (this.backingHigh - this.backingLow + 1) * w));
+        a.needsUpdate = true;
+      }
+    }
+    this.backingLow = Infinity;
+    this.backingHigh = -1;
+  }
+}
+
+/**
+ * Each triangle corner's normal for smooth shading: the area-weighted normals
+ * of the triangles round its vertex that turn less than about 50° from its
+ * own triangle, so a sculpt shades smoothly and a box keeps its edges.
+ */
+export function cornerNormals(mesh: IndexedMesh, creaseDegrees = 50): Float32Array {
+  const P = mesh.positions, T = mesh.triangles, n = T.length / 3, nv = P.length / 3;
+  const fn = new Float32Array(n * 3);
+  for (let f = 0; f < n; f++) {
+    const a = T[f * 3] * 3, b = T[f * 3 + 1] * 3, c = T[f * 3 + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    fn[f * 3] = uy * vz - uz * vy; fn[f * 3 + 1] = uz * vx - ux * vz; fn[f * 3 + 2] = ux * vy - uy * vx; // twice the area, along the normal
+  }
+  // the triangles round each vertex
+  const start = new Uint32Array(nv + 1);
+  for (let i = 0; i < T.length; i++) start[T[i] + 1]++;
+  for (let v = 0; v < nv; v++) start[v + 1] += start[v];
+  const round = new Uint32Array(T.length), at = start.slice(0, nv);
+  for (let i = 0; i < T.length; i++) round[at[T[i]]++] = (i / 3) | 0;
+  const cos = Math.cos((creaseDegrees * Math.PI) / 180);
+  const out = new Float32Array(n * 9);
+  for (let f = 0; f < n; f++) {
+    const fx = fn[f * 3], fy = fn[f * 3 + 1], fz = fn[f * 3 + 2];
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    for (let k = 0; k < 3; k++) {
+      const v = T[f * 3 + k];
+      let x = 0, y = 0, z = 0;
+      for (let j = start[v]; j < start[v + 1]; j++) {
+        const g = round[j], gx = fn[g * 3], gy = fn[g * 3 + 1], gz = fn[g * 3 + 2];
+        const gl = Math.hypot(gx, gy, gz) || 1;
+        if ((fx * gx + fy * gy + fz * gz) / (fl * gl) < cos) continue;
+        x += gx; y += gy; z += gz;
+      }
+      const l = Math.hypot(x, y, z);
+      if (l > 0) { out[f * 9 + k * 3] = x / l; out[f * 9 + k * 3 + 1] = y / l; out[f * 9 + k * 3 + 2] = z / l; }
+      else { out[f * 9 + k * 3] = fx / fl; out[f * 9 + k * 3 + 1] = fy / fl; out[f * 9 + k * 3 + 2] = fz / fl; }
+    }
+  }
+  return out;
 }

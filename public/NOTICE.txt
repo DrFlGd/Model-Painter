@@ -1,15 +1,23 @@
-Model Painter: third-party software and assets
+Model Workshop: third-party software and assets
 
-Model Painter carries the following, each under its own licence. The licence
+Model Workshop carries the following, each under its own licence. The licence
 texts are in the files named, beside this one.
 
 Code
 
 - Print Factory (DrFlGd), MIT: the picture tracing, SVG reading, text layout,
-  icon library and dialogs ported from it (src/vendor/LICENSE-print-factory in
-  the source).
+  icon library, dialogs and the Shape tool's outlines (hexagon, star, heart)
+  ported from it (src/vendor/LICENSE-print-factory in the source).
 - opentype.js 1.3.4, MIT, Copyright (c) 2020 Frederik De Bleser: reads the
   fonts. LICENSE-opentype.js.txt.
+
+Data
+
+- SpoolmanDB (Donkie), MIT, Copyright (c) 2024 Donkie: the catalogue of
+  filaments by brand, material and colour, compacted into
+  filament-catalogue.json (1.75 mm filaments only) by
+  scripts/refresh-filaments.mjs. LICENSE-SpoolmanDB.txt.
+  https://github.com/Donkie/SpoolmanDB
 
 Icons (icons/)
 
@@ -17,6 +25,28 @@ Icons (icons/)
   icons/TABLER-LICENSE.txt. https://tabler.io/icons
 - Phosphor Icons 2.1.1 (filled hands and gestures), MIT, Copyright (c) 2023
   Phosphor Icons. icons/PHOSPHOR-LICENSE.txt. https://phosphoricons.com
+
+Emoji (emoji/)
+
+The emoji are Google's Noto emoji as Print Factory bundles them (its
+tools/fetch-emoji.py), fetched when the emoji picker is first opened.
+
+- Noto Color Emoji artwork (emoji/noto-color/): the colour SVGs from
+  googlefonts/noto-emoji, Copyright 2013 Google LLC. The repository's image
+  resources are under the Apache License 2.0 (emoji/APACHE-2.0.txt) and its
+  fonts under the SIL Open Font License 1.1, which the repository's own
+  LICENSE file gives (emoji/NOTO-COLOR-EMOJI-LICENSE.txt).
+  https://github.com/googlefonts/noto-emoji
+- Country and region flags among them: the region-flags set in that
+  repository's third_party/region-flags, in the public domain or otherwise
+  exempt from copyright (emoji/REGION-FLAGS-LICENSE.txt lists the sources).
+- Noto Emoji one-colour outlines (emoji/noto-emoji.json): drawn from the Noto
+  Emoji font (google/fonts, weight 600), Copyright 2013 Google LLC, SIL Open
+  Font License 1.1 (OFL-1.1). emoji/NOTO-EMOJI-LICENSE.txt.
+  https://github.com/google/fonts/tree/main/ofl/notoemoji
+- Emoji names, categories and search tags: emojibase-data 18.0.0, MIT,
+  Copyright (c) 2017-2019 Miles Johnson. emoji/EMOJIBASE-LICENSE.txt.
+  https://github.com/milesj/emojibase
 
 Fonts (fonts/)
 

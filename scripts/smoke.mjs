@@ -3,11 +3,17 @@
 // texture (or vertex colours) and saved as a painted 3MF, which is read back.
 // Then a model of overlapping parts made watertight on the Finish tab, cut
 // into pieces with joints on the Cut tab and each piece saved, and the hand
-// tools on a cube, with text in a bundled font and an icon stamped on it,
+// tools on a cube (and the extra ones: symmetry, protected colours, tips,
+// line, shape, band, height and slope, pattern, parts, clean-up, replace and
+// sort), with text in a bundled font and an icon stamped on it, stamps kept
+// as stamps (wrapped, with a border, dragged, changed in the Stamps panel,
+// baked), Noto emoji in colour and in one colour, the Measure tool,
 // the views, and the Save choices (baked paint, every piece in one file); the
 // work saved as a project file and to the library, and opened again as it
-// was, after a reload too. Run with `npm run smoke` (it builds first); it
-// needs Playwright's Chromium.
+// was, after a reload too; then the print tools: filaments, a palette
+// suggested, the colour-change plan and checks, turning and mirroring, the
+// printer's bed, joints placed by hand, a plate, and hollowing. Run with
+// `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
@@ -15,6 +21,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, extname } from 'node:path';
 import { deflateSync, inflateRawSync } from 'node:zlib';
+import { smokeInfra } from './smoke-infra.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -179,7 +186,7 @@ const ply = ['ply', 'format ascii 1.0', 'element vertex 8', 'property float x', 
 writeFileSync(join(out, 'cube.ply'), ply);
 
 // ---------- a static server for dist ----------
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html', '.json': 'application/json', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const server = createServer((req, res) => {
   const path = join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
   const file = existsSync(path) && !path.endsWith('/') ? path : join(root, 'index.html');
@@ -213,6 +220,15 @@ const page = await browser.newPage({ viewport: { width: 1400, height: 880 }, acc
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(url);
+
+// the file formats (docs/INTERCHANGE.md) under Formats in the header
+{
+  await page.click('#formats');
+  const spec = await page.textContent('#formats-dialog .spec');
+  check(/Model Workshop interchange, version 1/.test(spec) && /normalTexture/.test(spec), 'Formats shows the interchange spec');
+  await page.keyboard.press('Escape');
+  check(!(await page.$('#formats-dialog')), 'Escape closes it');
+}
 
 async function open(files) {
   await page.click('button[data-tab="model"]');
@@ -418,7 +434,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await download.saveAs(file);
   const parts = unzip(readFileSync(file));
   const head = JSON.parse(parts.get('project.json').toString());
-  check(head.format === 'model-painter-project' && head.version === 1 && parts.has('finished/codes.bin') && parts.has('pieces/0/positions.f32') && [...parts.keys()].some((k) => k.startsWith('textures/')),
+  check(head.format === 'model-painter-project' && head.version === 2 && parts.has('finished/codes.bin') && parts.has('pieces/0/positions.f32') && [...parts.keys()].some((k) => k.startsWith('textures/')),
     `the project file keeps both models, the pieces and the texture: ${[...parts.keys()].length} files`);
   await open(['cube.ply']);
   // work never saved, changed, is autosaved into a project of its own
@@ -601,6 +617,164 @@ await page.dispatchEvent('#brush-num', 'change');
     `undo after Remove brings the colour back with the paint: ${palette1} (${(await paintState()).faces})`);
 }
 
+// the extra paint tools (tools/paint-tools.ts) on the cube, each once, each one undo step
+{
+  const start = await paintState();
+  const areasNow = () => page.evaluate(() => Array.from(window.modelPainter.paint.colourAreas()).map((a) => Math.round(a * 10) / 10));
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const back = async (what) => { await undo(); check(JSON.stringify(await paintState()) === JSON.stringify(start), `${what}: one undo takes it off`); };
+  const dab = async (x, y) => { await page.mouse.click(x, y); await page.waitForTimeout(150); };
+  await page.click('#paint-tools button[data-tool="brush"]');
+  await page.keyboard.press('4');
+  // a square tip, then symmetry: the dab mirrored across X lands on the other half of the front too
+  await page.click('#brush-tip button[data-value="square"]');
+  await dab(mid[0] - 50, mid[1]);
+  const square = (await areasNow())[3];
+  check(square > 1, `a square tip paints: ${square} mm² of colour 4`);
+  await back('the square dab');
+  await page.click('#brush-tip button[data-value="round"]');
+  await dab(mid[0] - 50, mid[1]);
+  const one = (await areasNow())[3];
+  await undo();
+  await page.check('#sym-x');
+  await dab(mid[0] - 50, mid[1]);
+  const two = (await areasNow())[3];
+  check(two > one * 1.6 && two < one * 2.4, `with Mirror across X one dab paints both sides: ${one} → ${two} mm²`);
+  await page.screenshot({ path: join(out, 'symmetry.png') });
+  await back('the mirrored dab');
+  // the same mirrored, through Corners (a screen stamp)
+  await page.click('#paint-tools button[data-tool="corners"]');
+  for (const [dx, dy] of [[-70, -20], [-40, -20], [-40, 10]]) await page.mouse.click(mid[0] + dx, mid[1] + dy);
+  await page.click('#corners-apply');
+  await page.waitForTimeout(300);
+  const corners = (await areasNow())[3];
+  check(corners > 1 && /Corners|painted/.test(await statusText()), `corners with symmetry: ${await statusText()} (${corners} mm²)`);
+  await back('the mirrored corners');
+  await page.uncheck('#sym-x');
+  // the eraser paints colour 1
+  await page.click('#paint-tools button[data-tool="brush"]');
+  await page.keyboard.press('e');
+  check(await page.isChecked('#brush-eraser'), 'E turns the eraser on');
+  await page.keyboard.press('e');
+  // protect the colour under the middle: the brush and the fill leave it alone
+  const under = await page.evaluate(([x, y]) => { const m = window.modelPainter; const r = m.stage.renderer.domElement.getBoundingClientRect(); const hit = m.picker.hit(m.stage.camera, x - r.left, y - r.top, m.stage.width, m.stage.height); return m.paint.colourAt(hit.face, hit.weights); }, mid);
+  await page.click(`.pt-protect .chip[data-colour="${under}"]`);
+  await dab(mid[0], mid[1]);
+  check(JSON.stringify(await paintState()) === JSON.stringify(start), `a protected colour (${under + 1}) is not brushed over`);
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await fillMode('colour');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(150);
+  check(/protected/.test(await statusText()) && JSON.stringify(await paintState()) === JSON.stringify(start), `nor filled: ${await statusText()}`);
+  await page.click(`.pt-protect .chip[data-colour="${under}"]`);
+  // a line along the surface
+  await page.click('#paint-tools-more button[data-tool="line"]');
+  await page.mouse.click(mid[0] - 60, mid[1] - 10);
+  await page.mouse.click(mid[0] + 60, mid[1] + 20);
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(200);
+  check(/A line [\d.]+ mm long, [\d.]+ mm wide: \d+ triangles? painted/.test(await statusText()), `a line: ${await statusText()}`);
+  await back('the line');
+  // a shape, a band
+  await page.click('#paint-tools-more button[data-tool="shape"]');
+  await page.mouse.move(...mid);
+  await page.waitForTimeout(100);
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  check(/Circle: \d+ triangles? painted/.test(await statusText()), `a circle: ${await statusText()}`);
+  await back('the circle');
+  await page.click('#paint-tools-more button[data-tool="band"]');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  const band = (await areasNow())[3];
+  check(/A band 4 mm wide/.test(await statusText()) && band > 4 * 40 * 4 - 20, `a band right round: ${await statusText()} (${band} mm², 640 round four sides)`);
+  await back('the band');
+  // height: preview, cancel, then apply
+  await page.click('#paint-tools-more button[data-tool="height"]');
+  await page.click('#height-add');
+  await page.click('#height-preview');
+  await page.waitForTimeout(200);
+  const shown = await areasNow();
+  check(shown[3] > 1000, `the height preview shows on the model: ${shown[3]} mm² above half way`);
+  await page.click('#height-cancel');
+  check(JSON.stringify(await paintState()) === JSON.stringify(start), 'Cancel takes the preview off');
+  await page.click('#height-mode button[data-value="slope"]');
+  await page.selectOption('#slope-colour', '3');
+  await page.click('#height-apply');
+  await page.waitForTimeout(200);
+  check(Math.abs((await areasNow())[3] - 1600) < 1, `the top, facing up, by slope: ${(await areasNow())[3]} mm²`);
+  await back('paint by slope');
+  // a pattern over the whole model
+  await page.click('#paint-tools-more button[data-tool="pattern"]');
+  await page.selectOption('#pattern-kind', 'checker');
+  await page.click('#pattern-apply');
+  await page.waitForTimeout(400);
+  const checks = await areasNow();
+  check(/Pattern: \d+ triangles painted/.test(await statusText()) && checks[0] > 3000 && checks[1] > 3000, `checks over the cube: ${await statusText()} (${checks.slice(0, 2).join(', ')} mm²)`);
+  await back('the pattern');
+  // parts: the front face cut off at its creases, filled, and painting kept inside it
+  await page.click('#paint-tools-more button[data-tool="parts"]');
+  await page.click('#parts-mode button[data-value="creases"]');
+  await page.check('#parts-ridges');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  check((await page.evaluate(() => window.modelPainter.tools.selected)) === 2, `a part picked at the creases: ${await statusText()}`);
+  await page.click('#parts-fill');
+  await page.waitForTimeout(150);
+  check(Math.abs((await areasNow())[3] - 1600) < 1, `Fill it paints that face: ${(await areasNow())[3]} mm²`);
+  await back('filling the part');
+  await page.click('#parts-mode button[data-value="smart"]');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  check(/Part 1 of \d+/.test(await statusText()), `a smart part: ${await statusText()}`);
+  await page.click('#parts-clear');
+  // clean up: a dab grown, shrunk, smoothed; specks removed
+  await page.click('#paint-tools button[data-tool="brush"]');
+  await dab(mid[0] - 30, mid[1]);
+  const dot = await paintState();
+  const dotArea = (await areasNow())[3];
+  await page.click('#paint-tools-more button[data-tool="clean"]');
+  await page.selectOption('#clean-colour', '3');
+  await page.click('#clean-grow');
+  await page.waitForTimeout(200);
+  const grown = (await areasNow())[3];
+  check(grown > dotArea && /grown by/.test(await statusText()), `Grow: ${dotArea} → ${grown} mm²`);
+  await undo();
+  check(JSON.stringify(await paintState()) === JSON.stringify(dot), 'Grow is one undo step');
+  await page.click('#clean-shrink');
+  await page.waitForTimeout(200);
+  check((await areasNow())[3] < dotArea, `Shrink: ${(await areasNow())[3]} mm²`);
+  await undo();
+  await page.click('#clean-smooth-run');
+  await page.waitForTimeout(200);
+  check(/Borders smoothed/.test(await statusText()), `Smooth borders runs: ${await statusText()}`);
+  if (JSON.stringify(await paintState()) !== JSON.stringify(dot)) await undo();
+  await page.fill('#clean-speck-num', '50');
+  await page.dispatchEvent('#clean-speck-num', 'change');
+  await page.click('#clean-specks');
+  await page.waitForTimeout(300);
+  check(!(await areasNow())[3], `a dot under 50 mm² is a speck, removed: ${await statusText()}`);
+  await undo();
+  check(JSON.stringify(await paintState()) === JSON.stringify(dot), 'each clean-up is one undo step');
+  await back('the dab');
+  // the palette: replace a colour, undone; sort by use, undone
+  const palette0 = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '));
+  await page.click('#palette-replace');
+  await page.selectOption('dialog[open] #colour-from', String(under));
+  await page.selectOption('dialog[open] #colour-to', '3');
+  await page.click('#colour-go');
+  await page.waitForTimeout(150);
+  check((await areasNow())[3] > 1500 && /is colour 4 now/.test(await statusText()), `Replace: ${await statusText()}`);
+  await back('Replace');
+  await page.click('#palette-sort');
+  await page.waitForTimeout(150);
+  const sorted = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '));
+  await undo();
+  check((sorted !== palette0 || /already/.test(await statusText())) && (await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '))) === palette0 && JSON.stringify(await paintState()) === JSON.stringify(start),
+    `Sort by use reorders the palette, and undo puts it back: ${sorted}`);
+  await page.click('#paint-tools button[data-tool="brush"]');
+}
+
 // paint baked into triangles: a 3MF with no slicer paint, every triangle its colour from the colour list
 {
   await page.click('#paint-tools button[data-tool="brush"]');
@@ -690,10 +864,165 @@ await page.dispatchEvent('#brush-num', 'change');
   await page.screenshot({ path: join(out, 'text-and-icon.png') });
 }
 
+// stamps kept as stamps: the heart wrapped round the cube with a border, moved by dragging it, sized, recoloured and
+// hidden in the Stamps panel, then baked; a colour emoji through Prepare image and a one-colour one; and the Measure tool
+{
+  const areas = () => page.evaluate(() => Array.from(window.modelPainter.paint.colourAreas()).map((a) => Math.round(a * 10) / 10));
+  const stamped = (what) => page.waitForFunction((w) => new RegExp(`${w}: \\d+ triangles? painted`).test(document.getElementById('status').textContent), what, { timeout: 30000 });
+  const again = (what) => page.waitForFunction((w) => new RegExp(`${w}: \\d+ triangles? painted again`).test(document.getElementById('status').textContent), what, { timeout: 30000 });
+  const records = () => page.evaluate(() => (window.modelPainter.stamps.stack?.records ?? []).map((r) => ({
+    name: r.name, kind: r.kind, mode: r.mode, width: r.width, at: r.at.face + ':' + r.at.weights.map((w) => w.toFixed(3)).join(','),
+    border: r.border ? { width: r.border.width, colour: r.border.colour, contours: r.border.contours.length } : null, hidden: !!r.hidden, colours: r.layers.map((l) => l.colour),
+  })));
+  const near = (a, b, k) => Math.abs(a - b) <= k * Math.max(Math.abs(a), Math.abs(b));
+  const blur = () => page.evaluate(() => document.activeElement?.blur());
+
+  // on a cube all in colour 4, so that each colour's area shows what the stamps paint
+  const start = { paint: await paintState(), palette: await page.evaluate(() => window.modelPainter.palette.length) };
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await fillMode('part');
+  await page.keyboard.press('4');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  await page.click('#paint-tools button[data-tool="image"]');
+  check(await page.isVisible('#stamp-place'), 'the picture tool shows how the stamp is laid on');
+  await page.click('#stamp-mode button[data-mode="wrap"]');
+  await page.check('#stamp-border');
+  check(await page.isVisible('#stamp-border-rows'), 'Border shows its width, rounding and colour');
+  await page.fill('#stamp-border-width-num', '2');
+  await page.dispatchEvent('#stamp-border-width-num', 'input');
+  await blur();
+  await page.keyboard.press('2');
+  const c0 = await areas();
+  const bc = 0;
+  check(c0[3] > 9000 && c0[0] + c0[1] + c0[2] === 0, `the cube painted in colour 4: ${c0.join(', ')} mm²`);
+  await page.selectOption('#stamp-border-colour', String(bc));
+  await blur();
+  await page.mouse.click(...mid);
+  await stamped('The heart icon');
+  const c1 = await areas();
+  const [r1] = await records();
+  check(r1 && r1.mode === 'wrap' && r1.kind === 'icon' && r1.border?.width === 2 && r1.border.colour === bc && r1.border.contours > 0,
+    `the heart is kept as a wrapped stamp with a border: ${JSON.stringify(r1)}`);
+  // wrapped, the 15 mm heart keeps its size on the face (about 60 % of its square); its 2 mm border shows round it
+  check(c1[1] - c0[1] > 60 && c1[1] - c0[1] < 225 && c1[bc] - c0[bc] > 20, `wrapped with a border: heart ${(c1[1] - c0[1]).toFixed(1)} mm², border in colour ${bc + 1} ${(c1[bc] - c0[bc]).toFixed(1)} mm²`);
+  check((await page.locator('#stamps-list .stamp-row').count()) === 1 && /heart/.test(await page.textContent('#stamps-list')), `the Stamps panel lists it: ${await page.textContent('#stamps-list')}`);
+  await page.screenshot({ path: join(out, 'wrapped.png') });
+
+  // drag it across the face
+  await page.mouse.move(...mid);
+  await page.mouse.down();
+  await page.mouse.move(mid[0] + 25, mid[1] + 10, { steps: 4 });
+  await page.mouse.move(mid[0] + 50, mid[1] + 20, { steps: 4 });
+  await page.mouse.up();
+  await again('The heart icon moved');
+  const [r2] = await records();
+  const c2 = await areas();
+  check(r2.at !== r1.at && near(c2[1] - c0[1], c1[1] - c0[1], 0.2), `dragging it moves it, the same size: ${await statusText()} (${r1.at} → ${r2.at}, ${(c2[1] - c0[1]).toFixed(1)} mm²)`);
+
+  // the panel: a new width, another colour, hidden, and undo
+  await page.fill('#stamp-edit-width', '20');
+  await page.dispatchEvent('#stamp-edit-width', 'change');
+  await again('The heart icon now 20 mm wide');
+  const c3 = await areas();
+  check((await records())[0].width === 20 && c3[1] - c0[1] > (c2[1] - c0[1]) * 1.4, `20 mm wide in the panel: ${(c3[1] - c0[1]).toFixed(1)} mm²`);
+  const rc = 2;
+  await page.selectOption('#stamps-panel .stamp-edit select[aria-label="Colour of layer 1"]', String(rc));
+  await again('The heart icon recoloured');
+  const c4 = await areas();
+  check(near(c4[1], c0[1], 0.02) && c4[rc] - c3[rc] > 60, `recoloured to colour ${rc + 1}: colour 2 ${c4[1]} mm², colour ${rc + 1} ${c3[rc]} → ${c4[rc]} mm²`);
+  await page.click('#stamps-list button[data-act="hide"]');
+  await again('The heart icon hidden');
+  check(JSON.stringify(await areas()) === JSON.stringify(c0), 'hiding it shows the paint under it');
+  await blur();
+  await undo();
+  check(JSON.stringify(await areas()) === JSON.stringify(c4) && !(await records())[0].hidden, 'undo shows it again');
+  await undo();
+  check(JSON.stringify(await areas()) === JSON.stringify(c3), 'and undo again gives it its colour back');
+
+  // bake: the paint stays, the stamps go
+  await page.click('#stamps-bake');
+  await page.waitForTimeout(150);
+  check((await records()).length === 0 && JSON.stringify(await areas()) === JSON.stringify(c3) && (await page.locator('#stamps-list').count()) === 0, `Bake keeps the paint and lets the stamps go: ${await statusText()}`);
+  await blur();
+  await undo();
+  check((await records()).length === 1 && JSON.stringify(await areas()) === JSON.stringify(c3), 'undo keeps it as a stamp again');
+  await undo(); await undo(); await undo();
+  check((await records()).length === 0 && JSON.stringify(await areas()) === JSON.stringify(c0), 'and undo takes it off');
+  await page.uncheck('#stamp-border');
+  await page.click('#stamp-mode button[data-mode="projection"]');
+
+  // a colour emoji: drawn, then Prepare image picks its colours
+  await page.click('#stamp-emoji');
+  await page.waitForSelector('dialog .emoji-cell', { timeout: 15000 });
+  await page.click('dialog [data-style="colour"]');
+  await page.fill('dialog .font-search', 'grinning face');
+  await page.waitForSelector('dialog .emoji-cell[data-id="noto-color:1f600"] img', { timeout: 15000 });
+  await page.click('dialog .emoji-cell[data-id="noto-color:1f600"]');
+  await page.waitForSelector('#prep-use', { timeout: 15000 });
+  await page.waitForTimeout(500);
+  await page.click('#prep-use');
+  await page.waitForFunction(() => /grinning face emoji is ready/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  await page.fill('#stamp-width-num', '15');
+  await page.dispatchEvent('#stamp-width-num', 'input');
+  const e0 = await areas();
+  const pal0 = await page.evaluate(() => window.modelPainter.palette.length);
+  await page.mouse.click(...mid);
+  await stamped('The grinning face emoji');
+  const e1 = await areas();
+  const changedColours = e1.map((a, i) => a - (e0[i] ?? 0)).filter((d) => Math.abs(d) > 1).length;
+  const [em] = await records();
+  check(em?.kind === 'emoji' && em.colours.length > 1 && changedColours > 1,
+    `a colour emoji is stamped in its colours: ${await statusText()} (${em?.colours.length} layers, palette ${pal0} → ${await page.evaluate(() => window.modelPainter.palette.length)})`);
+  await page.screenshot({ path: join(out, 'emoji.png') });
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(150);
+  check((await records()).length === 0, `Delete removes the chosen stamp: ${await statusText()}`);
+
+  // a one-colour emoji is stamped like an icon
+  await page.click('#stamp-emoji');
+  await page.waitForSelector('dialog .emoji-cell', { timeout: 15000 });
+  await page.click('dialog [data-style="outline"]');
+  await page.fill('dialog .font-search', 'grinning face');
+  await page.waitForSelector('dialog .emoji-cell[data-id="noto:1f600"] svg', { timeout: 15000 });
+  await page.click('dialog .emoji-cell[data-id="noto:1f600"]');
+  await page.waitForFunction(() => /grinning face emoji is ready/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  await page.keyboard.press('2');
+  const o0 = await areas();
+  await page.mouse.click(...mid);
+  await stamped('The grinning face emoji');
+  const o1 = await areas();
+  const [ol] = await records();
+  check(ol?.kind === 'emoji' && ol.colours.every((c) => c === 1) && o1[1] - o0[1] > 20, `a one-colour emoji is stamped in colour 2: ${(o1[1] - o0[1]).toFixed(1)} mm²`);
+  await page.keyboard.press('Escape');
+  await undo();
+  check((await records()).length === 0, 'undo takes it off');
+
+  // the Measure tool: two points across the front face
+  await page.click('#paint-tools button[data-tool="measure"]');
+  const before = await paintState();
+  await page.mouse.click(mid[0] - 40, mid[1]);
+  await page.mouse.click(mid[0] + 40, mid[1] + 15);
+  await page.waitForTimeout(100);
+  const m = await page.evaluate(() => window.modelPainter.measurer.measurement);
+  const info = await page.textContent('#measure-info');
+  check(m && m.straight > 1 && m.straight < 70 && m.surface !== null && m.surface >= m.straight - 1e-6 && m.surface < m.straight * 1.6 && /Straight: .* mm/.test(info),
+    `Measure gives the distance straight and over the surface: ${info}`);
+  check(JSON.stringify(await paintState()) === JSON.stringify(before), 'measuring paints nothing');
+  await page.screenshot({ path: join(out, 'measure.png') });
+  await page.click('#measure-clear');
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  // undo the emoji's removal, the emoji (and the colours it brought) and the colour 4 all over
+  await undo(); await undo(); await undo();
+  const end = { paint: await paintState(), palette: await page.evaluate(() => window.modelPainter.palette.length) };
+  check(JSON.stringify(end) === JSON.stringify(start), `undo goes back to the cube as it was, with ${end.palette} colours`);
+}
+
 // the library: Ctrl+S names the work and keeps it; saving again keeps the save before; it opens again from the Library,
 // and autosave keeps the work there too, through a reload
 {
   const chooser = page.waitForEvent('filechooser', { timeout: 3000 }).then(() => true, () => false);
+  await page.evaluate(() => 0); // a round trip, so Playwright is catching the file chooser before the key goes
   await page.keyboard.press('Control+o');
   check(await chooser, 'Ctrl+O asks for a model or a project');
   const first = await paintState();
@@ -751,6 +1080,186 @@ await page.dispatchEvent('#brush-num', 'change');
   await page.waitForFunction(() => /Deleted/.test(document.getElementById('status').textContent));
   check((await page.locator('#library .lib-card').count()) === 0, 'Delete removes it from the library');
   await page.keyboard.press('Escape');
+}
+
+// 0.5: picking by ray, the brush on a bigger model, history, previews, exports and recipes (smoke-infra.mjs)
+await smokeInfra({ page, check, open, out, unzip });
+
+// printing: My filaments, the palette matched to the catalogue and undone, the shopping list, a palette suggested;
+// the Print tab's colour-change plan, bands by layer, checks and heatmap; turning by any angle, mirroring, least support
+// and the printer's bed; joints placed by hand on a cut; a plate of the model and its pieces saved as one 3MF; Open in
+// slicer explained in a browser; and the model hollowed on the Finish tab
+{
+  const say = () => page.textContent('#status');
+  const pal = () => page.evaluate(() => JSON.stringify(window.modelPainter.palette));
+  await open(['cube.obj', 'cube.mtl', 'quarters.png']);
+  await paintAndSave('print-cube');
+  await page.click('button[data-tab="paint"]');
+  // My filaments: one typed in, kept in the browser
+  await page.click('#fil-open');
+  await page.waitForSelector('#filaments-dialog #fil-mine');
+  await page.click('#fil-add');
+  await page.fill('#fil-mine tbody tr:last-child input[aria-label="Brand"]', 'Smoke');
+  await page.dispatchEvent('#fil-mine tbody tr:last-child input[aria-label="Brand"]', 'change');
+  await page.fill('#fil-mine tbody tr:last-child input[aria-label="Name"]', 'Test red');
+  await page.dispatchEvent('#fil-mine tbody tr:last-child input[aria-label="Name"]', 'change');
+  await page.waitForTimeout(500);
+  const kept = await page.evaluate(() => localStorage.getItem('model-painter-filaments') ?? '');
+  check(/Smoke/.test(kept) && /Test red/.test(kept), `a filament typed into My filaments is kept: ${kept.slice(0, 120)}`);
+  // All filaments: the catalogue, searched
+  await page.click('#filaments-dialog button[data-tab="all"]');
+  await page.waitForSelector('#fil-all .fil-row', { timeout: 15000 });
+  const credit = await page.textContent('#filaments-dialog .fil-credit');
+  check(/from \d+ brands, from SpoolmanDB/.test(credit), `the catalogue of filaments reads: ${credit}`);
+  await page.fill('#fil-search', 'PETG black');
+  await page.waitForTimeout(100);
+  const found = await page.locator('#fil-all .fil-row').count();
+  check(found > 0, `searching it finds ${found} black PETG filaments`);
+  // Match: the palette snapped to catalogue filaments, their names kept, undone in one step
+  const before = await pal();
+  await page.click('#filaments-dialog button[data-tab="match"]');
+  await page.click('#filaments-dialog button[data-to="all"]');
+  await page.fill('#fil-reach', '30');
+  await page.dispatchEvent('#fil-reach', 'change');
+  await page.click('#fil-snap');
+  check(/colours snapped to catalogue filaments/.test(await say()), `Match snaps the palette: ${await say()}`);
+  const named = await page.evaluate(() => window.modelPainter.paint.palette.names.filter(Boolean).length);
+  check(named > 0 && (await pal()) !== before, `the colours take the filaments' names: ${named} named`);
+  // the shopping list, saved as CSV
+  await page.click('#filaments-dialog button[data-tab="shop"]');
+  await page.waitForSelector('#fil-shop');
+  const [csv] = await Promise.all([page.waitForEvent('download'), page.click('#fil-shop-save')]);
+  await csv.saveAs(join(out, 'shopping.csv'));
+  const csvText = readFileSync(join(out, 'shopping.csv'), 'utf8');
+  check(csv.suggestedFilename() === 'shopping list.csv' && csvText.split('\n').length > 1, `the shopping list saves as CSV: ${csvText.split('\n')[0]}`);
+  await page.keyboard.press('Escape');
+  await page.click('#undo');
+  check((await pal()) === before, 'one undo brings the palette back as it was before Match');
+  // Suggest a palette: options shown on the model, one used, undone
+  await page.click('#pal-open');
+  await page.waitForSelector('#palette-dialog .pal-option');
+  const options = await page.locator('#palette-dialog .pal-option').count();
+  check(options >= 2, `palettes are suggested: ${await page.textContent('#palette-dialog .pal-options')}`);
+  await page.click('#palette-dialog .pal-option[data-key="contrast"]');
+  await page.click('#pal-use');
+  const suggested = await page.evaluate(() => window.modelPainter.palette.length);
+  check(/The palette is now/.test(await say()) && suggested >= 4 && suggested <= 8, `a suggested palette is used: ${await say()}`);
+  await page.click('#undo');
+  check((await pal()) === before, 'and undone in one step');
+
+  // the Print tab
+  await page.click('button[data-tab="print"]');
+  await page.click('#plan-run');
+  await page.waitForSelector('#plan-stats');
+  const plan = await page.textContent('#plan-stats');
+  check(/Layers200 of 0\.2 mm/.test(plan) && /Colour changes\d+/.test(plan) && /Filament purged/.test(plan), `the colour changes are planned: ${plan}`);
+  await page.click('#bands-run');
+  await page.waitForSelector('#bands-list li');
+  const bands = await page.locator('#bands-list li').count();
+  const pauses = await page.textContent('#bands-text');
+  check(bands >= 2 && /M600/.test(pauses), `by layer: ${bands} bands, ${pauses.split('\n').slice(0, 3).join(' / ')}`);
+  const painted0 = await paintState();
+  await page.click('#bands-paint');
+  check(/painted in bands by layer/.test(await say()) && JSON.stringify(await paintState()) !== JSON.stringify(painted0), `the bands painted on it: ${await say()}`);
+  await page.click('#undo');
+  check(JSON.stringify(await paintState()) === JSON.stringify(painted0), 'undo takes the bands off');
+  await page.click('#check-walls');
+  await page.waitForSelector('#walls-result');
+  check(/No wall is thinner/.test(await page.textContent('#walls-result')), `a 40 mm cube has no thin walls: ${await page.textContent('#walls-result')}`);
+  await page.click('#check-details');
+  await page.waitForSelector('#details-result');
+  check(/painted detail/.test(await page.textContent('#details-result')), `painted details measured: ${await page.textContent('#details-result')}`);
+  await page.click('#check-overhangs');
+  await page.waitForSelector('#overhang-result');
+  const overlay = await page.evaluate(() => { let n = 0; window.modelPainter.stage.extras.traverse((o) => { if (o.name === 'print-check-overlay') n++; }); return n; });
+  check(overlay === 1 && /cm²|no support/.test(await page.textContent('#overhang-result')), `the overhang heatmap shows: ${await page.textContent('#overhang-result')}`);
+  await page.screenshot({ path: join(out, 'print-tab.png') });
+  await page.click('#check-clear');
+
+  // the Model tab: any angle, mirror, least support, the bed
+  await page.click('button[data-tab="model"]');
+  await page.fill('#turn-angle', '45');
+  await page.click('#turn-any-z');
+  const turned = await page.textContent('#size-info');
+  check(/^56\.6 × 56\.6 × 40\.0/.test(turned), `turned 45° round Z: ${turned}`);
+  await page.click('#turn-reset');
+  const areas0 = await page.evaluate(() => Array.from(window.modelPainter.paint.colourAreas()).map((a) => a.toFixed(1)).join(','));
+  await page.click('#mirror-x');
+  const areas1 = await page.evaluate(() => Array.from(window.modelPainter.paint.colourAreas()).map((a) => a.toFixed(1)).join(','));
+  check(/Mirrored left to right/.test(await say()) && areas1 === areas0, `mirrored with its paint: ${areas1}`);
+  await page.click('#turn-auto');
+  check(/support/.test(await page.textContent('#orient-info')), `least support: ${await page.textContent('#orient-info')}`);
+  await page.selectOption('#bed', 'bambu-a1-mini');
+  check(/It fits on the Bambu Lab A1 mini/.test(await page.textContent('#bed-fit')), `the bed: ${await page.textContent('#bed-fit')}`);
+  const outline = await page.evaluate(() => { let n = 0; window.modelPainter.stage.extras.traverse((o) => { if (o.name === 'bed-outline') n++; }); return n; });
+  check(outline === 1, 'the bed is drawn round it');
+  await page.screenshot({ path: join(out, 'model-tab.png') });
+  await page.selectOption('#bed', 'custom');
+  await page.fill('#bed-custom-0', '30');
+  await page.dispatchEvent('#bed-custom-0', 'change');
+  check(/Too big for/.test(await page.textContent('#bed-fit')), `on a 30 mm bed it doesn't fit: ${await page.textContent('#bed-fit')}`);
+  await page.selectOption('#bed', 'bambu-a1');
+  await page.click('#turn-reset');
+
+  // joints placed by hand: a cut across Z, two dowels put where they are clicked
+  await page.click('button[data-tab="cut"]');
+  await page.click('#cut-add button[data-axis="z"]');
+  await page.click('#cut-joint button[data-joint="dowels"]');
+  await page.click('#cut-hand');
+  await page.waitForSelector('#cut-view .feature', { timeout: 60000 });
+  check(/placed for you/.test(await page.textContent('#cut-view-count')), `the cut laid flat: ${await page.textContent('#cut-view-count')}`);
+  while (await page.locator('#cut-view .feature').count()) await page.locator('#cut-view .feature').first().click({ force: true });
+  for (const [u, v] of [[10, -10], [-10, 10]]) {
+    const [x, y] = await page.evaluate(([a, b]) => document.getElementById('cut-view').screenOf(a, b), [u, v]);
+    await page.mouse.click(x, y);
+  }
+  check(/2 dowels, placed by hand/.test(await page.textContent('#cut-view-count')), `two dowels placed by hand: ${await page.textContent('#cut-view-count')}`);
+  await page.screenshot({ path: join(out, 'cut-flat.png') });
+  await page.click('#cut-view-use');
+  check(/2 placed by hand/.test(await page.textContent('#cut-hand-note')), `the cut keeps them: ${await page.textContent('#cut-hand-note')}`);
+  await page.click('#cut-run');
+  await page.waitForFunction(() => /Cut into|couldn't|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const handDowels = await page.evaluate(() => window.modelPainter.cut.pieces.filter((p) => p.kind === 'dowel').length);
+  check(/^Cut into 2 pieces and 2 dowels/.test(await say()) && handDowels === 2, `cut with the dowels where they were put: ${await say()}`);
+
+  // a plate: the model and its pieces on one bed, saved as one 3MF
+  await page.click('button[data-tab="print"]');
+  await page.click('#plate-open');
+  await page.waitForSelector('#plate-dialog');
+  await page.click('#plate-add-model');
+  await page.click('#plate-add-pieces');
+  const onPlate = await page.locator('#plate-list li').count();
+  check(onPlate === 5 && /5 objects on the 256 × 256 mm bed/.test(await page.textContent('#plate-info')), `the model and its 4 pieces on the plate: ${await page.textContent('#plate-info')}`);
+  await page.screenshot({ path: join(out, 'plate.png') });
+  const [plate] = await Promise.all([page.waitForEvent('download'), page.click('#plate-save')]);
+  await plate.saveAs(join(out, 'plate.3mf'));
+  {
+    const xml = unzip(readFileSync(join(out, 'plate.3mf'))).get('3D/3dmodel.model').toString();
+    const items = [...xml.matchAll(/<item objectid="\d+" transform="([^"]+)"/g)].map((m) => m[1].split(' ').slice(9).map(Number));
+    const onBed = items.every(([x, y]) => x > 0 && x < 256 && y > 0 && y < 256);
+    check(plate.suggestedFilename() === 'cube_plate.3mf' && items.length === 5 && onBed && (xml.match(/paint_color="/g) ?? []).length > 0,
+      `the plate saves as one painted 3MF, every object on the bed: ${JSON.stringify(items)}`);
+  }
+  await page.keyboard.press('Escape');
+  // Open in slicer, in a browser: what to do instead
+  await page.click('#export-slicer');
+  check(/can't start another program/.test(await page.textContent('#slicer-dialog')), 'Open in slicer explains itself in a browser');
+  await page.keyboard.press('Escape');
+
+  // hollowed on the Finish tab: walls and a drain hole, its paint on the outside
+  await page.click('#check-hollow');
+  check(await page.isChecked('#finish-hollow') && await page.isVisible('#finish-hollow-rows'), 'Hollow it goes to the Finish tab, hollowing on');
+  await page.fill('#finish-hollow-wall', '3');
+  await page.dispatchEvent('#finish-hollow-wall', 'change');
+  await page.click('#finish-base button[data-base="none"]');
+  await page.click('#finish-run');
+  await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const hollowNotes = await page.textContent('#finish-notes');
+  const vol = await page.textContent('#finish-stats');
+  const inside = await page.evaluate(() => window.modelPainter.loaded.model.materials.map((m) => m.name).join(', '));
+  check(/Hollowed with 3 mm walls/.test(hollowNotes) && /drain hole/.test(hollowNotes) && /Inside/.test(inside), `hollowed: ${hollowNotes} (${vol}; ${inside})`);
+  await page.uncheck('#finish-hollow');
+  await page.click('#finish-show button[data-show="original"]');
 }
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
