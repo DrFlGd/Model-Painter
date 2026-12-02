@@ -1,0 +1,7 @@
+{
+  "id": "a1b2c3d4e5f6",
+  "name": "payment_required",
+  "errors": [
+    "You lack sufficient credits to make this request."
+  ]
+}

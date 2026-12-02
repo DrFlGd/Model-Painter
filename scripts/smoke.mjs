@@ -14,7 +14,9 @@
 // suggested, the colour-change plan and checks, turning and mirroring, the
 // printer's bed, joints placed by hand, a plate, and hollowing. A rigged GLB
 // is posed on the Pose tab (an animation's frame, a bone turned, its paint
-// kept), and a body in a coat with a cape cleaned on the Clean tab. Run with
+// kept), and a body in a coat with a cape cleaned on the Clean tab. The
+// cube is painted from a photo of itself, and Generate a picture asks a
+// local generator the test answers (smoke-picture.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -24,6 +26,7 @@ import { tmpdir } from 'node:os';
 import { join, extname } from 'node:path';
 import { deflateSync, inflateRawSync } from 'node:zlib';
 import { smokeInfra } from './smoke-infra.mjs';
+import { smokePicture } from './smoke-picture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -1293,6 +1296,9 @@ await page.dispatchEvent('#brush-num', 'change');
 
 // 0.5: picking by ray, the brush on a bigger model, history, previews, exports and recipes (smoke-infra.mjs)
 await smokeInfra({ page, check, open, out, unzip });
+
+// picture colour: painting from a photo of the model rendered from itself, the camera solved from points, Generate a picture (smoke-picture.mjs)
+await smokePicture({ page, check, open, out });
 
 // printing: My filaments, the palette matched to the catalogue and undone, the shopping list, a palette suggested;
 // the Print tab's colour-change plan, bands by layer, checks and heatmap; turning by any angle, mirroring, least support

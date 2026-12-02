@@ -1,0 +1,11 @@
+{
+  "images": [
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFklEQVR4nGM4oaHxH4Q1bE6AMQPpAgB1SCIR5CaGfAAAAABJRU5ErkJggg=="
+  ],
+  "parameters": {
+    "prompt": "stone wall",
+    "steps": 25,
+    "tiling": true
+  },
+  "info": "{\"seed\": 1913312035}"
+}

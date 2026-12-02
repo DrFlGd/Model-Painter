@@ -16,12 +16,17 @@ import { Cutter } from '../core/cut.ts';
 import { splitByMaterial } from '../core/split-colours.ts';
 import type { CutOutput, FinishOutput, Request } from './texture-jobs.ts';
 import { browserDecoder } from './decode.ts';
+import { paintFromPhotos, photoLayers, suggestFromPhotos } from '../core/photo/paint.ts';
+import type { PhotoLayer } from '../core/photo/project.ts';
 
 setBrowserDecoder(browserDecoder);
 
 let input: PaintInput | null = null;
 let cutter: Cutter | null = null;
 let cutterKey = '';
+/** the photos made ready to paint from (their depth passes), for the photos and the model of `photosKey` */
+let photos: PhotoLayer[] | null = null;
+let photosKey = '';
 
 /** The buffers of a model, to hand to the page rather than copy. */
 function buffers(model: FinishedModel): ArrayBuffer[] {
@@ -59,6 +64,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
       }
       case 'setup':
         input = r.input;
+        photos = null;
         post({ id: r.id, result: true });
         break;
       case 'suggest':
@@ -71,6 +77,14 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         if (!src || src.kind !== 'texture') throw new Error('that material has no texture');
         const labels = reduce(src.picture, r.palette.map(parseHex), { ...r.settings, palette: r.palette }, src.tint);
         post({ id: r.id, result: { width: src.picture.width, height: src.picture.height, labels } }, [labels.buffer]);
+        break;
+      }
+      case 'photo-suggest':
+      case 'photo-paint': {
+        if (!input) throw new Error('no model');
+        if (!photos || photosKey !== r.key) { photos = photoLayers(input.mesh, r.photos, progress); photosKey = r.key; }
+        if (r.op === 'photo-suggest') post({ id: r.id, result: suggestFromPhotos(input.mesh, photos, r.settings, progress) });
+        else post({ id: r.id, result: paintFromPhotos(input.mesh, photos, r.settings, progress) });
         break;
       }
       case 'paint': {

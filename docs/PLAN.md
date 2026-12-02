@@ -442,6 +442,96 @@ imported.
   vertices, unchecked against a real file; no undo for posing or cleaning
   (the steps' × and Reset do it).
 
+## 0.12 (built)
+
+Painting the model from pictures other than its own textures: photos of
+the real object (or concept art) projected onto it, and pictures made from
+words by a picture generator the person sets up.
+
+- **Reference photo projection** (`src/core/photo/`, `src/web/photo-tool.ts`):
+  - A photo's camera (`camera.ts`) is a pinhole in the photo's pixels
+    (OpenCV axes; [u v w] = K (R X + t), w the depth in mm). Lined up by
+    hand, it is the 3D view's camera composed with the photo's place, size
+    and turn over the view (`viewCamera`; `viewOf` is its inverse, to put the
+    view back where a camera was, the photo over it, no roll on the view:
+    the camera's roll becomes the photo's turn). Matched points: with 6 or
+    more, Hartley's normalised DLT (the null vector of the 2n × 12 system by
+    Jacobi on AᵀA), split into K R t by an RQ split (skew dropped), then
+    tidied by Levenberg–Marquardt; with 3 to 5 (or points near a plane), LM
+    from the camera as lined up: turn (a rotation vector on top) and place
+    from 3 points, focal length too from 4, middle too from 6. The better
+    answer (RMS reprojection error) is kept; each point's error is shown.
+  - Each photo becomes a layer (`project.ts`): a depth pass (a software
+    rasteriser over every triangle, perspective-correct depth, at most 1024
+    px across), a point counting as seen when it is within a tolerance
+    (0.4 % of the model's size, plus two depth pixels' footprint) of the
+    nearest depth, inside the picture and not on a see-through pixel
+    (see-through pixels within 2 px of the photo's solid ones take their
+    colour, so the very edge of the model keeps one). Each triangle's weight
+    in a photo is how squarely it faces the camera (the cosine to the
+    camera, squared, nothing under 0.1) times the share of four points of it
+    that the photo sees.
+  - Painting goes through `texpaint.ts` as a new colour source, `photos`:
+    the palette suggestion (k-means over the colours the photos show of the
+    surface, each sample weighted by area × the photo's share of the
+    triangle's weight; flat-texel and vivid handling as for textures), the
+    reduction of each photo to the palette (with its smoothing and specks),
+    and the splitting of triangles where colours change. A piece's colour is
+    a vote of every photo that sees each sample point (projected through the
+    camera, so perspective is exact, and depth-tested per sample), weighted
+    by the photo's weight on the triangle; so where photos from two sides
+    meet, the one facing the surface more squarely wins it. Only the
+    triangles some photo sees change; the rest keep their paint
+    (`paint.ts`: `changedFaces`).
+  - The palette is the model's own, or the suggestion joined to it
+    (`joinPalettes`: a suggested colour within 0.05 of one there, in Oklab
+    with lightness counting half since photos are shaded, is that one; the
+    rest are added up to 16). One undo step: the triangles written and the
+    palette in the same step.
+  - In the texture worker (`photo-suggest`, `photo-paint`), the layers kept
+    while the photos, cameras and model are the same.
+- **Pictures from words** (`src/core/ai/images.ts`, `src/web/ai-generate.ts`,
+  `ai-http.ts`, `src-tauri/src/ai.rs`): one `ImageProvider` interface with
+  OpenAI Images (gpt-image-1, or dall-e-3 asked for b64_json), Stability AI
+  (Stable Image Core, multipart), Automatic1111 (`/sdapi/v1/txt2img`, its
+  `tiling` for a texture) and ComfyUI (a plain text-to-picture workflow
+  queued at `/prompt`, `/history` polled, `/view` fetched). The person's
+  words get a suffix for a seamless texture or a plain front or side view.
+  All requests go through one `Http` function: the desktop app's Rust
+  `ai_request` (reqwest with native TLS, no redirects followed, only
+  https to api.openai.com and api.stability.ai, or http(s) to localhost,
+  loopback, private IPv4/IPv6 or `.local` hosts), or the browser's fetch
+  (the same check first). Settings and key: `ai-settings.json` in the app
+  data folder (desktop, `ai_settings_read`/`ai_settings_write`), or
+  localStorage with a warning (browser). The picture is used as a material's
+  texture (then Prepare texture) or added as a photo to line up.
+- Tests: the camera (DLT, decomposition, 3/4/6-point fits, a plane of
+  points, the view and overlay both ways), the depth pass and weights, a
+  photo of a cube painting it split along the photo's colour border, two
+  photos from two sides, a rolled camera, palettes joined; the providers'
+  requests and answers on fixtures in the documented shapes (no key or
+  network), the allowed addresses. Smoke: the cube painted from a picture
+  of itself rendered from the view comes back as it was (one undo step),
+  its camera solved from 8 matched corners is the view's, colours
+  suggested, and Generate a picture explains itself with no generator and
+  makes a picture with a local Automatic1111 answered by the test.
+
+Not verified yet:
+- Real provider calls: the request and answer shapes follow the providers'
+  documentation; no live call has been made (no key here). Stability's
+  `aspect_ratio` 2:3 for views, OpenAI's sizes per model, ComfyUI's default
+  checkpoint name (`sd_xl_base_1.0.safetensors`) and Automatic1111's CORS in
+  a browser are the likely places to need a change.
+- The Rust side compiles and its address check passes in a scratch crate
+  with the same reqwest; the Windows build (native TLS, SChannel) has not
+  been run, nor `ai_settings_*` on a real app data folder.
+- Real photos: lighting, lens distortion (not modelled) and backgrounds that
+  are not see-through, which paint the model's edges when the line-up is a
+  little off. Partly hidden triangles take their visible part's colours per
+  sample, but the triangles' weights use four points each.
+- The photos and their cameras are not saved in the project, and not a step
+  of a recipe.
+
 ## Next
 
 - Stamps: raised and sunk stamps from each layer's relief; symmetry and

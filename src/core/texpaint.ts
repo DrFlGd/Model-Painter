@@ -31,6 +31,7 @@
 import type { IndexedMesh } from './mesh.ts';
 import { CUBE_CELLS, cube, cubeKey, oklab, parseHex, type RGB } from './colour.ts';
 import { CodeWriter, codeMajority } from './paint-tree.ts';
+import { pixelArea, pixelAt, seenAt, type PhotoLayer } from './photo/project.ts';
 
 export const MAX_COLOURS = 16;
 /** textures are read at most this big: a 0.5 mm feature on a 150 mm print is 300 texels */
@@ -62,6 +63,8 @@ export type ColourSource =
   | { kind: 'colour'; rgb: RGB }
   /** the model's vertex colours */
   | { kind: 'vertex' }
+  /** photos of the model, each with the camera that took it (photo/project.ts): no UVs needed */
+  | { kind: 'photos'; layers: PhotoLayer[] }
   /** not painted: the first colour */
   | { kind: 'none' };
 
@@ -295,6 +298,7 @@ function facesBySource(input: PaintInput): Map<number, number[]> {
     if (!src || src.kind === 'none') continue;
     if (src.kind === 'texture' && !input.uvs) continue;
     if (src.kind === 'vertex' && !input.vertexColours) continue;
+    if (src.kind === 'photos' && !src.layers.some((l) => l.weights[f] > 0)) continue;
     let list = out.get(m);
     if (!list) out.set(m, (list = []));
     list.push(f);
@@ -483,6 +487,10 @@ function surfaceHistogram(input: PaintInput, s: TextureSettings, progress?: Prog
       }
       continue;
     }
+    if (src.kind === 'photos') {
+      photoHistogram(src.layers, faces, P, T, lab, hist, flatHist);
+      continue;
+    }
     if (src.kind !== 'texture' || !UV) continue;
     const pic = shrink(src.picture);
     const W = pic.width, H = pic.height;
@@ -515,6 +523,49 @@ function surfaceHistogram(input: PaintInput, s: TextureSettings, progress?: Prog
     });
   }
   return { hist, flat: flatHist };
+}
+
+/**
+ * The photos' share of surfaceHistogram: each triangle sampled about once a
+ * photo pixel in every photo that sees it, each sample weighted by the area
+ * it stands for times that photo's share of the triangle's weight, and only
+ * where the photo sees the point.
+ */
+function photoHistogram(layers: PhotoLayer[], faces: number[], P: Float32Array, T: Uint32Array, lab: Float32Array, hist: Float64Array, flatHist: Float64Array) {
+  const A = [0, 0, 0], B = [0, 0, 0], C = [0, 0, 0];
+  const corner = (f: number, k: number, out: number[]) => { const v = T[f * 3 + k] * 3; out[0] = P[v]; out[1] = P[v + 1]; out[2] = P[v + 2]; return out; };
+  for (const layer of layers) {
+    const pic = layer.picture, W = pic.width, H = pic.height;
+    const keys = texelKeys(pic);
+    const flat = flatTexels(keys, W, H, lab);
+    const want = new Float64Array(faces.length);
+    let total = 0;
+    faces.forEach((f, i) => {
+      if (!(layer.weights[f] > 0)) return;
+      want[i] = Math.sqrt(pixelArea(layer, corner(f, 0, A), corner(f, 1, B), corner(f, 2, C)));
+      total += Math.min(Math.ceil(want[i]), 128) ** 2;
+    });
+    const scale = total > PALETTE_SAMPLES ? Math.sqrt(PALETTE_SAMPLES / total) : 1;
+    faces.forEach((f, i) => {
+      const w = layer.weights[f];
+      if (!(w > 0)) return;
+      let sum = 0;
+      for (const l of layers) sum += l.weights[f];
+      const need = Math.ceil(want[i] * scale);
+      let n = PALETTE_LATTICE[PALETTE_LATTICE.length - 1];
+      for (const v of PALETTE_LATTICE) if (need <= v) { n = v; break; }
+      const L = latticeOf(n), count = L.length / 3;
+      const weight = (faceArea(P, T, f) * w) / sum / count;
+      corner(f, 0, A); corner(f, 1, B); corner(f, 2, C);
+      for (let j = 0; j < count; j++) {
+        const a = L[j * 3], b = L[j * 3 + 1], c = L[j * 3 + 2];
+        const t = seenAt(layer, a * A[0] + b * B[0] + c * C[0], a * A[1] + b * B[1] + c * C[1], a * A[2] + b * B[2] + c * C[2]);
+        if (t < 0) continue;
+        hist[keys[t]] += weight;
+        if (flat[t]) flatHist[keys[t]] += weight;
+      }
+    });
+  }
 }
 
 /**
@@ -782,7 +833,40 @@ export function paintModel(input: PaintInput, settings: Partial<TextureSettings>
   let ax = 0, bx = 0, cx = 0, u0 = 0, v0 = 0, u1 = 0, v1 = 0, u2 = 0, v2 = 0, face = 0, area = 0, first = -1, mixed = false;
   // what sampling a piece found
   let sColour = 0, sWrong = 0, sBig = false;
+  // the photos painted from (photo/project.ts), each reduced to the palette, and their votes
+  let layers: PhotoLayer[] | null = null, photoLabels: Uint8Array[] = [];
+  const votes = new Float64Array(k), corners = new Float64Array(9);
+  const samplePhotos = (o: number) => {
+    for (let q = 0; q < 3; q++) for (let e = 0; e < 3; e++) corners[q * 3 + e] = W[o + q * 3] * P[ax + e] + W[o + q * 3 + 1] * P[bx + e] + W[o + q * 3 + 2] * P[cx + e];
+    const A = corners.subarray(0, 3), B = corners.subarray(3, 6), Cc = corners.subarray(6, 9);
+    let nl = 1;
+    for (const l of layers!) if (l.weights[face] > 0) nl = Math.max(nl, latticeFor(pixelArea(l, A, B, Cc)));
+    const L = latticeOf(nl), cnt = L.length / 3;
+    votes.fill(0);
+    let total = 0;
+    // each photo that sees the point votes for its colour there, by how much it counts on this triangle
+    for (let pass = 0; pass < 2 && !(total > 0); pass++) {
+      for (let li = 0; li < layers!.length; li++) {
+        const l = layers![li], w = l.weights[face];
+        if (!(w > 0)) continue;
+        const lab = photoLabels[li];
+        for (let j = 0; j < cnt; j++) {
+          const wa = L[j * 3], wb = L[j * 3 + 1], wc = L[j * 3 + 2];
+          const x = wa * A[0] + wb * B[0] + wc * Cc[0], y = wa * A[1] + wb * B[1] + wc * Cc[1], z = wa * A[2] + wb * B[2] + wc * Cc[2];
+          // the second pass, for a piece no photo sees at all (hidden but in a triangle partly seen): where each photo has it
+          const t = pass === 0 ? seenAt(l, x, y, z) : pixelAt(l, x, y, z);
+          if (t < 0) continue;
+          votes[lab[t]] += w;
+          total += w;
+        }
+      }
+    }
+    let best = 0;
+    for (let i = 1; i < k; i++) if (votes[i] > votes[best]) best = i;
+    sColour = best; sWrong = total - votes[best] > total * 1e-9 ? 1 : 0; sBig = nl > 1;
+  };
   const sample = (o: number) => {
+    if (layers) { samplePhotos(o); return; }
     const pu0 = W[o] * u0 + W[o + 1] * u1 + W[o + 2] * u2, pv0 = W[o] * v0 + W[o + 1] * v1 + W[o + 2] * v2;
     const pu1 = W[o + 3] * u0 + W[o + 4] * u1 + W[o + 5] * u2, pv1 = W[o + 3] * v0 + W[o + 4] * v1 + W[o + 5] * v2;
     const pu2 = W[o + 6] * u0 + W[o + 7] * u1 + W[o + 8] * u2, pv2 = W[o + 6] * v0 + W[o + 7] * v1 + W[o + 8] * v2;
@@ -854,7 +938,11 @@ export function paintModel(input: PaintInput, settings: Partial<TextureSettings>
       for (const f of faces) { faceMaterial[f] = c; held[c] += faceArea(P, T, f); leaves++; }
       continue;
     }
-    index = null; tw = 1; th = 1;
+    index = null; tw = 1; th = 1; layers = null;
+    if (src.kind === 'photos') {
+      layers = src.layers;
+      photoLabels = layers.map((l) => reduce(l.picture, palette, s, undefined, lut));
+    }
     if (src.kind === 'texture') {
       const pic = shrink(src.picture);
       tw = pic.width; th = pic.height;
