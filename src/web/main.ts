@@ -59,6 +59,10 @@ import { showFormats } from './formats.ts';
 import { installPrintSmarts, type PrintSmarts } from './print-smarts.ts';
 import { mirror as mirrorOf, multiply, type Axis, type M3 } from '../core/orient.ts';
 import { mirrorModel } from '../core/mirror.ts';
+import { PhotoTool } from './photo-tool.ts';
+import { openGenerate } from './ai-generate.ts';
+import { changedFaces } from '../core/photo/paint.ts';
+import type { PictureKind } from '../core/ai/images.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -81,6 +85,63 @@ $('theme').onclick = () => setTheme(document.documentElement.dataset.theme !== '
 const stage = new Stage($('stage'));
 const jobs = new TextureJobs();
 const view = stage.renderer.domElement;
+// Paint from photos and Generate a picture (photo-tool.ts, ai-generate.ts), on the Textures tab
+const photoTool = new PhotoTool({
+  stage, jobs,
+  mesh: () => loaded?.model.mesh ?? null,
+  modelKey: () => {
+    if (!loaded) return '';
+    // the model's own vertices (a few of them), so posing or cleaning it counts as a change too
+    const P = loaded.model.mesh.positions, step = Math.max(3, Math.floor(P.length / 48 / 3) * 3);
+    let sum = 0;
+    for (let i = 0; i < P.length; i += step) sum += P[i] * (1 + (i % 7));
+    return `${loaded.id}:${loaded.version}:${loaded.model.mesh.triangles.length}:${sum.toFixed(3)}`;
+  },
+  palette: () => palette,
+  painted: () => !!paint && (paint.codes.size > 0 || paint.faceMaterial.some((m) => m !== 0)),
+  apply: (r, colours) => {
+    ensurePaint();
+    const p = paint!;
+    p.snapshot('Paint from photos');
+    const n = p.writeFaces(changedFaces(p, r));
+    // the photos' colours added to the palette come off again with the paint on undo
+    const same = colours.length === palette.length && colours.every((c, i) => c.every((v, d) => v === palette[i][d]));
+    if (!same) {
+      palette = colours.map((c) => [c[0], c[1], c[2]] as RGB);
+      names = palette.map((_, i) => names[i] ?? '');
+      p.usePalette(palette, names, true);
+      edited();
+    }
+    setLook('painted');
+    renderPalette();
+    updatePaintInfo();
+    updateHistory();
+    stage.render();
+    return n;
+  },
+  status: (t) => status(t),
+  progress: (t, f, stop) => progress(t, f, stop),
+  decode: (name, bytes) => jobs.decode(name, bytes),
+  generate: () => openGenerateDialog('front'),
+});
+function openGenerateDialog(kind: PictureKind) {
+  void openGenerate({
+    materials: () => loaded ? loaded.model.materials.map((m, i) => ({ index: i, name: m.name })) : [],
+    hasUvs: () => !!loaded?.model.uvs,
+    useAsTexture: async (i, name, bytes) => {
+      choosingFor = i;
+      await textureFromBytes(name, bytes);
+      setTab('textures');
+      if (!$<HTMLButtonElement>('prepare-texture').disabled) $('prepare-texture').click();
+    },
+    projectAsPhoto: async (name, bytes) => {
+      setTab('textures');
+      photoTool.show();
+      await photoTool.addBytes(name, bytes);
+    },
+    status,
+  }, kind);
+}
 // the paint's drawn triangles catch up once a frame, however many dabs came in it
 PaintView.deferSync = true;
 stage.beforeDraw = () => PaintView.flushAll();
@@ -647,6 +708,8 @@ async function paintFromTextures() {
   }
 }
 $('paint-textures').onclick = () => void paintFromTextures();
+$('photo-paint').onclick = () => photoTool.show();
+$('ai-generate').onclick = () => openGenerateDialog('texture');
 
 // ---------- making it watertight ----------
 // The Finish tab makes the original into a watertight model (finish.ts, in
@@ -1026,6 +1089,7 @@ function updateButtons() {
   const has = !!loaded;
   $<HTMLButtonElement>('prepare-texture').disabled = !has || !loaded!.use.some((u, i) => u === 'texture' && loaded!.pictures[i]);
   $<HTMLButtonElement>('paint-textures').disabled = !has || !anyPaintSource() || jobs.busy;
+  $<HTMLButtonElement>('photo-paint').disabled = !has;
   for (const id of ['export-3mf', 'export-stl', 'export-glb']) $<HTMLButtonElement>(id).disabled = !has;
   $<HTMLButtonElement>('finish-run').disabled = !has || jobs.busy;
   const pieces = !!cut.pieces;
@@ -1173,6 +1237,7 @@ function setTab(name: string) {
   for (const x of document.querySelectorAll<HTMLButtonElement>('.tabs button')) x.classList.toggle('active', x.dataset.tab === name);
   for (const t of ['model', 'pose', 'clean', 'finish', 'cut', 'textures', 'paint', 'print']) $(`tab-${t}`).classList.toggle('hidden', t !== name);
   if (name === 'finish') renderFinish();
+  if (name !== 'textures') photoTool.close();
   smarts?.setTab(name);
   cut.setActive(name === 'cut');
   poseTab.setActive(name === 'pose');
@@ -2564,6 +2629,8 @@ renderProject();
   get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, stage, jobs, cut, tools,
   sources, poseTab, cleanTab,
   get shown() { return shown; }, get project() { return project; }, library,
+  /** Paint from photos */
+  photoTool,
   /** the stamps kept as stamps, and the Measure tool */
   stamps, measurer,
   open: (src: FileSource) => openSource(src),
