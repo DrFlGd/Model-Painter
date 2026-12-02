@@ -1,6 +1,6 @@
 [package]
 name = "model-workshop"
-version = "0.14.2"
+version = "0.14.4"
 description = "Get 3D models ready to print: watertight, cut, painted for multi-colour printing"
 edition = "2021"
 rust-version = "1.77"
