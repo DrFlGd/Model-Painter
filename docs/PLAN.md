@@ -134,9 +134,9 @@ Parity with Gus Gus Goose and Print Factory:
   a project of its own, and the last 20 of those are kept.
 - Not kept in a project: the undo history.
 
-## 0.5 (in progress)
+## 0.5 (built)
 
-Paint tools (feat/paint-tools):
+Paint tools, the first piece of the improvement menu (Jerred, 2026-12-02):
 - One engine for tools that paint by place (core/paint-ops/field.ts): a field
   gives each point of the surface a colour or leaves it; `paintField` paints
   it like the brush, splitting triangles only where the field's edge crosses
