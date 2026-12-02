@@ -2,7 +2,8 @@
 // its textures; size and turn it for printing; make it watertight (with a
 // flat bottom or a base) keeping its paint; cut it into pieces with joints
 // (cut-tab.ts); paint it from its textures (Prepare texture) or by hand
-// (brush, fill, corners, text, picture stamps made with Prepare image); save
+// (brush, fill, corners, and text, picture, icon and emoji stamps kept as
+// stamps until baked: stamp-tool.ts, stamps-panel.ts; Measure); save
 // a painted 3MF, a 3MF split by colour, or an STL, of the whole model or of
 // each piece. The same page runs in a browser and in the desktop app.
 
@@ -40,6 +41,10 @@ import { downscale, type Raster } from '../vendor/trace.ts';
 import { isProjectName, readProject, writeProject, PROJECT_EXTENSION, PROJECT_VERSION, type Project, type ProjectModel } from '../core/project.ts';
 import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
 import { Library } from './library-view.ts';
+import { StampTool, type StampDraft } from './stamp-tool.ts';
+import { renderStampsPanel } from './stamps-panel.ts';
+import { MeasureTool } from './measure-tool.ts';
+import { readStamp, type StampKind, type StampLayer as RecordLayer } from '../core/stamps.ts';
 import { readInputs, writeInputs, type InputValues } from './inputs.ts';
 import { PaintTools } from './tools/paint-tools.ts';
 
@@ -582,6 +587,7 @@ async function paintFromTextures() {
     ensurePaint();
     // the paint before and its colours come back together on undo
     paint!.restore(r.faceMaterial, r.codes, true);
+    stamps.stackOf(paint)?.drop(); // the stamps go: the paint under them is the texture's now
     paint!.usePalette(palette, names, true);
     lastPaint = r;
     active = Math.min(active, palette.length - 1);
@@ -943,6 +949,8 @@ function renderPalette() {
   }));
   renderOutlineColours();
   tools.renderPalette();
+  renderBorderColours();
+  renderStamps();
   $<HTMLButtonElement>('palette-add').disabled = palette.length >= MAX_COLOURS;
   $<HTMLButtonElement>('palette-remove').disabled = palette.length <= 1;
 }
@@ -976,7 +984,7 @@ $('palette-remove').onclick = () => {
         for (let i = 0; i < map.length; i++) if (map[i] > gone) map[i]--;
         const colours = palette.filter((_, i) => i !== gone), left = palette.map((_, i) => names[i] ?? '').filter((_, i) => i !== gone);
         // the paint and the palette change in one step, so undo brings both back
-        if (paint) { paint.snapshot(); paint.remap(map); paint.usePalette(colours, left, true); }
+        if (paint) { paint.snapshot(); paint.remap(map); stamps.stackOf(paint)?.remap(map); paint.usePalette(colours, left, true); }
         palette = colours;
         names = left;
         edited();
@@ -1056,13 +1064,15 @@ function setTab(name: string) {
 for (const b of document.querySelectorAll<HTMLButtonElement>('.tabs button')) b.onclick = () => setTab(b.dataset.tab!);
 
 // ---------- paint tools ----------
-type Tool = 'brush' | 'bucket' | 'corners' | 'text' | 'image' | 'pick' | 'extra';
+type Tool = 'brush' | 'bucket' | 'corners' | 'text' | 'image' | 'pick' | 'extra' | 'measure';
 let tool: Tool = 'brush';
 function setTool(t: Tool) {
   tool = t;
   tools.mainTool(t);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button')) b.classList.toggle('active', b.dataset.tool === t);
-  for (const x of ['brush', 'bucket', 'corners', 'text', 'image', 'pick']) $(`tool-${x}`).classList.toggle('hidden', x !== t);
+  for (const x of ['brush', 'bucket', 'corners', 'text', 'image', 'pick', 'measure']) $(`tool-${x}`).classList.toggle('hidden', x !== t);
+  $('stamp-place').classList.toggle('hidden', t !== 'text' && t !== 'image');
+  if (t === 'measure') measurer.clear();
   if (t !== 'corners') clearCorners();
   if (t !== 'brush') paint?.showBrush(null, 0);
   if (t === 'text') void textShapeNow();
@@ -1213,6 +1223,7 @@ view.addEventListener('pointerdown', (e) => {
   if (e.button === 2 || e.button === 1 || (e.button === 0 && moving())) { orbiting = true; paint.showBrush(null, 0); return; }
   if (e.button !== 0) return;
   const [x, y] = local(e);
+  if (stamps.pointerDown(x, y)) { view.setPointerCapture(e.pointerId); return; }
   if (tool === 'brush') {
     view.setPointerCapture(e.pointerId);
     paint.snapshot();
@@ -1242,13 +1253,15 @@ view.addEventListener('pointerdown', (e) => {
     $<HTMLButtonElement>('corners-apply').disabled = corners.length < 3;
     $('corners-info').textContent = `${plural(corners.length, 'corner')}. ${corners.length < 3 ? 'At least three.' : 'Double-click or Fill inside to paint.'}`;
     drawOverlay();
-  } else if (tool === 'text') stampText(x, y);
+  } else if (tool === 'text') void stampText(x, y);
   else if (tool === 'image') stampImage(x, y);
+  else if (tool === 'measure') { measurer.click(x, y); drawOverlay(); }
 });
 
 view.addEventListener('pointermove', (e) => {
   if (tab !== 'paint') return;
   hover = local(e);
+  if (stamps.pointerMove(hover[0], hover[1])) return;
   if (stroke && paint) {
     const [x, y] = hover, [lx, ly] = stroke.last;
     const at = brushAt(x, y);
@@ -1261,7 +1274,7 @@ view.addEventListener('pointermove', (e) => {
   }
   updateHover();
 });
-const endStroke = () => { if (stroke) { stroke = null; updatePaintInfo(); updateHistory(); } orbiting = false; updateHover(); };
+const endStroke = () => { stamps.pointerUp(); if (stroke) { stroke = null; updatePaintInfo(); updateHistory(); } orbiting = false; updateHover(); };
 view.addEventListener('pointerup', endStroke);
 view.addEventListener('pointercancel', endStroke);
 view.addEventListener('pointerleave', () => { hover = null; paint?.showBrush(null, 0); drawOverlay(); stage.render(); });
@@ -1296,7 +1309,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'h' || e.key === 'H') { setMoveOn(!moveOn); return; }
   if (e.key === 'Escape' && moveOn) { setMoveOn(false); return; }
   if (tab !== 'paint') return;
-  const tools: Record<string, Tool> = { b: 'brush', g: 'bucket', l: 'corners', t: 'text', i: 'image', k: 'pick' };
+  if (stamps.key(e)) { e.preventDefault(); return; }
+  const tools: Record<string, Tool> = { b: 'brush', g: 'bucket', l: 'corners', t: 'text', i: 'image', k: 'pick', m: 'measure' };
   if (tools[e.key]) { setTool(tools[e.key]); return; }
   if (e.key === '[' || e.key === ']') {
     const r = $<HTMLInputElement>('brush');
@@ -1403,7 +1417,7 @@ function canvasLabels(ctx: CanvasRenderingContext2D, labels: Int16Array, colour:
 
 // ---------- text: laid out in a bundled font or one of the person's own (text-engine.ts, loaded when first used) ----------
 interface TextLayer { role: 'outline' | 'letters'; path: Path2D }
-interface TextShape { key: string; layers: TextLayer[]; cx: number; cy: number; empty: boolean; missing: string[]; turn: number }
+interface TextShape { key: string; layers: TextLayer[]; cx: number; cy: number; empty: boolean; missing: string[]; turn: number; letters: Contour[]; outline: Contour[] }
 let textFont = 'montserrat-700'; // the old default, bold sans
 let textEngine: Promise<typeof import('./text-engine.ts')> | null = null;
 const engine = () => (textEngine ??= import('./text-engine.ts').catch((err) => { textEngine = null; throw err; }));
@@ -1447,7 +1461,7 @@ function textShapeNow(): Promise<TextShape | null> {
     const layers: TextLayer[] = [];
     if (t.outline.length) layers.push({ role: 'outline', path: contoursPath(t.outline) });
     layers.push({ role: 'letters', path: contoursPath(t.letters) });
-    return { key, layers, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, empty: !t.letters.length, missing: t.missing, turn: t.turn };
+    return { key, layers, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, empty: !t.letters.length, missing: t.missing, turn: t.turn, letters: t.letters, outline: t.outline };
   }).then((shape) => {
     if (textBuilding?.key === key) { textShape = shape; textBuilding = null; showTextInfo(shape); drawOverlay(); }
     return shape;
@@ -1468,7 +1482,7 @@ function showTextInfo(t: TextShape) {
   const notes: string[] = [];
   if (t.missing.length) notes.push(`This font has no ${t.missing.join(' ')}; ${t.missing.length > 1 ? 'they are' : 'it is'} left out.`);
   if (t.turn > 360) notes.push('The text goes more than once round the circle: make the radius bigger or the letters smaller.');
-  $('text-info').textContent = notes.length ? notes.join(' ') : 'Move over the model to see where it goes, click to stamp it as seen from the camera. Letter height is the height of a capital.';
+  $('text-info').textContent = notes.length ? notes.join(' ') : 'Move over the model to see where it goes, click to place it. Letter height is the height of a capital.';
 }
 for (const id of ['text-align', 'text-curve', 'text-outline']) for (const b of $(id).querySelectorAll<HTMLButtonElement>('button')) b.addEventListener('click', () => {
   for (const o of $(id).querySelectorAll('button')) o.classList.toggle('active', o === b);
@@ -1519,18 +1533,7 @@ async function stampText(x: number, y: number) {
   if (!t) return;
   if (t.empty) { status(`This font has none of the letters in "${s.text.trim()}".`); return; }
   if (t !== textShape) return; // the settings changed while it was made
-  const f = faceAt(x, y);
-  if (f < 0) { status('Point at the model to stamp the text on it.'); return; }
-  const { ctx, w, h } = stampCanvas();
-  const labels = new Int16Array(w * h).fill(-1);
-  const ppm = pixelsPerMm(centroidPoint(f));
-  // the outline first, then the letters over it
-  for (const layer of t.layers) {
-    ctx.clearRect(0, 0, w, h);
-    placeText(ctx, x, y, ppm, (l) => { if (l === layer) { ctx.fillStyle = '#fff'; ctx.fill(l.path, 'nonzero'); } });
-    canvasLabels(ctx, labels, layer.role === 'outline' ? outlineColour() : active);
-  }
-  paintStamp(labels, `"${s.text.trim().replace(/\s*\n\s*/g, ' / ')}"`);
+  await stamps.place(x, y);
 }
 function applyCorners() {
   if (corners.length < 3) { status('Click at least three corners first.'); return; }
@@ -1568,40 +1571,22 @@ function drawOverlay() {
     ctx.strokeStyle = '#f2b84b'; ctx.lineWidth = 1.5; ctx.stroke();
     for (const [x, y] of corners) { ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = '#f2b84b'; ctx.fill(); }
   }
-  if (tool === 'text' && hover && textShape) {
-    const ppm = pixelsPerMm(centroidPoint(faceAt(hover[0], hover[1])));
-    placeText(ctx, hover[0], hover[1], ppm, (layer, scale) => {
-      if (layer.role === 'outline') {
-        ctx.globalAlpha = 0.6; ctx.fillStyle = hex(palette[outlineColour()]); ctx.fill(layer.path, 'nonzero'); ctx.globalAlpha = 1;
-        ctx.lineWidth = 1 / scale; ctx.strokeStyle = '#f2b84b'; ctx.stroke(layer.path);
-      } else {
-        ctx.fillStyle = 'rgba(242,184,75,0.25)'; ctx.fill(layer.path, 'nonzero');
-        ctx.lineWidth = 1.5 / scale; ctx.strokeStyle = '#f2b84b'; ctx.stroke(layer.path);
-      }
-    });
-  }
-  if (tool === 'image' && hover && stamp) {
-    const ppm = pixelsPerMm(centroidPoint(faceAt(hover[0], hover[1])));
-    ctx.save();
-    ctx.globalAlpha = 0.7;
-    placeStamp(ctx, hover[0], hover[1], ppm, (layer) => { ctx.fillStyle = hex(stamp?.single ? palette[active] : layer.color); ctx.fill(layer.path, layer.rule); });
-    ctx.restore();
-    placeStamp(ctx, hover[0], hover[1], ppm, (layer, scale) => { ctx.lineWidth = 1.2 / scale; ctx.strokeStyle = '#f2b84b'; ctx.stroke(layer.path); });
-  }
+  stamps.draw(ctx);
+  if (tool === 'measure') measurer.draw(ctx);
 }
 
 interface StampLayer { color: RGB; contours: Contour[]; rule: CanvasFillRule; path: Path2D }
-let stamp: { name: string; width: number; cx: number; cy: number; layers: StampLayer[]; single: boolean } | null = null;
+let stamp: { name: string; width: number; cx: number; cy: number; layers: StampLayer[]; single: boolean; kind: StampKind } | null = null;
 let stampIcon = '';
 let stampRaster: Raster | null = null;
 let stampSettings: Partial<ImageSettings> = {};
 
-function setStamp(name: string, layers: Omit<StampLayer, 'path'>[], single = false) {
+function setStamp(name: string, layers: Omit<StampLayer, 'path'>[], single = false, kind: StampKind = single ? 'icon' : 'picture') {
   const all = layers.flatMap((l) => l.contours);
   if (!all.length) throw new Error('nothing is left to stamp');
   const b = contourBounds(all);
   stamp = {
-    name, width: Math.max(1e-6, b.maxX - b.minX), cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, single,
+    kind, name, width: Math.max(1e-6, b.maxX - b.minX), cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, single,
     layers: layers.map((l) => ({ ...l, path: contoursPath(l.contours) })),
   };
   if (!single) stampIcon = '';
@@ -1642,20 +1627,7 @@ function paletteIndexOf(c: RGB, colours: RGB[]): number {
 }
 function stampImage(x: number, y: number) {
   if (!stamp) { status('Choose a picture first.'); return; }
-  const f = faceAt(x, y);
-  if (f < 0) { status('Point at the model to stamp the picture on it.'); return; }
-  const one = stamp.single || $<HTMLInputElement>('stamp-one').checked;
-  const next = palette.slice();
-  const colours = stamp.layers.map((l) => (one ? active : paletteIndexOf(l.color, next)));
-  const { ctx, w, h } = stampCanvas();
-  const labels = new Int16Array(w * h).fill(-1);
-  const ppm = pixelsPerMm(centroidPoint(f));
-  stamp.layers.forEach((layer, i) => {
-    ctx.clearRect(0, 0, stage.width, stage.height);
-    placeStamp(ctx, x, y, ppm, (l) => { if (l === layer) { ctx.fillStyle = '#fff'; ctx.fill(l.path, l.rule); } });
-    canvasLabels(ctx, labels, colours[i]);
-  });
-  paintStamp(labels, stamp.name, next.length > palette.length ? next : undefined);
+  void stamps.place(x, y);
 }
 function cssColour(s: string): RGB {
   const g = document.createElement('canvas').getContext('2d')!;
@@ -1714,8 +1686,119 @@ $('stamp-adjust').onclick = async () => {
   const prepared = await prepareImage(stampRaster, stamp.name, stampSettings, { title: 'Prepare image', maxColors: MAX_COLOURS });
   if (!prepared) return;
   stampSettings = prepared.settings;
-  setStamp(stamp.name, prepared.regions.map((r) => ({ color: r.color, contours: r.contours, rule: 'evenodd' as CanvasFillRule })));
+  setStamp(stamp.name, prepared.regions.map((r) => ({ color: r.color, contours: r.contours, rule: 'evenodd' as CanvasFillRule })), false, stamp.kind);
 };
+$('stamp-emoji').onclick = async () => {
+  try {
+    const { pickEmoji, emojiRaster } = await import('./emoji-picker.ts');
+    const pick = await pickEmoji();
+    if (!pick) return;
+    if (pick.style === 'outline') {
+      const icons = await import('./symbol-picker.ts');
+      const shapes = await icons.symbolShapes(pick.id, 24);
+      if (!shapes.length) throw new Error('it has no shapes');
+      stampRaster = null; stampSettings = {};
+      setStamp(`The ${pick.name} emoji`, shapes.map((sh) => ({ color: palette[active], contours: sh.contours, rule: sh.fillRule })), true, 'emoji');
+      status(`The ${pick.name} emoji is ready: click the model to paint it in colour ${active + 1}.`);
+      return;
+    }
+    status(`Drawing the ${pick.name} emoji…`);
+    const raster = await emojiRaster(pick.svg, 512);
+    const prepared = await prepareImage(raster, pick.name, stampSettings, { title: 'Prepare image', maxColors: MAX_COLOURS });
+    if (!prepared) { status(`The ${pick.name} emoji was not used.`); return; }
+    stampRaster = raster; stampSettings = prepared.settings;
+    setStamp(`The ${pick.name} emoji`, prepared.regions.map((r) => ({ color: r.color, contours: r.contours, rule: 'evenodd' as CanvasFillRule })), false, 'emoji');
+    status(`The ${pick.name} emoji is ready: click the model to paint it.`);
+  } catch (err) {
+    status(`The emoji couldn't be loaded: ${errorText(err)}`);
+  }
+};
+
+// ---------- stamps kept as stamps (stamp-tool.ts, stamps-panel.ts) and the Measure tool ----------
+let textLayers: { key: string; layers: RecordLayer[]; width: number } | null = null;
+let imageLayers: { key: string; of: object; layers: RecordLayer[]; palette?: RGB[] } | null = null;
+/** The stamp the text or picture tool would place now: its layers in palette colours. */
+function stampDraft(): StampDraft | null {
+  if (tool === 'text') {
+    const t = textShape;
+    if (!t || t.empty) return null;
+    const key = `${t.key}|${outlineColour()}|${active}`;
+    if (textLayers?.key !== key) {
+      const layers: RecordLayer[] = [];
+      if (t.outline.length) layers.push({ contours: t.outline, rule: 'nonzero', colour: outlineColour() });
+      layers.push({ contours: t.letters, rule: 'nonzero', colour: active });
+      const b = contourBounds([...t.letters, ...t.outline]);
+      textLayers = { key, layers, width: Math.max(0.1, b.maxX - b.minX) };
+    }
+    const text = $<HTMLTextAreaElement>('text-value').value.trim().replace(/\s*\n\s*/g, ' / ');
+    return { name: `"${text}"`, kind: 'text', layers: textLayers.layers, width: textLayers.width, angle: Number($<HTMLInputElement>('text-angle-num').value) || 0 };
+  }
+  if (tool === 'image' && stamp) {
+    const one = stamp.single || $<HTMLInputElement>('stamp-one').checked;
+    const key = `${one}|${active}|${JSON.stringify(palette)}`;
+    if (imageLayers?.of !== stamp || imageLayers.key !== key) {
+      const next = palette.slice();
+      const layers = stamp.layers.map((l): RecordLayer => ({ contours: l.contours, rule: l.rule === 'evenodd' ? 'evenodd' : 'nonzero', colour: one ? active : paletteIndexOf(l.color, next) }));
+      imageLayers = { key, of: stamp, layers, palette: next.length > palette.length ? next : undefined };
+    }
+    const width = Number($<HTMLInputElement>('stamp-width-num').value) || num('stamp-width');
+    return { name: stamp.name, kind: stamp.kind, layers: imageLayers.layers, width, angle: Number($<HTMLInputElement>('stamp-angle-num').value) || 0, palette: imageLayers.palette };
+  }
+  return null;
+}
+const stamps = new StampTool({
+  stage,
+  paint: () => paint,
+  picker: () => picker,
+  palette: () => palette,
+  status,
+  draft: stampDraft,
+  placing: () => tab === 'paint' && (tool === 'text' || tool === 'image'),
+  hover: () => hover,
+  changed: () => { updatePaintInfo(); updateHistory(); },
+  usePalette: (colours) => {
+    while (names.length < colours.length) names.push('');
+    palette = colours.slice();
+    paint?.usePalette(palette, names, true);
+    renderPalette();
+  },
+  redraw: () => { drawOverlay(); stage.render(); },
+});
+function renderStamps() {
+  renderStampsPanel($('stamps-panel'), stamps, {
+    palette: () => palette,
+    status,
+    useStampTool: (r) => { if (tool !== 'text' && tool !== 'image') setTool(r.kind === 'text' ? 'text' : 'image'); },
+    changed: () => { renderStamps(); updatePaintInfo(); updateHistory(); drawOverlay(); stage.render(); },
+  });
+}
+stamps.onList = renderStamps;
+function renderBorderColours() {
+  const sel = $<HTMLSelectElement>('stamp-border-colour');
+  const keep = Number(sel.value);
+  sel.replaceChildren(...palette.map((c, i) => h('option', { value: String(i), title: hex(c).toUpperCase() }, `Colour ${i + 1}`)));
+  sel.value = String(Number.isInteger(keep) && keep >= 0 && keep < palette.length && sel.dataset.set ? keep : palette.length > 1 && active === 0 ? 1 : 0);
+  $('stamp-border-swatch').style.background = hex(palette[Number(sel.value)] ?? palette[0]);
+}
+$('stamp-border-colour').addEventListener('change', () => { $('stamp-border-colour').dataset.set = '1'; renderBorderColours(); drawOverlay(); });
+$('stamp-border').addEventListener('change', () => { $('stamp-border-rows').classList.toggle('hidden', !$<HTMLInputElement>('stamp-border').checked); drawOverlay(); });
+pair('stamp-border-width', 'stamp-border-width-num', () => drawOverlay());
+pair('stamp-border-round', 'stamp-border-round-num', () => drawOverlay());
+for (const b of $('stamp-mode').querySelectorAll<HTMLButtonElement>('button')) b.addEventListener('click', () => {
+  for (const o of $('stamp-mode').querySelectorAll('button')) o.classList.toggle('active', o === b);
+  drawOverlay();
+});
+// Shift + wheel and Alt + wheel over the chosen stamp size and turn it, before the view would zoom
+$('stage').addEventListener('wheel', (e) => {
+  if (tab !== 'paint') return;
+  const [x, y] = local(e);
+  if (stamps.wheel(e, x, y)) { e.preventDefault(); e.stopPropagation(); }
+}, { capture: true, passive: false });
+const measurer = new MeasureTool(stage, () => paint, () => picker, (text) => { $('measure-info').textContent = text; status(text); });
+$('measure-clear').onclick = () => { measurer.clear(); drawOverlay(); };
+// the chosen stamp's handles and the measurement follow the view as it turns
+stage.onFrame = () => { if (tab === 'paint' && (stamps.selected || tool === 'measure')) drawOverlay(); };
+
 
 // ---------- saving ----------
 function exportName(): string {
@@ -1877,6 +1960,8 @@ interface PageState {
   paintResult: string;
   /** the picture stamp is one colour (an icon), painted in the highlighted colour */
   stampSingle?: boolean;
+  /** what the picture stamp is: a picture, an icon or an emoji */
+  stampKind?: StampKind;
   /** the text tool's font and its button choices (alignment, curve, outline) */
   text?: { font: string; label: string; align: string; curve: string; outline: string };
 }
@@ -1900,6 +1985,7 @@ function pageState(): PageState {
     camera: { position: stage.camera.position.toArray(), target: stage.controls.target.toArray() },
     paintResult: $('paint-result').textContent ?? '',
     stampSingle: stamp?.single ?? false,
+    stampKind: stamp?.kind,
     text: { font: textFont, label: $('text-font').textContent ?? '', align: segmentValue('text-align', 'align'), curve: segmentValue('text-curve', 'curve'), outline: segmentValue('text-outline', 'outline') },
   };
 }
@@ -1913,6 +1999,7 @@ function slotProject(s: Slot): ProjectModel {
     turn: l.turn.slice(), scale: l.scale, use: l.use.slice(),
     paint: s.paint ? { faceMaterial: s.paint.faceMaterial.slice(), codes: new Map(s.paint.codes) } : null,
     palette: s.palette.map((c) => c.slice() as RGB), names: s.palette.map((_, i) => s.names[i] ?? ''), look: s.look,
+    ...(() => { const st = stamps.stackOf(s.paint); return st && st.records.length ? { stamps: { records: st.records.slice(), under: st.under } } : {}; })(),
   };
 }
 
@@ -2073,6 +2160,10 @@ async function slotOf(pm: ProjectModel, at: number, span: number): Promise<Slot>
   if (pm.paint) {
     p = new PaintView(l.model.mesh, colours, named);
     p.restore(pm.paint.faceMaterial, pm.paint.codes);
+    if (pm.stamps?.records.length) {
+      const view = p;
+      stamps.stackOf(view)!.restore(pm.stamps.records.map((r) => readStamp(r, view.count)).filter((r) => !!r), pm.stamps.under);
+    }
     p.onChange = onPaintChange;
     pick = new Picker(stage.renderer, p);
   }
@@ -2136,7 +2227,7 @@ async function openProject(p: Project) {
     const raster = p.images.stamp;
     stampRaster = raster ? { width: raster.width, height: raster.height, data: new Uint8ClampedArray(raster.data) } : null;
     stampSettings = page.stampSettings ?? {};
-    try { setStamp(page.stamp.name, page.stamp.layers, !!page.stampSingle); } catch { stamp = null; }
+    try { setStamp(page.stamp.name, page.stamp.layers, !!page.stampSingle, page.stampKind ?? (page.stampSingle ? 'icon' : 'picture')); } catch { stamp = null; }
   }
   if (page.text) {
     if (page.text.font) { textFont = page.text.font; textShape = null; if (page.text.label) $('text-font').textContent = page.text.label; }
@@ -2210,6 +2301,8 @@ renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
   get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, stage, jobs, cut, tools,
   get shown() { return shown; }, get project() { return project; }, library,
+  /** the stamps kept as stamps, and the Measure tool */
+  stamps, measurer,
   open: (src: FileSource) => openSource(src),
   /** the project file of the work open */
   projectFile: () => projectBytes(null),

@@ -5,7 +5,9 @@
 // into pieces with joints on the Cut tab and each piece saved, and the hand
 // tools on a cube (and the extra ones: symmetry, protected colours, tips,
 // line, shape, band, height and slope, pattern, parts, clean-up, replace and
-// sort), with text in a bundled font and an icon stamped on it,
+// sort), with text in a bundled font and an icon stamped on it, stamps kept
+// as stamps (wrapped, with a border, dragged, changed in the Stamps panel,
+// baked), Noto emoji in colour and in one colour, the Measure tool,
 // the views, and the Save choices (baked paint, every piece in one file); the
 // work saved as a project file and to the library, and opened again as it
 // was, after a reload too. Run with `npm run smoke` (it builds first); it
@@ -181,7 +183,7 @@ const ply = ['ply', 'format ascii 1.0', 'element vertex 8', 'property float x', 
 writeFileSync(join(out, 'cube.ply'), ply);
 
 // ---------- a static server for dist ----------
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html', '.json': 'application/json', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const server = createServer((req, res) => {
   const path = join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
   const file = existsSync(path) && !path.endsWith('/') ? path : join(root, 'index.html');
@@ -420,7 +422,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await download.saveAs(file);
   const parts = unzip(readFileSync(file));
   const head = JSON.parse(parts.get('project.json').toString());
-  check(head.format === 'model-painter-project' && head.version === 1 && parts.has('finished/codes.bin') && parts.has('pieces/0/positions.f32') && [...parts.keys()].some((k) => k.startsWith('textures/')),
+  check(head.format === 'model-painter-project' && head.version === 2 && parts.has('finished/codes.bin') && parts.has('pieces/0/positions.f32') && [...parts.keys()].some((k) => k.startsWith('textures/')),
     `the project file keeps both models, the pieces and the texture: ${[...parts.keys()].length} files`);
   await open(['cube.ply']);
   // work never saved, changed, is autosaved into a project of its own
@@ -848,6 +850,160 @@ await page.dispatchEvent('#brush-num', 'change');
   check(b1[1] - b0[1] > 60 && b1[1] - b0[1] < 225 && p1 === p0, `the heart painted in colour 2, the palette unchanged: ${await statusText()} (${(b1[1] - b0[1]).toFixed(1)} mm², ${p0} → ${p1} colours)`);
   await undo();
   await page.screenshot({ path: join(out, 'text-and-icon.png') });
+}
+
+// stamps kept as stamps: the heart wrapped round the cube with a border, moved by dragging it, sized, recoloured and
+// hidden in the Stamps panel, then baked; a colour emoji through Prepare image and a one-colour one; and the Measure tool
+{
+  const areas = () => page.evaluate(() => Array.from(window.modelPainter.paint.colourAreas()).map((a) => Math.round(a * 10) / 10));
+  const stamped = (what) => page.waitForFunction((w) => new RegExp(`${w}: \\d+ triangles? painted`).test(document.getElementById('status').textContent), what, { timeout: 30000 });
+  const again = (what) => page.waitForFunction((w) => new RegExp(`${w}: \\d+ triangles? painted again`).test(document.getElementById('status').textContent), what, { timeout: 30000 });
+  const records = () => page.evaluate(() => (window.modelPainter.stamps.stack?.records ?? []).map((r) => ({
+    name: r.name, kind: r.kind, mode: r.mode, width: r.width, at: r.at.face + ':' + r.at.weights.map((w) => w.toFixed(3)).join(','),
+    border: r.border ? { width: r.border.width, colour: r.border.colour, contours: r.border.contours.length } : null, hidden: !!r.hidden, colours: r.layers.map((l) => l.colour),
+  })));
+  const near = (a, b, k) => Math.abs(a - b) <= k * Math.max(Math.abs(a), Math.abs(b));
+  const blur = () => page.evaluate(() => document.activeElement?.blur());
+
+  // on a cube all in colour 4, so that each colour's area shows what the stamps paint
+  const start = { paint: await paintState(), palette: await page.evaluate(() => window.modelPainter.palette.length) };
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await fillMode('part');
+  await page.keyboard.press('4');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  await page.click('#paint-tools button[data-tool="image"]');
+  check(await page.isVisible('#stamp-place'), 'the picture tool shows how the stamp is laid on');
+  await page.click('#stamp-mode button[data-mode="wrap"]');
+  await page.check('#stamp-border');
+  check(await page.isVisible('#stamp-border-rows'), 'Border shows its width, rounding and colour');
+  await page.fill('#stamp-border-width-num', '2');
+  await page.dispatchEvent('#stamp-border-width-num', 'input');
+  await blur();
+  await page.keyboard.press('2');
+  const c0 = await areas();
+  const bc = 0;
+  check(c0[3] > 9000 && c0[0] + c0[1] + c0[2] === 0, `the cube painted in colour 4: ${c0.join(', ')} mm²`);
+  await page.selectOption('#stamp-border-colour', String(bc));
+  await blur();
+  await page.mouse.click(...mid);
+  await stamped('The heart icon');
+  const c1 = await areas();
+  const [r1] = await records();
+  check(r1 && r1.mode === 'wrap' && r1.kind === 'icon' && r1.border?.width === 2 && r1.border.colour === bc && r1.border.contours > 0,
+    `the heart is kept as a wrapped stamp with a border: ${JSON.stringify(r1)}`);
+  // wrapped, the 15 mm heart keeps its size on the face (about 60 % of its square); its 2 mm border shows round it
+  check(c1[1] - c0[1] > 60 && c1[1] - c0[1] < 225 && c1[bc] - c0[bc] > 20, `wrapped with a border: heart ${(c1[1] - c0[1]).toFixed(1)} mm², border in colour ${bc + 1} ${(c1[bc] - c0[bc]).toFixed(1)} mm²`);
+  check((await page.locator('#stamps-list .stamp-row').count()) === 1 && /heart/.test(await page.textContent('#stamps-list')), `the Stamps panel lists it: ${await page.textContent('#stamps-list')}`);
+  await page.screenshot({ path: join(out, 'wrapped.png') });
+
+  // drag it across the face
+  await page.mouse.move(...mid);
+  await page.mouse.down();
+  await page.mouse.move(mid[0] + 25, mid[1] + 10, { steps: 4 });
+  await page.mouse.move(mid[0] + 50, mid[1] + 20, { steps: 4 });
+  await page.mouse.up();
+  await again('The heart icon moved');
+  const [r2] = await records();
+  const c2 = await areas();
+  check(r2.at !== r1.at && near(c2[1] - c0[1], c1[1] - c0[1], 0.2), `dragging it moves it, the same size: ${await statusText()} (${r1.at} → ${r2.at}, ${(c2[1] - c0[1]).toFixed(1)} mm²)`);
+
+  // the panel: a new width, another colour, hidden, and undo
+  await page.fill('#stamp-edit-width', '20');
+  await page.dispatchEvent('#stamp-edit-width', 'change');
+  await again('The heart icon now 20 mm wide');
+  const c3 = await areas();
+  check((await records())[0].width === 20 && c3[1] - c0[1] > (c2[1] - c0[1]) * 1.4, `20 mm wide in the panel: ${(c3[1] - c0[1]).toFixed(1)} mm²`);
+  const rc = 2;
+  await page.selectOption('#stamps-panel .stamp-edit select[aria-label="Colour of layer 1"]', String(rc));
+  await again('The heart icon recoloured');
+  const c4 = await areas();
+  check(near(c4[1], c0[1], 0.02) && c4[rc] - c3[rc] > 60, `recoloured to colour ${rc + 1}: colour 2 ${c4[1]} mm², colour ${rc + 1} ${c3[rc]} → ${c4[rc]} mm²`);
+  await page.click('#stamps-list button[data-act="hide"]');
+  await again('The heart icon hidden');
+  check(JSON.stringify(await areas()) === JSON.stringify(c0), 'hiding it shows the paint under it');
+  await blur();
+  await undo();
+  check(JSON.stringify(await areas()) === JSON.stringify(c4) && !(await records())[0].hidden, 'undo shows it again');
+  await undo();
+  check(JSON.stringify(await areas()) === JSON.stringify(c3), 'and undo again gives it its colour back');
+
+  // bake: the paint stays, the stamps go
+  await page.click('#stamps-bake');
+  await page.waitForTimeout(150);
+  check((await records()).length === 0 && JSON.stringify(await areas()) === JSON.stringify(c3) && (await page.locator('#stamps-list').count()) === 0, `Bake keeps the paint and lets the stamps go: ${await statusText()}`);
+  await blur();
+  await undo();
+  check((await records()).length === 1 && JSON.stringify(await areas()) === JSON.stringify(c3), 'undo keeps it as a stamp again');
+  await undo(); await undo(); await undo();
+  check((await records()).length === 0 && JSON.stringify(await areas()) === JSON.stringify(c0), 'and undo takes it off');
+  await page.uncheck('#stamp-border');
+  await page.click('#stamp-mode button[data-mode="projection"]');
+
+  // a colour emoji: drawn, then Prepare image picks its colours
+  await page.click('#stamp-emoji');
+  await page.waitForSelector('dialog .emoji-cell', { timeout: 15000 });
+  await page.click('dialog [data-style="colour"]');
+  await page.fill('dialog .font-search', 'grinning face');
+  await page.waitForSelector('dialog .emoji-cell[data-id="noto-color:1f600"] img', { timeout: 15000 });
+  await page.click('dialog .emoji-cell[data-id="noto-color:1f600"]');
+  await page.waitForSelector('#prep-use', { timeout: 15000 });
+  await page.waitForTimeout(500);
+  await page.click('#prep-use');
+  await page.waitForFunction(() => /grinning face emoji is ready/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  await page.fill('#stamp-width-num', '15');
+  await page.dispatchEvent('#stamp-width-num', 'input');
+  const e0 = await areas();
+  const pal0 = await page.evaluate(() => window.modelPainter.palette.length);
+  await page.mouse.click(...mid);
+  await stamped('The grinning face emoji');
+  const e1 = await areas();
+  const changedColours = e1.map((a, i) => a - (e0[i] ?? 0)).filter((d) => Math.abs(d) > 1).length;
+  const [em] = await records();
+  check(em?.kind === 'emoji' && em.colours.length > 1 && changedColours > 1,
+    `a colour emoji is stamped in its colours: ${await statusText()} (${em?.colours.length} layers, palette ${pal0} → ${await page.evaluate(() => window.modelPainter.palette.length)})`);
+  await page.screenshot({ path: join(out, 'emoji.png') });
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(150);
+  check((await records()).length === 0, `Delete removes the chosen stamp: ${await statusText()}`);
+
+  // a one-colour emoji is stamped like an icon
+  await page.click('#stamp-emoji');
+  await page.waitForSelector('dialog .emoji-cell', { timeout: 15000 });
+  await page.click('dialog [data-style="outline"]');
+  await page.fill('dialog .font-search', 'grinning face');
+  await page.waitForSelector('dialog .emoji-cell[data-id="noto:1f600"] svg', { timeout: 15000 });
+  await page.click('dialog .emoji-cell[data-id="noto:1f600"]');
+  await page.waitForFunction(() => /grinning face emoji is ready/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  await page.keyboard.press('2');
+  const o0 = await areas();
+  await page.mouse.click(...mid);
+  await stamped('The grinning face emoji');
+  const o1 = await areas();
+  const [ol] = await records();
+  check(ol?.kind === 'emoji' && ol.colours.every((c) => c === 1) && o1[1] - o0[1] > 20, `a one-colour emoji is stamped in colour 2: ${(o1[1] - o0[1]).toFixed(1)} mm²`);
+  await page.keyboard.press('Escape');
+  await undo();
+  check((await records()).length === 0, 'undo takes it off');
+
+  // the Measure tool: two points across the front face
+  await page.click('#paint-tools button[data-tool="measure"]');
+  const before = await paintState();
+  await page.mouse.click(mid[0] - 40, mid[1]);
+  await page.mouse.click(mid[0] + 40, mid[1] + 15);
+  await page.waitForTimeout(100);
+  const m = await page.evaluate(() => window.modelPainter.measurer.measurement);
+  const info = await page.textContent('#measure-info');
+  check(m && m.straight > 1 && m.straight < 70 && m.surface !== null && m.surface >= m.straight - 1e-6 && m.surface < m.straight * 1.6 && /Straight: .* mm/.test(info),
+    `Measure gives the distance straight and over the surface: ${info}`);
+  check(JSON.stringify(await paintState()) === JSON.stringify(before), 'measuring paints nothing');
+  await page.screenshot({ path: join(out, 'measure.png') });
+  await page.click('#measure-clear');
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  // undo the emoji's removal, the emoji (and the colours it brought) and the colour 4 all over
+  await undo(); await undo(); await undo();
+  const end = { paint: await paintState(), palette: await page.evaluate(() => window.modelPainter.palette.length) };
+  check(JSON.stringify(end) === JSON.stringify(start), `undo goes back to the cube as it was, with ${end.palette} colours`);
 }
 
 // the library: Ctrl+S names the work and keeps it; saving again keeps the save before; it opens again from the Library,

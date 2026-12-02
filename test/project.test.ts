@@ -170,6 +170,45 @@ test('a project from a later version, or something else, is refused', async () =
   await assert.rejects(readProject(join(other.finish())), /no project.json/);
 });
 
+test('stamps not yet baked come back with the paint under them; a version 1 file still opens', async () => {
+  const { StampStack, makeStamp } = await import('../src/core/stamps.ts');
+  const p = await project();
+  const paint = new PaintModel(p.original.model.mesh);
+  paint.restore(p.original.paint!.faceMaterial, p.original.paint!.codes);
+  const stack = new StampStack(paint);
+  const square = [-5, -5, 5, -5, 5, 5, -5, 5];
+  // on the cube's top (z = 10)
+  const top = Array.from({ length: paint.count }, (_, f) => f).find((f) => paint.faceNormals[f * 3 + 2] > 0.9)!;
+  stack.add(makeStamp(paint, { name: 'Square', kind: 'icon', layers: [{ contours: [square], rule: 'nonzero', colour: 3 }], width: 8, angle: 15, mode: 'wrap', face: top, weights: [1 / 3, 1 / 3, 1 / 3], up: [0, 1, 0] }));
+  stack.records[0] = { ...stack.records[0], relief: [-0.4] };
+  p.original = { ...p.original, paint: { faceMaterial: paint.faceMaterial, codes: paint.codes }, stamps: { records: stack.records, under: stack.under } };
+  const q = await readProject(join(await writeProject(p)));
+  assert.equal(q.version, PROJECT_VERSION);
+  assert.deepEqual(q.original.stamps!.records, JSON.parse(JSON.stringify(stack.records)));
+  assert.deepEqual([...q.original.stamps!.under].sort((a, b) => a[0] - b[0]), [...stack.under].sort((a, b) => a[0] - b[0]));
+  assert.equal(q.finished!.stamps, undefined);
+  // the stamps go on where they left off: hidden, the paint under them shows
+  const again = new PaintModel(q.original.model.mesh);
+  again.restore(q.original.paint!.faceMaterial, q.original.paint!.codes);
+  const s2 = new StampStack(again);
+  s2.restore(q.original.stamps!.records, q.original.stamps!.under);
+  s2.update({ ...s2.records[0], hidden: true });
+  const was = painted(await cube());
+  assert.deepEqual([...again.codes].sort(), [...was.codes].sort(), 'hiding the stamp gives back the paint under it');
+  assert.deepEqual(again.faceMaterial, was.faceMaterial);
+  // a file of version 1 (no stamps) reads as before
+  const files = await unzip(join(await writeProject({ ...p, original: { ...p.original, stamps: undefined } })));
+  const head = JSON.parse(new TextDecoder().decode(files.get('project.json')));
+  const { ZipWriter } = await import('../src/core/zip-write.ts');
+  const z = new ZipWriter();
+  for (const [name, bytes] of files) if (name !== 'project.json') await z.add(name, [bytes]);
+  await z.add('project.json', [JSON.stringify({ ...head, version: 1 })]);
+  const old = await readProject(join(z.finish()));
+  assert.equal(old.version, 1);
+  assert.equal(old.original.stamps, undefined);
+  assert.deepEqual(old.original.paint!.codes, p.original.paint!.codes);
+});
+
 const meta = (over: Partial<ProjectMeta> = {}): ProjectMeta => ({
   version: 1, id: 'a-1', name: 'Dragon', description: 'red and gold', tags: ['fantasy', 'Big'], sourceName: 'dragon.fbx',
   created: 1, updated: 100, auto: false, named: true, triangles: 10, colours: ['#ff0000'], watertight: false, pieces: 0, size: 5,
