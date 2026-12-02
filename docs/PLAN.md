@@ -1,4 +1,6 @@
-# Model Painter plan
+# Model Workshop plan
+
+Called Model Painter until 0.9.0.
 
 ## 0.1 (built)
 
@@ -320,11 +322,32 @@ Print smarts:
 - Open in slicer (src-tauri/src/slicers.rs, web/slicer.ts): Bambu Studio,
   OrcaSlicer and PrusaSlicer found in their install folders, the Windows
   registry (App Paths, Uninstall) or PATH, or picked by hand once; the 3MF
-  written to `%TEMP%\Model Painter` and opened. A browser explains instead.
+  written to `%TEMP%\Model Workshop` and opened. A browser explains instead.
 - Not yet tried on a real Windows install: the registry and default-path
   detection, opening the slicers and reading their presets (the Rust is
   checked for the Windows target only). Whether the slicers keep a plate's
   positions on their own beds is not checked.
+
+## 0.9 (built)
+
+- Renamed Model Workshop (Jerred, 2026-12-02): productName, window, header,
+  installer and download names, the crate (model-workshop) and npm package,
+  the library folder ("Model Workshop Library"). Kept: the identifier
+  com.drflgd.modelpainter (WebView data, app data folder), the repository
+  name, .mpaint and its format id, the recipe format id, the 3MF
+  ModelPainter:Palette key, storage keys and window.modelPainter.
+- The move: the NSIS pre-install hook (src-tauri/installer-hooks.nsh)
+  renames the old install's library into the new install folder and runs
+  the old uninstaller silently (it deletes only its own files and keeps app
+  data when silent). library.rs moves a library under the old name from
+  beside the app, a "Model Painter" folder next to it, its parent or the app
+  data folder, else uses it where it is.
+- docs/INTERCHANGE.md, version 1 of the file formats (agreed with Dark STL's
+  Export for Model Workshop): GLB, metres, Y up; normalTexture in glTF's
+  convention; height and detail normals under material
+  extras.modelWorkshop; skins, rest pose and animations; the outputs.
+  Shipped as a Tauri resource and in the portable zip, and in the app under
+  Formats (imported raw). asset.extras.modelWorkshop.printSize is read.
 
 ## Next
 
@@ -332,7 +355,7 @@ Print smarts:
   protected colours for stamps kept as stamps (today they apply to the brush,
   fill, corners, line, shape, band and pattern).
 
-- Dark STL retires its Finish, Cut and Paint tabs now that Model Painter has
+- Dark STL retires its Finish, Cut and Paint tabs now that Model Workshop has
   them (Jerred, 2026-11-09).
 
 - Library: move the library folder (Gus Gus Goose's Settings), duplicate a

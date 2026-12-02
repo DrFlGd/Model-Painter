@@ -1,6 +1,6 @@
 // Where the library of saved projects is kept (core/library.ts says what is
 // in it). In the desktop app each project is a folder of plain files in a
-// "Model Painter Library" folder beside the app (or in its app data folder
+// "Model Workshop Library" folder beside the app (or in its app data folder
 // when the app's folder cannot be written), read and written by the Rust
 // side (src-tauri/src/library.rs), so it can be backed up or copied by hand.
 // In a browser the same files go into IndexedDB: kept per browser, and lost

@@ -163,8 +163,8 @@ test('a project from a later version, or something else, is refused', async () =
   const { ZipWriter } = await import('../src/core/zip-write.ts');
   const z = new ZipWriter();
   await z.add('project.json', [JSON.stringify({ ...head, version: PROJECT_VERSION + 1 })]);
-  await assert.rejects(readProject(join(z.finish())), /newer Model Painter/);
-  await assert.rejects(readProject(new Uint8Array([1, 2, 3])), /not a Model Painter project/);
+  await assert.rejects(readProject(join(z.finish())), /newer Model Workshop/);
+  await assert.rejects(readProject(new Uint8Array([1, 2, 3])), /not a Model Workshop project/);
   const other = new ZipWriter();
   await other.add('3D/3dmodel.model', ['<model/>']);
   await assert.rejects(readProject(join(other.finish())), /no project.json/);

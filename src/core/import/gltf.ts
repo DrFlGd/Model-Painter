@@ -214,7 +214,10 @@ export async function importGltf(src: FileSource): Promise<ImportedModel> {
   }
   if (skipped) notes.push(`${skipped} parts that aren't triangles (or are compressed) were left out.`);
   builder.notes.push(...notes);
-  return builder.build(stem(src.name), isGlb(bytes) ? 'glTF (GLB)' : 'glTF', 'm');
+  const model = builder.build(stem(src.name), isGlb(bytes) ? 'glTF (GLB)' : 'glTF', 'm');
+  // docs/INTERCHANGE.md §2: the writer says it is at the size to print
+  if (gltf.asset?.extras?.modelWorkshop?.printSize === true) model.printSize = true;
+  return model;
 }
 
 function strip(I: ArrayLike<number>): Uint32Array {

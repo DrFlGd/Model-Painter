@@ -128,7 +128,7 @@ test('a recipe recorded on one model paints another of another size and place th
 
 test('a damaged or foreign recipe is turned away with why', () => {
   assert.throws(() => parseRecipe('nonsense'), /not JSON/);
-  assert.throws(() => parseRecipe({ format: 'other' }), /not a Model Painter recipe/);
+  assert.throws(() => parseRecipe({ format: 'other' }), /not a Model Workshop recipe/);
   assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 99, steps: [] }), /newer/);
   assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 1, steps: [{ kind: 'fill', colour: 1, at: [0, 0], rule: { mode: 'part' } }] }), /Step 1/);
   assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 1, steps: [{ kind: 'erase-all' }] }), /Step 1/);

@@ -1,4 +1,4 @@
-// Model Painter's page: open a model in any of the formats it reads, with
+// Model Workshop's page: open a model in any of the formats it reads, with
 // its textures; size and turn it for printing; make it watertight (with a
 // flat bottom or a base) keeping its paint; cut it into pieces with joints
 // (cut-tab.ts); paint it from its textures (Prepare texture) or by hand
@@ -51,6 +51,7 @@ import { HistoryPanel } from './history-view.ts';
 import { installGlbExport } from './glb-export.ts';
 import { RecipePanel } from './recipes.ts';
 import { LookPanel } from './look.ts';
+import { showFormats } from './formats.ts';
 import { installPrintSmarts, type PrintSmarts } from './print-smarts.ts';
 import { mirror as mirrorOf, multiply, type Axis, type M3 } from '../core/orient.ts';
 import { mirrorModel } from '../core/mirror.ts';
@@ -299,6 +300,7 @@ function defaultScale(model: ImportedModel): { scale: number; note?: string } {
   z0 = lo[2]; z1 = hi[2];
   big = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
   let unit = UNIT_MM[model.units];
+  if (model.printSize) return { scale: unit };
   let units = model.units;
   // a file in metres more than 10 m across is a print model in millimetres (OBJ and glTF files say nothing of it)
   if (units === 'm' && big > 10) { unit = 1; units = 'mm'; }
@@ -2066,7 +2068,7 @@ function projectNow(thumbnail: Uint8Array | null): Project {
   const original = shown === 'original' ? now : other!;
   const finished = shown === 'finished' ? now : other;
   return {
-    version: PROJECT_VERSION, name: exportName(), saved: Date.now(), app: 'Model Painter',
+    version: PROJECT_VERSION, name: exportName(), saved: Date.now(), app: 'Model Workshop',
     original: slotProject(original), finished: finished ? slotProject(finished) : null, shown,
     cut: cut.state(), page: pageState() as unknown as Record<string, unknown>,
     images: stampRaster ? { stamp: stampRaster } : {},
@@ -2335,6 +2337,7 @@ $('project-save').onclick = () => void saveToLibrary(false);
 $('project-save-as').onclick = () => void saveToLibrary(true);
 $('project-file').onclick = () => void saveProjectFile();
 for (const id of ['library-open', 'library']) $(id).onclick = () => void library.show();
+$('formats').onclick = () => showFormats();
 // every setting changed is a change to the work (the Cut tab says when its cuts change)
 $('app').addEventListener('change', (e) => { if (e.target !== $('autosave')) edited(); });
 window.addEventListener('keydown', (e) => {
@@ -2460,7 +2463,7 @@ setTab('model');
 renderPalette();
 updateButtons();
 setCount(4);
-if (desktop) $('subtitle').textContent = 'paint models for colour printing';
+if (desktop) $('subtitle').textContent = 'get 3D models ready to print';
 renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
   get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, stage, jobs, cut, tools,

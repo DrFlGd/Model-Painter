@@ -1,8 +1,8 @@
 {
-  "name": "model-painter",
-  "version": "0.8.0",
+  "name": "model-workshop",
+  "version": "0.9.0",
   "private": true,
-  "description": "Paint 3D models for multi-colour printing: from their textures, or by hand, into a painted 3MF",
+  "description": "Get 3D models ready to print: make them watertight, cut them, paint them for multi-colour printing and save a painted 3MF",
   "type": "module",
   "engines": {
     "node": ">=22.18"

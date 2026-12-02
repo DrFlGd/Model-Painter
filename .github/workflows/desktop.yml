@@ -1,7 +1,7 @@
 name: Desktop app
 # Tests every pull request and push (and runs the smoke test in Chromium on
 # pull requests), and builds the Windows app: an installer
-# (ModelPainter_<version>_x64-setup.exe) and a portable zip that runs where it
+# (ModelWorkshop_<version>_x64-setup.exe) and a portable zip that runs where it
 # is unzipped. A push to main whose version (src-tauri/tauri.conf.json) has no
 # release yet publishes one, tagged v<version>, with the notes in
 # docs/releases/<version>.md. Run it from the Actions tab for the files as
@@ -99,16 +99,17 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ needs.check.outputs.version }}"
-          New-Item -ItemType Directory -Force -Path "out/Model Painter" | Out-Null
+          New-Item -ItemType Directory -Force -Path "out/Model Workshop" | Out-Null
           $setup = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
-          Copy-Item $setup.FullName "out/ModelPainter_${v}_x64-setup.exe"
-          Copy-Item "src-tauri/target/release/model-painter.exe" "out/Model Painter/Model Painter.exe"
-          Copy-Item "docs/PORTABLE.txt" "out/Model Painter/README.txt"
-          Compress-Archive -Path "out/Model Painter" -DestinationPath "out/ModelPainter_${v}_x64-portable.zip"
+          Copy-Item $setup.FullName "out/ModelWorkshop_${v}_x64-setup.exe"
+          Copy-Item "src-tauri/target/release/model-workshop.exe" "out/Model Workshop/Model Workshop.exe"
+          Copy-Item "docs/PORTABLE.txt" "out/Model Workshop/README.txt"
+          Copy-Item "docs/INTERCHANGE.md" "out/Model Workshop/INTERCHANGE.md"
+          Compress-Archive -Path "out/Model Workshop" -DestinationPath "out/ModelWorkshop_${v}_x64-portable.zip"
           Get-ChildItem out
       - uses: actions/upload-artifact@v4
         with:
-          name: model-painter-windows
+          name: model-workshop-windows
           path: |
             out/*.exe
             out/*.zip
@@ -119,7 +120,7 @@ jobs:
         with:
           tag_name: ${{ needs.check.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Model Painter ${{ needs.check.outputs.version }}
+          name: Model Workshop ${{ needs.check.outputs.version }}
           body_path: docs/releases/${{ needs.check.outputs.version }}.md
           files: |
             out/*.exe

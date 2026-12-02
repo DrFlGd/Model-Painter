@@ -232,7 +232,7 @@ pub fn run() {
             slicers::slicer_list, slicers::slicer_pick, slicers::slicer_open, slicers::slicer_presets
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Model Painter");
+        .expect("error while running Model Workshop");
 }
 
 #[cfg(test)]
