@@ -610,7 +610,7 @@ Not verified yet (only Bambu Studio can say):
   past. Cut pieces are not saved for mixing, and paint touched up by hand in
   a colour that is not a mix stops the mixing save until it is removed.
 
-## Relief (in progress)
+## 0.14 (built): relief
 
 A Relief tab after Paint, working on the watertight model (`src/core/relief/`,
 the heavy steps in the texture worker; `src/web/relief-tab.ts`).
@@ -638,6 +638,18 @@ the heavy steps in the texture worker; `src/web/relief-tab.ts`).
 - Thickness view; lithophanes, flat or curved, framed (C2).
 - Each step previewed, then applied in place of the watertight model; Undo
   and Back to the watertight model; the settings kept in projects.
+
+- Tests: Mesh and Displace against Dark STL's own numbers (a Python
+  fixture), displacing by each kind of map, the patterns and projections,
+  lithophanes, raised and sunk colours (stamps, creases, inlays) and paint
+  carried through simplifying. Smoke: colours raised with an inlay saved by
+  Split by colour, undone, knurling, simplifying, thickness, a lithophane.
+
+Not verified yet:
+- Displace in the app (only in tests: no smoke model has maps), and inlays
+  printed for fit. Inlays are not kept in projects, and an inlay's pocket
+  takes colour 1.
+- Relief on a model painted in colour mixes saved as a P3C project.
 
 Still to do: a selection to texture (painted areas stand in for it today),
 colour lithophanes printed in CMY layers, relief made again automatically
