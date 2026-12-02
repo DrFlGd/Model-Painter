@@ -442,7 +442,7 @@ imported.
   vertices, unchecked against a real file; no undo for posing or cleaning
   (the steps' × and Reset do it).
 
-## Picture colour (in progress)
+## 0.12 (built)
 
 Painting the model from pictures other than its own textures: photos of
 the real object (or concept art) projected onto it, and pictures made from
