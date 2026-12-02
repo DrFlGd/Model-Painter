@@ -41,6 +41,7 @@ import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
 import { Library } from './library-view.ts';
 import { readInputs, writeInputs, type InputValues } from './inputs.ts';
 import { DabQueue } from './stroke.ts';
+import { HistoryPanel } from './history-view.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -66,6 +67,13 @@ const view = stage.renderer.domElement;
 // the paint's drawn triangles catch up once a frame, however many dabs came in it
 PaintView.deferSync = true;
 stage.beforeDraw = () => PaintView.flushAll();
+// every undo step with a picture, on the Paint tab (history-view.ts)
+const historyPanel = new HistoryPanel($('history'), $('history-info'), {
+  paint: () => paint,
+  picture: async () => { const was = look; if (paint) setLook('painted'); try { return await stage.thumbnail(96); } finally { setLook(was); } },
+  went: () => { takePalette(); updatePaintInfo(); updateHistory(); },
+  busy: () => !!stroke,
+});
 
 // ---------- status and progress ----------
 function status(text: string) { $('status').textContent = text; }
@@ -855,6 +863,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.
 };
 
 function updatePaintInfo() {
+  historyPanel.changed();
   const box = $('paint-info');
   const list = $('filaments');
   if (!paint) {
