@@ -1,4 +1,4 @@
-// A Model Painter project (.mpaint): everything about the work open in the
+// A Model Workshop project (.mpaint): everything about the work open in the
 // app, so it can be closed and opened again as it was. It is a zip of plain
 // parts:
 //
@@ -416,13 +416,13 @@ export function isProjectName(name: string): boolean {
 /** A project from its file. */
 export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Project> {
   let files: Map<string, Uint8Array>;
-  try { files = await unzip(data); } catch { throw new Error('it is not a Model Painter project (not a zip)'); }
+  try { files = await unzip(data); } catch { throw new Error('it is not a Model Workshop project (not a zip)'); }
   const json = files.get('project.json');
-  if (!json) throw new Error('it is not a Model Painter project (no project.json in it)');
+  if (!json) throw new Error('it is not a Model Workshop project (no project.json in it)');
   const head = JSON.parse(new TextDecoder().decode(json)) as ProjectFile;
-  if (head.format !== PROJECT_FORMAT) throw new Error('it is not a Model Painter project');
+  if (head.format !== PROJECT_FORMAT) throw new Error('it is not a Model Workshop project');
   if (!(head.version >= 1)) throw new Error('its version is missing');
-  if (head.version > PROJECT_VERSION) throw new Error(`it was saved by a newer Model Painter (project version ${head.version}; this one reads up to ${PROJECT_VERSION})`);
+  if (head.version > PROJECT_VERSION) throw new Error(`it was saved by a newer Model Workshop (project version ${head.version}; this one reads up to ${PROJECT_VERSION})`);
 
   const read = (path: string) => files.get(path);
   function arrays(prefix: string, e: { triangles: number; vertices: number; arrays: ArrayNames }) {

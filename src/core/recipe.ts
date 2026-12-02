@@ -313,8 +313,8 @@ export function parseRecipe(input: string | unknown): Recipe {
     try { o = JSON.parse(input); } catch { throw new Error('This is not a recipe (it is not JSON).'); }
   }
   const r = o as Record<string, unknown>;
-  if (!r || typeof r !== 'object' || r.format !== RECIPE_FORMAT) throw new Error('This is not a Model Painter recipe.');
-  if (!isNum(r.version) || r.version > RECIPE_VERSION) throw new Error('This recipe is from a newer Model Painter.');
+  if (!r || typeof r !== 'object' || r.format !== RECIPE_FORMAT) throw new Error('This is not a Model Workshop recipe.');
+  if (!isNum(r.version) || r.version > RECIPE_VERSION) throw new Error('This recipe is from a newer Model Workshop.');
   if (!Array.isArray(r.steps)) throw new Error('The recipe has no steps.');
   const bad = r.steps.findIndex((s) => !validStep(s));
   if (bad >= 0) throw new Error(`Step ${bad + 1} of the recipe is damaged.`);

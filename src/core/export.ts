@@ -70,7 +70,7 @@ const rels = (thumbnail: boolean) => '<?xml version="1.0" encoding="UTF-8"?>\n<R
 /** The model file's head, up to and with the colour list: a name and a display colour for every filament. */
 function head(name: string, palette: RGB[], names: string[] = []): string {
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + MODEL_OPEN
-    + ' <metadata name="Application">Model Painter</metadata>\n'
+    + ' <metadata name="Application">Model Workshop</metadata>\n'
     + ` <metadata name="Title">${escapeXml(name)}</metadata>\n`
     + ' <metadata name="slic3rpe:Version3mf">1</metadata>\n'
     + ' <metadata name="slic3rpe:MmPaintingVersion">1</metadata>\n'
@@ -259,7 +259,7 @@ export function layOut(meshes: IndexedMesh[], gap = 5): [number, number, number]
 }
 
 /** A binary STL. */
-export function stl(mesh: IndexedMesh, header = 'Model Painter'): Uint8Array {
+export function stl(mesh: IndexedMesh, header = 'Model Workshop'): Uint8Array {
   const P = mesh.positions, T = mesh.triangles, n = T.length / 3;
   const out = new Uint8Array(84 + n * 50);
   const dv = new DataView(out.buffer);

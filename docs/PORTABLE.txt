@@ -1,8 +1,13 @@
-Model Painter (portable)
+Model Workshop (portable)
 
 Nothing to install: keep this folder wherever you like and run
-"Model Painter.exe" from it. It keeps nothing beside itself; the models you
-paint are saved where you choose.
+"Model Workshop.exe" from it. Your library of saved work is the
+"Model Workshop Library" folder beside it. Coming from Model Painter? Unzip
+this next to your "Model Painter" folder (or into it) and your library moves
+over the first time it starts.
+
+INTERCHANGE.md says what a model file must hold for Model Workshop's
+textures, relief and posing, for apps that make files for it.
 
 Open a model with "Open a model…" or by dropping it (or its folder) on the
 window: its textures are found beside it, in its folder or the folders near

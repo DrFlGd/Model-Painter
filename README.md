@@ -1,7 +1,14 @@
-# Model Painter
+# Model Workshop
 
-Paint 3D models for multi-colour printing, from their textures or by hand,
-into a painted 3MF that Bambu Studio, OrcaSlicer and PrusaSlicer read.
+Get a 3D model ready to print: make it watertight, cut it into pieces, paint
+it for multi-colour printing from its textures or by hand, check and plan the
+print, and save a painted 3MF that Bambu Studio, OrcaSlicer and PrusaSlicer
+read. It was called Model Painter until 0.9.0.
+
+What a model file must hold for its textures, relief and posing, and what
+Model Workshop writes, is set out in [docs/INTERCHANGE.md](docs/INTERCHANGE.md)
+(`INTERCHANGE.md` in the app's folder), so other apps (Dark STL first) can
+make files for it.
 
 It brings together things built for other projects: Dark STL's painting of a
 model from its textures (each triangle split where the texture's colours
@@ -275,7 +282,7 @@ before is saved over. Turn it off in the Project group on the right.
 **Save file** writes the project as a `.mpaint` file to keep or pass on.
 Open it like a model: choose it (Ctrl+O), drop it on the window, or open it
 with the desktop app. The desktop app keeps its library as files, a folder
-per project, in a `Model Painter Library` folder beside the app (in the
+per project, in a `Model Workshop Library` folder beside the app (in the
 app's data folder when it can't write there); in a browser the library is
 kept in the browser, and clearing the site's data clears it.
 
@@ -335,9 +342,18 @@ compacted into `public/filament-catalogue.json` by
 
 ## Desktop app
 
-Windows releases carry an installer (`ModelPainter_<version>_x64-setup.exe`)
-and a portable zip (`ModelPainter_<version>_x64-portable.zip`): unzip it
-anywhere and run `Model Painter.exe`. Nothing else is needed.
+Windows releases carry an installer (`ModelWorkshop_<version>_x64-setup.exe`)
+and a portable zip (`ModelWorkshop_<version>_x64-portable.zip`): unzip it
+anywhere and run `Model Workshop.exe`. Nothing else is needed. Both carry
+`INTERCHANGE.md`, the file formats Model Workshop reads.
+
+Coming from Model Painter (0.8 and before): the installer moves the library
+from the Model Painter folder into Model Workshop's and removes Model
+Painter. A portable copy unzipped next to the old `Model Painter` folder (or
+inside it) moves the library over the first time it starts. Settings,
+filaments and slicer choices carry over, since the app's identifier
+(`com.drflgd.modelpainter`) is unchanged; so do projects (`.mpaint`) and
+recipes.
 
 ## Building
 

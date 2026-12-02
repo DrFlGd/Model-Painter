@@ -57,6 +57,8 @@ export interface ImportedModel {
   paint?: ModelPaint;
   /** the unit the file's numbers are in, when it says or it can be told: a print is sized from it */
   units: 'mm' | 'cm' | 'm' | 'in' | 'unknown';
+  /** the file says it is at the size to print (docs/INTERCHANGE.md §2), so it is kept at that size */
+  printSize?: boolean;
   notes: string[];
 }
 

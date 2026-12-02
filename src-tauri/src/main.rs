@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    model_painter_lib::run()
+    model_workshop_lib::run()
 }

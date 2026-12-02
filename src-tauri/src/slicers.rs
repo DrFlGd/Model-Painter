@@ -210,9 +210,9 @@ fn plain(name: &str) -> String {
     if s.is_empty() { "model.3mf".into() } else { s }
 }
 
-/// The folder files for the slicer go in: "Model Painter" in the system's temporary folder.
+/// The folder files for the slicer go in: "Model Workshop" in the system's temporary folder.
 pub fn hand_over_dir() -> PathBuf {
-    std::env::temp_dir().join("Model Painter")
+    std::env::temp_dir().join("Model Workshop")
 }
 
 /// Saves the body (a 3MF) as the name in `x-name` in the hand-over folder and
