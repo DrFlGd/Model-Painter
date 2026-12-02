@@ -20,11 +20,12 @@ import { paintFromPhotos, photoLayers, suggestFromPhotos } from '../core/photo/p
 import type { PhotoLayer } from '../core/photo/project.ts';
 import { suggestMixes } from '../core/mixing/palette.ts';
 import { colourReliefModel } from '../core/relief/colour-relief.ts';
-import { carry, displaceModel, type DecodedMaps } from '../core/relief/displace.ts';
+import { carry, displaceModel, weldSource, type DecodedMaps } from '../core/relief/displace.ts';
 import { textureRelief } from '../core/relief/texture-relief.ts';
 import { thickness } from '../core/relief/room.ts';
 import { lithophane } from '../core/relief/lithophane.ts';
-import { fromIndexed } from '../core/relief/rmesh.ts';
+import { fromIndexed, isClosed } from '../core/relief/rmesh.ts';
+import { weld } from '../core/mesh.ts';
 
 setBrowserDecoder(browserDecoder);
 
@@ -163,13 +164,19 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         break;
       }
       case 'relief-simplify': {
-        const m = fromIndexed(r.source.mesh, { uvs: r.source.uvs, material: r.source.faceMaterial, group: r.source.faceGroup });
-        const out = carry(r.source, m, r.target, progress, 45);
+        // a model as opened has its vertices joined first, so its triangles hold together as they collapse
+        const src = weldSource(r.source);
+        const m = fromIndexed(src.mesh, { uvs: src.uvs, material: src.faceMaterial, group: src.faceGroup });
+        const out = carry(src, m, r.target, progress, 45);
         post({ id: r.id, result: out }, buffers(out));
         break;
       }
       case 'relief-thickness': {
-        const t = thickness({ positions: Float64Array.from(r.mesh.positions), triangles: Uint32Array.from(r.mesh.triangles) }, { closed: true, progress });
+        // measured on the vertices joined (a model as opened may have its triangles apart), given back per vertex as sent
+        const w = weld(r.mesh);
+        const nv = w.mesh.positions.length / 3;
+        const tw = thickness({ positions: Float64Array.from(w.mesh.positions), triangles: Uint32Array.from(w.mesh.triangles) }, { closed: isClosed(w.mesh.triangles, nv), progress });
+        const t = Float64Array.from(w.remap, (v) => tw[v]);
         post({ id: r.id, result: t }, [t.buffer]);
         break;
       }

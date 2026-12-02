@@ -498,10 +498,6 @@
 
         <!-- ============ Print (print-tab.ts) ============ -->
         <section id="tab-relief" class="tab hidden">
-          <div id="relief-need" class="step hidden">
-            <p id="relief-need-text" class="small warn">Relief is made on the watertight model.</p>
-            <div class="actions"><button type="button" id="relief-go-finish">To the Finish tab</button></div>
-          </div>
           <div id="relief-preview" class="step hidden">
             <h2>Preview</h2>
             <p id="relief-preview-text" class="small"></p>
@@ -510,6 +506,10 @@
           <div class="step">
             <h2><span class="n">1</span>Raise and sink colours</h2>
             <p class="small muted">Each colour raised (+) or sunk (−) by its height in mm, its walls standing square to the surface in its own colour.</p>
+            <div id="relief-need" class="hidden">
+              <p id="relief-need-text" class="small warn">Raised colours and texture relief are made on the watertight model.</p>
+              <div class="actions"><button type="button" id="relief-go-finish">To the Finish tab</button></div>
+            </div>
             <div id="relief-colours"></div>
             <p id="relief-stamps-note" class="small muted"></p>
             <label class="check"><input type="checkbox" id="relief-straighten" checked /><span>Straighten the colour borders first<small class="block muted">Smooths the stair steps of borders painted over big triangles.</small></span></label>
@@ -534,11 +534,13 @@
             <div class="field" title="How finely the surface is divided to carry the pattern"><span>Vertices</span><span class="val"><input type="number" id="relief-vertices" min="10" max="3000" step="50" value="400" /><span class="unit">thousand</span></span></div>
             <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-texture-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
             <label class="check"><input type="checkbox" id="relief-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
+            <p id="relief-texture-need" class="small warn hidden">Made on the watertight model too (see step 1).</p>
             <div class="actions"><button type="button" id="relief-texture-run" class="primary" disabled>Preview texture</button></div>
           </div>
           <div class="step">
             <h2><span class="n">3</span>Mesh and Displace</h2>
-            <p class="small muted">The surface evened out and moved by the model's own height and normal maps, as Dark STL does.</p>
+            <p class="small muted">The surface evened out (Mesh) and moved by the model's own height and normal maps (Displace), as Dark STL does. It works on the model as opened, or on the watertight model when that is shown.</p>
+            <label class="check"><input type="checkbox" id="relief-d-mesh-only" /><span>Mesh only<small class="block muted">Even out the spacing of its vertices, without moving the surface: no maps needed.</small></span></label>
             <p id="relief-maps" class="small"></p>
             <div class="field"><span>Vertices</span><span class="val"><input type="number" id="relief-d-vertices" min="10" max="3000" step="50" value="300" /><span class="unit">thousand</span></span></div>
             <div class="field" title="How far new vertices bend onto the curved surface the shading describes"><span>Smooth</span><span class="val"><input type="number" id="relief-d-smooth" min="0" max="1" step="0.1" value="0.5" /></span></div>
@@ -549,6 +551,7 @@
             <label class="check"><input type="checkbox" id="relief-d-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
             <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-d-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
             <div class="actions"><button type="button" id="relief-displace-run" class="primary" disabled>Preview displace</button></div>
+            <p id="relief-displace-why" class="small"></p>
           </div>
           <div class="step">
             <h2><span class="n">4</span>Simplify and check</h2>

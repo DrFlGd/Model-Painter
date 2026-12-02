@@ -143,3 +143,71 @@ test('paint split inside a triangle (a slicer code) carries by where each new tr
   }
   assert.ok(wrong === 0 && right > 100, `${right} right, ${wrong} wrong`);
 });
+
+/** The box as a model opens: an open top (no lid), every triangle with corners of its own (a triangle soup). */
+function openSoup(): FinishSource {
+  const src = boxModel();
+  const P = src.mesh.positions, T = src.mesh.triangles, n = T.length / 3;
+  const keep: number[] = [];
+  for (let f = 0; f < n; f++) if (src.faceMaterial[f] !== 0) keep.push(f);
+  const pos = new Float32Array(keep.length * 9), tris = new Uint32Array(keep.length * 3);
+  keep.forEach((f, i) => { for (let k = 0; k < 3; k++) { pos.set(P.subarray(T[f * 3 + k] * 3, T[f * 3 + k] * 3 + 3), (i * 3 + k) * 3); tris[i * 3 + k] = i * 3 + k; } });
+  const pick = <A extends Float32Array | Uint8Array | Uint16Array | Uint32Array>(d: A, w: number): A => { const o = new (d.constructor as new (n: number) => A)(keep.length * w); keep.forEach((f, i) => { for (let k = 0; k < w; k++) o[i * w + k] = d[f * w + k]; }); return o; };
+  const codes = new Map<number, string>([[3, 'X']]);
+  return { mesh: { positions: pos, triangles: tris }, uvs: pick(src.uvs!, 6), vertexColours: null, faceMaterial: pick(Uint16Array.from(src.faceMaterial), 1), faceGroup: pick(Uint32Array.from(src.faceGroup), 1), paint: { colour: pick(src.paint!.colour, 1), codes } };
+}
+
+test('a model as opened (open, its triangles apart) is welded with its paint, UVs and materials following', async () => {
+  const { weldSource } = await import('../src/core/relief/displace.ts');
+  const soup = openSoup();
+  const n = soup.mesh.triangles.length / 3;
+  const w = weldSource(soup);
+  assert.equal(w.mesh.triangles.length / 3, n, 'no triangle lost');
+  assert.ok(w.mesh.positions.length < soup.mesh.positions.length / 3, `corners joined: ${w.mesh.positions.length / 3} vertices from ${soup.mesh.positions.length / 3}`);
+  assert.deepEqual(Array.from(w.uvs!), Array.from(soup.uvs!));
+  assert.deepEqual(Array.from(w.paint!.colour), Array.from(soup.paint!.colour));
+  assert.equal(w.paint!.codes.get(3), 'X');
+  // a watertight model comes back as it is
+  const b = boxModel();
+  assert.equal(weldSource(b), b);
+});
+
+test('Mesh only evens out a model as opened, with no maps: the surface stays where it was, its paint and materials carried', () => {
+  const soup = openSoup();
+  const out = displaceModel(soup, new Map(), { targetVertices: 3000, smooth: 0 });
+  const m = out.model, n = m.mesh.triangles.length / 3;
+  assert.ok(out.vertices >= 2900, `evened out to ${out.vertices} vertices`);
+  assert.equal(out.most, 0, 'nothing moved off the surface');
+  assert.ok(!out.notes.some((t) => /map/.test(t)), `no word of maps: ${out.notes.join(' ')}`);
+  // every vertex still on the box's sides or bottom (none above the open top)
+  const P = m.mesh.positions;
+  for (let i = 0; i < P.length; i += 3) {
+    const on = Math.min(Math.abs(P[i]), Math.abs(P[i] - 20), Math.abs(P[i + 1]), Math.abs(P[i + 1] - 20), Math.abs(P[i + 2]));
+    assert.ok(on < 1e-3 && P[i + 2] <= 10 + 1e-3, `vertex ${i / 3} on the surface`);
+  }
+  assert.ok(m.faceMaterial.every((x) => x === 1) && m.uvs && m.paint, 'materials, UVs and paint kept');
+  // the paint: x > 10 colour 2
+  for (let f = 0; f < n; f++) {
+    let cx = 0;
+    for (let k = 0; k < 3; k++) cx += P[m.mesh.triangles[f * 3 + k] * 3] / 3;
+    if (Math.abs(cx - 10) > 1.5) assert.equal(m.paint!.colour[f], cx > 10 ? 2 : 0, `triangle ${f} at x ${cx.toFixed(2)}`);
+  }
+  // a strength of 0 with maps is Mesh alone too
+  const flat = picture(8, 8, () => [255, 255, 255]);
+  const zero = displaceModel(soup, new Map([[1, { height: { pic: flat } }]]), { targetVertices: 3000, smooth: 0, strength: 0 });
+  assert.equal(zero.most, 0);
+});
+
+test('Simplify works on a model as opened: its corners joined first, the open edge kept', async () => {
+  const { carry, weldSource } = await import('../src/core/relief/displace.ts');
+  const { fromIndexed } = await import('../src/core/relief/rmesh.ts');
+  const soup = weldSource(openSoup());
+  const n = soup.mesh.triangles.length / 3;
+  const out = carry(soup, fromIndexed(soup.mesh, { uvs: soup.uvs, material: soup.faceMaterial, group: soup.faceGroup }), Math.round(n / 3), undefined, 45);
+  const k = out.mesh.triangles.length / 3;
+  assert.ok(k < n / 2, `simplified: ${k} triangles from ${n}`);
+  let top = 0;
+  for (let i = 2; i < out.mesh.positions.length; i += 3) top = Math.max(top, out.mesh.positions[i]);
+  assert.ok(Math.abs(top - 10) < 1e-3, `the open top's rim kept at 10 mm: ${top}`);
+  assert.ok(out.paint && out.uvs && out.faceMaterial.every((x) => x === 1));
+});

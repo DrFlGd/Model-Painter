@@ -275,11 +275,13 @@ dialog).
    **Measure** (key M): click two points on the model for the distance
    between them, straight across (with how far apart they are along X, Y and
    Z) and over the surface. A third click starts again.
-8. **Relief** (optional, on the watertight model): real relief, each step
-   shown first as a preview and then **Applied** in place of the watertight
-   model (**Undo last** and **Back to the watertight model** take it back;
-   the settings stay in the tab and the project, so a step can be made
-   again).
+8. **Relief** (optional): real relief, each step shown first as a preview
+   and then **Applied** in place of the model shown (**Undo last** and
+   **Back to the model as opened** or **Back to the watertight model** take
+   it back; the settings stay in the tab and the project, so a step can be
+   made again). Mesh and Displace, Simplify and Show thickness work on the
+   model as you opened it, or on the watertight model when that is shown;
+   raising colours and texture need the watertight model (Finish tab).
    - **Raise and sink colours**: each colour raised (+) or sunk (−) by its
      height in mm, its walls square to the surface in its own colour; the
      colour borders can be straightened first. A stamp's layers and its
@@ -296,13 +298,14 @@ dialog).
      axis, round an axis (fitted a whole number of times round, so no seam),
      round the middle or by the model's UVs, at a tile size, depth and angle,
      raised or cut in.
-   - **Mesh and Displace**: as Dark STL does, for a model whose materials
+   - **Mesh and Displace**: as Dark STL's Enhance does, for a model whose materials
      have normal, height or detail normal maps (a glTF from Dark STL brings
      them, see `docs/INTERCHANGE.md`): the surface evened out to the number
      of vertices you set, bent onto the curve its shading describes, and
      moved by the heights the maps give (a normal map's slopes worked out on
      the mesh itself, so UV seams don't tear), thin parts kept from being
-     pushed through themselves.
+     pushed through themselves. **Mesh only** evens out the spacing of the
+     vertices of any model, maps or not, as Dark STL's Mesh does.
    - **Simplify** to a number of triangles, keeping paint borders, UV seams
      and sharp edges; **Show thickness** colours walls thinner than you set.
    - **Lithophane**: a picture made into a plate (flat or curved, with a
