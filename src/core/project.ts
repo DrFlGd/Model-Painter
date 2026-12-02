@@ -15,6 +15,9 @@
 //   textures/<n>-name   each texture file as it came, once however many models use it
 //   images/<name>.rgba  pictures the page keeps (the picture stamp as chosen)
 //   <model>/stamps-*    the paint under the stamps not yet baked (version 2)
+//   <model>/relief-before/…  the model before its first relief step, so Back
+//                       to it still works (when relief was made on it)
+//   <model>/inlays/<n>/… the inlays its raised and sunk colours made
 //
 // A model is its arrays as they are in memory, little-endian, one file each
 // (positions.f32, triangles.u32, uvs.f32, colours.u8, materials.u16,
@@ -72,7 +75,17 @@ export interface ProjectModel {
   stamps?: ProjectStamps;
   /** what it was made from, when it was posed, attached to or cleaned (absent in older files) */
   source?: ProjectSource;
+  /** relief made on it (the Detail step), when it was (absent in older files) */
+  relief?: ProjectRelief;
 }
+
+/** The relief steps made on a model: their names, oldest first, the model before the first, and the inlays the last made. */
+export interface ProjectRelief {
+  steps: string[];
+  before?: ProjectModel;
+  inlays?: ProjectInlay[];
+}
+export interface ProjectInlay { colour: number; volume: number; mesh: { positions: Float32Array; triangles: Uint32Array } }
 
 /** The model as imported and what the Pose and Clean tabs did to it, so they can be changed again. */
 export interface ProjectSource {
@@ -159,6 +172,7 @@ interface ModelEntry {
   /** the stamps' records; the paint under them is in stamps-*.  */
   stamps?: { records: StampRecord[]; under: number };
   source?: SourceEntry;
+  relief?: { steps: string[]; before?: ModelEntry; inlays?: { colour: number; volume: number; triangles: number; vertices: number }[] };
 }
 interface ImportedEntry {
   name: string; format: string; units: ImportedModel['units']; notes: string[];
@@ -424,7 +438,21 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
       paint: !!pm.paint,
       ...(stamps ? { stamps } : {}),
       ...(pm.source ? { source: await addSource(prefix, pm.source, n, m.mesh.positions.length / 3) } : {}),
+      ...(pm.relief?.steps.length ? { relief: await addRelief(prefix, pm.relief) } : {}),
     };
+  }
+  async function addRelief(prefix: string, r: ProjectRelief): Promise<NonNullable<ModelEntry['relief']>> {
+    const out: NonNullable<ModelEntry['relief']> = { steps: r.steps.map(String) };
+    if (r.before) out.before = await addModel(`${prefix}/relief-before`, r.before);
+    if (r.inlays?.length) {
+      out.inlays = [];
+      for (const [i, inlay] of r.inlays.entries()) {
+        await zip.add(`${prefix}/inlays/${i}/positions.f32`, bytesOf(inlay.mesh.positions));
+        await zip.add(`${prefix}/inlays/${i}/triangles.u32`, bytesOf(inlay.mesh.triangles));
+        out.inlays.push({ colour: inlay.colour, volume: inlay.volume, triangles: inlay.mesh.triangles.length / 3, vertices: inlay.mesh.positions.length / 3 });
+      }
+    }
+    return out;
   }
   /** A model as imported, with its skeleton. */
   async function addImported(prefix: string, m: ImportedModel): Promise<ImportedEntry> {
@@ -582,6 +610,21 @@ export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Proje
     };
     const out: ProjectModel = { model: imported, turn: e.turn, scale: e.scale, use: e.use, palette: e.palette, ...(Array.isArray(e.names) ? { names: e.names.map(String) } : {}), look: e.look, paint: e.paint ? paint(prefix, e.triangles) : null, ...(e.stamps ? { stamps: stampsOf(prefix, e.stamps) } : {}) };
     if (e.source) out.source = source(prefix, e.source);
+    if (e.relief && Array.isArray(e.relief.steps) && e.relief.steps.length) out.relief = relief(prefix, e.relief);
+    return out;
+  }
+  function relief(prefix: string, e: NonNullable<ModelEntry['relief']>): ProjectRelief {
+    const out: ProjectRelief = { steps: e.steps.map(String) };
+    if (e.before) out.before = model(`${prefix}/relief-before`, e.before);
+    if (Array.isArray(e.inlays)) {
+      out.inlays = e.inlays.map((p, i) => ({
+        colour: Number(p.colour) || 0, volume: Number(p.volume) || 0,
+        mesh: {
+          positions: arrayFrom(read(`${prefix}/inlays/${i}/positions.f32`), Float32Array, p.vertices * 3, `inlay ${i + 1}`),
+          triangles: arrayFrom(read(`${prefix}/inlays/${i}/triangles.u32`), Uint32Array, p.triangles * 3, `inlay ${i + 1}`),
+        },
+      }));
+    }
     return out;
   }
   function stampsOf(prefix: string, s: NonNullable<ModelEntry['stamps']>): ProjectStamps {

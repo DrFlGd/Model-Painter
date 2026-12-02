@@ -1718,6 +1718,16 @@ await smokeMixing({ page, check, open, out, unzip });
   await split.saveAs(join(out, 'relief-split.3mf'));
   const splitXml = unzip(readFileSync(join(out, 'relief-split.3mf'))).get('3D/3dmodel.model').toString();
   check(/Inlay 1/.test(splitXml), `Split by colour saves the inlay: ${(splitXml.match(/name="[^"]*"/g) ?? []).join(' ')}`);
+  // a project keeps the step, the model before it (so Undo still works) and the inlay
+  const rbytes = await page.evaluate(async () => Array.from(await window.modelPainter.projectFile()));
+  await page.evaluate(async (b) => { await window.modelPainter.openProject(Uint8Array.from(b), 'relief.mpaint'); }, rbytes);
+  await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
+  await goTab(page, 'relief');
+  const kept = await page.evaluate(() => ({ n: window.modelPainter.loaded.model.mesh.triangles.length / 3, history: document.getElementById('relief-history').textContent, chain: document.getElementById('chain').textContent, inlays: window.modelPainter.inlays() }));
+  const [split2] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#export-split')]);
+  await split2.saveAs(join(out, 'relief-split-2.3mf'));
+  const split2Xml = unzip(readFileSync(join(out, 'relief-split-2.3mf'))).get('3D/3dmodel.model').toString();
+  check(kept.n === after.n && /Raised and sunk colours/.test(kept.history) && /Relief \(1\)/.test(kept.chain) && kept.inlays === 1 && /Inlay 1/.test(split2Xml), `a project keeps the relief step and its inlay: ${JSON.stringify(kept)}`);
   // undone: the watertight model as it was
   await goTab(page, 'relief');
   await page.click('#relief-undo');

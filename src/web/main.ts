@@ -2562,6 +2562,21 @@ function madeFrom(l: Loaded): Pick<ProjectModel, 'source'> {
   return { source: projectOf(l.source ??= freshSession(l.model, l.original)) };
 }
 
+/** The relief steps made on a model, for the project: their names, the model before the first (so Back to it still works) and its inlays. */
+function reliefOf(on: ReliefOn, s: Slot): Pick<ProjectModel, 'relief'> {
+  const steps = stepsOn(on);
+  if (!steps.length) return {};
+  const first = steps[0].before;
+  const inlays = reliefTab.inlays(s.loaded.id);
+  return {
+    relief: {
+      steps: steps.map((x) => x.what),
+      ...(first ? { before: { ...slotProject(first), ...(on === 'original' ? madeFrom(first.loaded) : {}) } } : {}),
+      ...(inlays.length ? { inlays } : {}),
+    },
+  };
+}
+
 /** The work as it is now. */
 function projectNow(thumbnail: Uint8Array | null): Project {
   if (!loaded) throw new Error('No model is open');
@@ -2570,7 +2585,8 @@ function projectNow(thumbnail: Uint8Array | null): Project {
   const finished = shown === 'finished' ? now : other;
   return {
     version: PROJECT_VERSION, name: exportName(), saved: Date.now(), app: 'Model Workshop',
-    original: { ...slotProject(original), ...madeFrom(original.loaded) }, finished: finished ? slotProject(finished) : null, shown,
+    original: { ...slotProject(original), ...madeFrom(original.loaded), ...reliefOf('original', original) },
+    finished: finished ? { ...slotProject(finished), ...reliefOf('finished', finished) } : null, shown,
     cut: cut.state(), page: pageState() as unknown as Record<string, unknown>,
     images: stampRaster ? { stamp: stampRaster } : {},
     thumbnail,
@@ -2762,12 +2778,22 @@ async function openProject(p: Project) {
   closeModel();
   const o = await slotOf(p.original, 0.1, 0.5);
   const f = p.finished ? await slotOf(p.finished, 0.6, 0.3) : null;
+  // the models before their relief, for the Detail step's Back
+  const ob = p.original.relief?.before ? await slotOf(p.original.relief.before, 0.9, 0.02) : null;
+  const fb = p.finished?.relief?.before ? await slotOf(p.finished.relief.before, 0.92, 0.02) : null;
   progress('Showing it…', 0.95);
   await frame();
   loaded = o.loaded; paint = o.paint; picker = o.picker; palette = o.palette; names = o.names;
   stage.content.add(loaded.textured.object);
   if (paint) stage.content.add(paint.object);
   other = f;
+  // the relief steps made on each, and the inlays they made
+  reliefSteps = [];
+  const sides: [ReliefOn, ProjectModel | null, Slot | null, Slot | null][] = [['original', p.original, o, ob], ['finished', p.finished, f, fb]];
+  for (const [on, pm, slot, before] of sides) {
+    pm?.relief?.steps.forEach((what, i) => reliefSteps.push({ what, on, before: i === 0 ? before : null }));
+    if (slot && pm?.relief?.inlays) reliefTab.setInlays(slot.loaded.id, pm.relief.inlays);
+  }
   // what was done on its watertight model before it was saved isn't known: making it again asks first
   finishedWork = f ? 1 : 0;
   faceMapCache = null;
@@ -2995,6 +3021,8 @@ renderProject();
   open: (src: FileSource) => openSource(src),
   /** the project file of the work open */
   projectFile: () => projectBytes(null),
+  /** the inlays the Relief tab made for the model shown */
+  inlays: () => (loaded ? reliefTab.inlays(loaded.id).length : 0),
   openProject: (bytes: Uint8Array, name = 'project.mpaint') => openProjectBytes(bytes, name),
   autosave: () => autosave(true),
   smarts,

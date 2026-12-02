@@ -165,6 +165,27 @@ test('a project without paint, a watertight model or cuts', async () => {
   assert.equal(q.thumbnail, null);
 });
 
+test('relief steps come back with the model before them and the inlays they made', async () => {
+  const p = await project();
+  const f = p.finished!;
+  const before = { ...f, model: { ...f.model, mesh: { positions: f.model.mesh.positions.map((v) => v / 1.5), triangles: f.model.mesh.triangles.slice() } }, paint: null };
+  const inlay = { colour: 2, volume: 12.5, mesh: { positions: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), triangles: Uint32Array.from([0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2]) } };
+  f.relief = { steps: ['Raised and sunk colours', 'Simplified'], before, inlays: [inlay] };
+  const q = await readProject(join(await writeProject(p)));
+  const r = q.finished!.relief!;
+  assert.deepEqual(r.steps, ['Raised and sunk colours', 'Simplified']);
+  assert.deepEqual(Array.from(r.before!.model.mesh.positions), Array.from(before.model.mesh.positions));
+  assert.equal(r.before!.paint, null);
+  assert.deepEqual(r.before!.palette, f.palette);
+  assert.equal(r.inlays!.length, 1);
+  assert.equal(r.inlays![0].colour, 2);
+  assert.equal(r.inlays![0].volume, 12.5);
+  assert.deepEqual(Array.from(r.inlays![0].mesh.triangles), Array.from(inlay.mesh.triangles));
+  assert.deepEqual(Array.from(r.inlays![0].mesh.positions), Array.from(inlay.mesh.positions));
+  // none made: none kept
+  assert.equal(q.original.relief, undefined);
+});
+
 test('a project from a later version, or something else, is refused', async () => {
   const p = await project();
   const files = await unzip(join(await writeProject(p)));

@@ -154,6 +154,8 @@ export class ReliefTab {
 
   /** The inlay parts made for the model `id` (for Split by colour). */
   inlays(id: number): InlayPart[] { return this.inlaysOf.get(id) ?? []; }
+  /** The inlays a project kept for the model `id`. */
+  setInlays(id: number, inlays: InlayPart[]): void { if (inlays.length) this.inlaysOf.set(id, inlays); else this.inlaysOf.delete(id); }
 
   getState(): ReliefState { return { colours: this.colours.map((c) => (c ? { ...c } : null)) }; }
   setState(s: Partial<ReliefState> | null | undefined): void {
