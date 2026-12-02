@@ -42,6 +42,7 @@ import { Library } from './library-view.ts';
 import { readInputs, writeInputs, type InputValues } from './inputs.ts';
 import { DabQueue } from './stroke.ts';
 import { HistoryPanel } from './history-view.ts';
+import { installGlbExport } from './glb-export.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -902,7 +903,7 @@ function updateButtons() {
   const has = !!loaded;
   $<HTMLButtonElement>('prepare-texture').disabled = !has || !loaded!.use.some((u, i) => u === 'texture' && loaded!.pictures[i]);
   $<HTMLButtonElement>('paint-textures').disabled = !has || !anyPaintSource() || jobs.busy;
-  for (const id of ['export-3mf', 'export-stl']) $<HTMLButtonElement>(id).disabled = !has;
+  for (const id of ['export-3mf', 'export-stl', 'export-glb']) $<HTMLButtonElement>(id).disabled = !has;
   $<HTMLButtonElement>('finish-run').disabled = !has || jobs.busy;
   const pieces = !!cut.pieces;
   if (!pieces && exportWhat === 'pieces') setExportWhat('model');
@@ -1800,6 +1801,11 @@ $('export-stl').onclick = async () => {
   const name = exportName();
   await save(`${name}.stl`, [stl(loaded.model.mesh, name)]);
 };
+
+installGlbExport($<HTMLButtonElement>('export-glb'), $<HTMLInputElement>('export-glb-texture'), {
+  paint: () => paint, mesh: () => loaded?.model.mesh ?? null, palette: () => palette, names: () => names,
+  exportName, save, status, progress, info: (t) => { $('export-info').textContent = t; },
+});
 
 /** How deep each colour reaches into a split by colour, mm. */
 const splitDepth = () => { const v = num('split-depth'); return Number.isFinite(v) && v > 0 ? Math.max(0.2, Math.min(10, v)) : 1.2; };

@@ -3,6 +3,7 @@
 // panel with its branches, and the other 0.5 views and exports as they come.
 
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 export async function smokeInfra({ page, check, open, out }) {
   const statusText = () => page.textContent('#status');
@@ -61,6 +62,28 @@ export async function smokeInfra({ page, check, open, out }) {
   check((await paintState()) === afterBrush, 'and the branch left behind can be gone back to');
   check(/step/.test(await page.textContent('#history-info')), `the panel says how much it keeps: ${await page.textContent('#history-info')}`);
   await page.screenshot({ path: join(out, 'history.png') });
+
+  // ---------- Save › Coloured GLB, with vertex colours and with a baked texture ----------
+  {
+    const glbJson = async (file) => {
+      const b = readFileSync(file);
+      if (b.readUInt32LE(0) !== 0x46546c67) return null;
+      const len = b.readUInt32LE(12);
+      return { json: JSON.parse(b.subarray(20, 20 + len).toString()), size: b.length };
+    };
+    await page.uncheck('#export-glb-texture');
+    const [d1] = await Promise.all([page.waitForEvent('download'), page.click('#export-glb')]);
+    await d1.saveAs(join(out, 'cube.glb'));
+    const a = await glbJson(join(out, 'cube.glb'));
+    const prims = a?.json.meshes[0].primitives ?? [];
+    check(!!a && prims.length >= 2 && prims.every((p) => p.attributes.COLOR_0 !== undefined) && a.json.materials.every((m) => /^Filament \d/.test(m.name)), `a coloured GLB: ${prims.length} colours, each a primitive with vertex colours (${a?.size} bytes)`);
+    await page.check('#export-glb-texture');
+    const [d2] = await Promise.all([page.waitForEvent('download'), page.click('#export-glb')]);
+    await d2.saveAs(join(out, 'cube-texture.glb'));
+    const t = await glbJson(join(out, 'cube-texture.glb'));
+    check(!!t && t.json.images?.length === 1 && t.json.accessors[0].count === 36 && /texture/.test(await page.textContent('#export-info')), `a GLB with the paint baked into a texture on the cube's own 12 triangles: ${await page.textContent('#export-info')}`);
+    await page.uncheck('#export-glb-texture');
+  }
 
   // ---------- the brush on a bigger model: a sphere of about 200,000 triangles ----------
   {
