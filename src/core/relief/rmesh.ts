@@ -156,7 +156,7 @@ export function uniqueEdges(T: ArrayLike<number>, nv: number): { edges: Uint32Ar
     for (let i = 0; i < m; i++) out[count[key[order[i]]]++] = order[i];
     return out;
   };
-  let order = new Uint32Array(m);
+  let order: Uint32Array = new Uint32Array(m);
   for (let i = 0; i < m; i++) order[i] = i;
   order = pass(hi, order);
   order = pass(lo, order);
