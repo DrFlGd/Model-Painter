@@ -9,6 +9,10 @@
 // the split triangles, whole and pushed back, fills the hairline cracks a GPU
 // leaves where leaves meet a neighbour's edge, and is what picking sees of
 // them (pick.ts): every mesh triangle drawn whole exactly once.
+//
+// With `PaintView.deferSync` on (the page sets it), the drawn triangles catch
+// up with the paint once per frame, just before it is drawn, however many
+// dabs a pointer move made; the backing is kept up a triangle at a time.
 
 import * as THREE from 'three';
 import type { IndexedMesh } from '../core/mesh.ts';
@@ -89,6 +93,20 @@ export class PaintView extends PaintModel {
   private paletteColours: THREE.Color[];
   /** called after the paint changed (the app updates its numbers) */
   onChange: (() => void) | null = null;
+  /** the paint changed since the drawn triangles last caught up */
+  private pending = false;
+  /** each split triangle's slot in the backing */
+  private backingSlot = new Map<number, number>();
+  private backingFaces: number[] = [];
+  private backingLow = Infinity;
+  private backingHigh = -1;
+  private backingAll = true;
+
+  /** Catch up once per frame (PaintView.flushAll before drawing) rather than after every change. */
+  static deferSync = false;
+  private static live = new Set<PaintView>();
+  /** Brings every paint view's drawn triangles up to date: call before drawing. */
+  static flushAll(): void { for (const v of PaintView.live) v.flush(); }
 
   constructor(mesh: IndexedMesh, palette: RGB[], names: string[] = []) {
     super(mesh);
@@ -117,6 +135,7 @@ export class PaintView extends PaintModel {
     this.object.add(back, front);
     this.all = true;
     this.sync();
+    PaintView.live.add(this);
   }
 
   /** The colours to show the paint in, and their names (kept as they were when not given). */
@@ -150,9 +169,22 @@ export class PaintView extends PaintModel {
     super.moved();
   }
 
-  protected override changed(): void { super.changed(); this.sync(); this.onChange?.(); }
+  protected override changed(): void {
+    super.changed();
+    this.pending = true;
+    if (!PaintView.deferSync) this.flush();
+    this.onChange?.();
+  }
+
+  /** The drawn triangles caught up with the paint (now, rather than before the next frame). */
+  flush(): void {
+    if (!this.pending) return;
+    this.pending = false;
+    this.sync();
+  }
 
   dispose(): void {
+    PaintView.live.delete(this);
     this.geometry.dispose(); this.backing.dispose(); this.material.dispose(); this.backingMaterial.dispose();
   }
 
@@ -241,9 +273,11 @@ export class PaintView extends PaintModel {
       this.ranges = [];
       for (let f = 0; f < this.count; f++) this.writeFace(f);
       this.all = false;
+      this.backingAll = true;
     } else {
       for (const f of this.dirty) this.writeFace(f);
       if (this.stale > Math.max(65536, (this.end - this.count) >> 1)) { this.all = true; this.dirty.clear(); this.sync(); return; }
+      if (!this.backingAll) for (const f of this.dirty) this.backFace(f);
     }
     this.dirty.clear();
     this.geometry.setDrawRange(0, this.end * 3);
@@ -259,35 +293,83 @@ export class PaintView extends PaintModel {
   }
 
   private backingCapacity = 0;
-  private syncBacking() {
-    const n = this.codes.size;
-    if (!this.backingCapacity || n > this.backingCapacity || (this.backingCapacity > 4096 && n < this.backingCapacity / 4)) {
-      this.backing.dispose();
-      this.backingCapacity = Math.max(256, Math.ceil(n * 1.5));
-      this.backing.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.backingCapacity * 9), 3));
-      this.backing.setAttribute('paint', new THREE.BufferAttribute(new Uint8Array(this.backingCapacity * 3), 1));
-      this.backing.setAttribute('face', new THREE.BufferAttribute(new Float32Array(this.backingCapacity * 3), 1));
-    }
+
+  /** Room for `n` split triangles in the backing, its contents kept. */
+  private backingRoom(n: number, shrink = false): boolean {
+    if (this.backingCapacity && n <= this.backingCapacity && !(shrink && this.backingCapacity > 4096 && n < this.backingCapacity / 4)) return false;
+    const old = this.backingCapacity ? {
+      pos: (this.backing.getAttribute('position') as THREE.BufferAttribute).array as Float32Array,
+      col: (this.backing.getAttribute('paint') as THREE.BufferAttribute).array as Uint8Array,
+      ids: (this.backing.getAttribute('face') as THREE.BufferAttribute).array as Float32Array,
+    } : null;
+    this.backing.dispose();
+    this.backingCapacity = Math.max(256, Math.ceil(n * 1.5));
+    const pos = new Float32Array(this.backingCapacity * 9), col = new Uint8Array(this.backingCapacity * 3), ids = new Float32Array(this.backingCapacity * 3);
+    const keep = Math.min(this.backingFaces.length, this.backingCapacity);
+    if (old) { pos.set(old.pos.subarray(0, keep * 9)); col.set(old.col.subarray(0, keep * 3)); ids.set(old.ids.subarray(0, keep * 3)); }
+    this.backing.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.backing.setAttribute('paint', new THREE.BufferAttribute(col, 1));
+    this.backing.setAttribute('face', new THREE.BufferAttribute(ids, 1));
+    return true;
+  }
+
+  /** Writes split triangle `f` whole into backing slot `t`. */
+  private backWrite(t: number, f: number) {
     const pos = (this.backing.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
     const col = (this.backing.getAttribute('paint') as THREE.BufferAttribute).array as Uint8Array;
     const ids = (this.backing.getAttribute('face') as THREE.BufferAttribute).array as Float32Array;
     const P = this.mesh.positions, T = this.mesh.triangles;
-    let t = 0;
-    for (const f of this.codes.keys()) {
-      for (let k = 0; k < 3; k++) {
-        const v = T[f * 3 + k] * 3;
-        pos[t * 9 + k * 3] = P[v]; pos[t * 9 + k * 3 + 1] = P[v + 1]; pos[t * 9 + k * 3 + 2] = P[v + 2];
-      }
-      col[t * 3] = col[t * 3 + 1] = col[t * 3 + 2] = this.faceMaterial[f];
-      ids[t * 3] = ids[t * 3 + 1] = ids[t * 3 + 2] = f;
-      t++;
+    for (let k = 0; k < 3; k++) {
+      const v = T[f * 3 + k] * 3;
+      pos[t * 9 + k * 3] = P[v]; pos[t * 9 + k * 3 + 1] = P[v + 1]; pos[t * 9 + k * 3 + 2] = P[v + 2];
     }
+    col[t * 3] = col[t * 3 + 1] = col[t * 3 + 2] = this.faceMaterial[f];
+    ids[t * 3] = ids[t * 3 + 1] = ids[t * 3 + 2] = f;
+    if (t < this.backingLow) this.backingLow = t;
+    if (t > this.backingHigh) this.backingHigh = t;
+  }
+
+  /** Triangle `f` changed: its place in the backing (added, rewritten, or taken out with the last one moved into its slot). */
+  private backFace(f: number) {
+    const slot = this.backingSlot.get(f);
+    if (this.codes.has(f)) {
+      if (slot !== undefined) { this.backWrite(slot, f); return; }
+      const t = this.backingFaces.length;
+      if (this.backingRoom(t + 1)) { this.backingLow = 0; this.backingHigh = t; }
+      this.backingFaces.push(f);
+      this.backingSlot.set(f, t);
+      this.backWrite(t, f);
+    } else if (slot !== undefined) {
+      const last = this.backingFaces.pop()!;
+      this.backingSlot.delete(f);
+      if (last !== f) { this.backingFaces[slot] = last; this.backingSlot.set(last, slot); this.backWrite(slot, last); }
+      if (this.backingHigh >= this.backingFaces.length) this.backingHigh = Math.max(this.backingLow, this.backingFaces.length - 1);
+    }
+  }
+
+  private syncBacking() {
+    if (this.backingAll) {
+      // every split triangle again
+      this.backingAll = false;
+      this.backingFaces = [...this.codes.keys()];
+      this.backingSlot = new Map(this.backingFaces.map((f, i) => [f, i]));
+      this.backingRoom(this.backingFaces.length, true);
+      this.backingLow = 0; this.backingHigh = -1;
+      for (let t = 0; t < this.backingFaces.length; t++) this.backWrite(t, this.backingFaces[t]);
+      this.backingLow = 0;
+    }
+    const n = this.backingFaces.length;
     this.backing.setDrawRange(0, n * 3);
-    for (const name of ['position', 'paint', 'face']) {
-      const a = this.backing.getAttribute(name) as THREE.BufferAttribute;
-      a.clearUpdateRanges();
-      a.addUpdateRange(0, Math.max(1, n * (name === 'position' ? 9 : 3)));
-      a.needsUpdate = true;
+    if (this.backingHigh >= this.backingLow) {
+      for (const name of ['position', 'paint', 'face']) {
+        const a = this.backing.getAttribute(name) as THREE.BufferAttribute;
+        const w = name === 'position' ? 9 : 3;
+        a.clearUpdateRanges();
+        a.addUpdateRange(this.backingLow * w, Math.max(1, (this.backingHigh - this.backingLow + 1) * w));
+        a.needsUpdate = true;
+      }
     }
+    this.backingLow = Infinity;
+    this.backingHigh = -1;
   }
 }

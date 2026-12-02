@@ -16,7 +16,8 @@
     "tauri": "tauri",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc -p .",
-    "smoke": "vite build && node scripts/smoke.mjs"
+    "smoke": "vite build && node scripts/smoke.mjs",
+    "bench": "node scripts/bench-brush.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.10.1",

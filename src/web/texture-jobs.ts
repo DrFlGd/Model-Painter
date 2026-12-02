@@ -7,6 +7,8 @@ import { DEFAULT_SETTINGS } from '../core/texpaint.ts';
 import { FINISH_DEFAULTS, type FinishSettings } from '../core/finish.ts';
 import type { FinishedModel } from '../core/finish-map.ts';
 import type { CutFace, CutSettings, JointReport } from '../core/cut.ts';
+import type { SplitOptions, SplitResult } from '../core/split-colours.ts';
+import type { IndexedMesh } from '../core/mesh.ts';
 
 /** The model made watertight: the model to show, and what finishing did. */
 export interface FinishOutput {
@@ -49,6 +51,7 @@ export type Request = { id: number } & (
   | { op: 'paint'; settings: TextureSettings; suggestion: Suggestion | null }
   | { op: 'finish'; groups: Uint32Array; paint: FinishPaint | null; settings: FinishSettings; baseMaterial: number }
   | { op: 'cut'; key: string; groups: Uint32Array; solid: boolean; sheet: number; settings: CutSettings; paint: FinishPaint | null; baseMaterial: number }
+  | { op: 'split'; mesh: IndexedMesh; faceMaterial: Uint8Array; count: number; options: SplitOptions }
 );
 
 type Waiting = { resolve: (v: never) => void; reject: (e: Error) => void; progress?: Progress };
@@ -142,6 +145,15 @@ export class TextureJobs {
   async cut(key: string, groups: Uint32Array, solid: boolean, sheet: number, settings: CutSettings, paint: FinishPaint | null, baseMaterial: number, progress?: Progress): Promise<CutOutput> {
     await this.ready();
     return this.ask({ op: 'cut', key, groups, solid, sheet, settings, paint, baseMaterial }, progress);
+  }
+
+  /**
+   * The paint split into a solid part per colour (split-colours.ts), in the
+   * worker so a big model does not hold the page up. The mesh and colours
+   * are copied over, so the caller keeps them.
+   */
+  split(mesh: IndexedMesh, faceMaterial: Uint8Array, count: number, options: SplitOptions = {}, progress?: Progress): Promise<SplitResult> {
+    return this.ask({ op: 'split', mesh: { positions: mesh.positions, triangles: mesh.triangles }, faceMaterial, count, options }, progress);
   }
 
   /** Stops whatever the worker is doing. */

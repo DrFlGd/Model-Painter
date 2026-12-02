@@ -27,7 +27,6 @@ import { MAX_COLOURS } from '../core/paint-model.ts';
 import { painted3mf, parts3mf, stl } from '../core/export.ts';
 import { filamentName } from '../core/colour-name.ts';
 import { join } from '../core/zip-write.ts';
-import { splitByMaterial } from '../core/split-colours.ts';
 import { insidePolygon, type FillMode, type FillRule } from '../core/paint-fill.ts';
 import { FINISH_DEFAULTS, type FinishSettings } from '../core/finish.ts';
 import { openEdges } from '../core/mesh.ts';
@@ -41,6 +40,7 @@ import { isProjectName, readProject, writeProject, PROJECT_EXTENSION, PROJECT_VE
 import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
 import { Library } from './library-view.ts';
 import { readInputs, writeInputs, type InputValues } from './inputs.ts';
+import { DabQueue } from './stroke.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -63,6 +63,9 @@ $('theme').onclick = () => setTheme(document.documentElement.dataset.theme !== '
 const stage = new Stage($('stage'));
 const jobs = new TextureJobs();
 const view = stage.renderer.domElement;
+// the paint's drawn triangles catch up once a frame, however many dabs came in it
+PaintView.deferSync = true;
+stage.beforeDraw = () => PaintView.flushAll();
 
 // ---------- status and progress ----------
 function status(text: string) { $('status').textContent = text; }
@@ -1195,6 +1198,7 @@ function brushAt(x: number, y: number): THREE.Vector3 | null {
   paint.brush(hit.point, brushRadius(), active, { facing });
   return hit.point;
 }
+const dabs = new DabQueue((x, y) => { if (stroke) brushAt(x, y); }, () => stage.render());
 
 view.addEventListener('pointerdown', (e) => {
   if (tab !== 'paint' || !paint || !picker) return;
@@ -1238,17 +1242,17 @@ view.addEventListener('pointermove', (e) => {
   hover = local(e);
   if (stroke && paint) {
     const [x, y] = hover, [lx, ly] = stroke.last;
-    const at = brushAt(x, y);
-    // a fast stroke: the brush also at points between
+    const at = picker?.hit(stage.camera, x, y, stage.width, stage.height)?.point ?? null;
+    // a fast stroke: the brush also at points between, painted a frame's worth at a time (stroke.ts)
     const rpx = brushRadius() * pixelsPerMm(at);
     const d = Math.hypot(x - lx, y - ly);
-    const steps = Math.min(12, Math.floor(d / Math.max(2, rpx * 0.6)));
-    for (let s = 1; s < steps; s++) brushAt(lx + ((x - lx) * s) / steps, ly + ((y - ly) * s) / steps);
+    const steps = Math.max(1, Math.min(24, Math.floor(d / Math.max(2, rpx * 0.4))));
+    for (let s = 1; s <= steps; s++) dabs.add(lx + ((x - lx) * s) / steps, ly + ((y - ly) * s) / steps);
     stroke.last = [x, y];
   }
   updateHover();
 });
-const endStroke = () => { if (stroke) { stroke = null; updatePaintInfo(); updateHistory(); } orbiting = false; updateHover(); };
+const endStroke = () => { if (stroke) { dabs.flush(); stroke = null; updatePaintInfo(); updateHistory(); } orbiting = false; updateHover(); };
 view.addEventListener('pointerup', endStroke);
 view.addEventListener('pointercancel', endStroke);
 view.addEventListener('pointerleave', () => { hover = null; paint?.showBrush(null, 0); drawOverlay(); stage.render(); });
@@ -1807,11 +1811,12 @@ for (const id of ['export-keep', 'export-one', 'export-thumb', 'split-depth']) $
 $('export-split').onclick = async () => {
   if (await savePieces('split') || !paint) return;
   const name = exportName();
-  progress('Splitting the model by colour…', 0.2);
+  progress('Splitting the model by colour…', 0.2, () => jobs.cancel());
   await frame();
   try {
     const baked = paint.baked();
-    const split = await splitByMaterial(baked.mesh, baked.faceMaterial, palette.length, { depth: splitDepth() });
+    // in the worker: manifold on a big model would hold the page up
+    const split = await jobs.split(baked.mesh, baked.faceMaterial, palette.length, { depth: splitDepth() });
     progress('Writing the 3MF…', 0.8);
     await frame();
     const parts = split.parts.map((p) => ({ name: `Colour ${p.material + 1}`, mesh: p.mesh, colour: p.material }));
@@ -1822,7 +1827,7 @@ $('export-split').onclick = async () => {
     }
   } catch (e) {
     const msg = errorText(e);
-    status(/manifold|closed|NotManifold|wound/i.test(msg) ? 'Split by colour needs a closed model (no holes or loose edges). The painted 3MF works for any model.' : `Split by colour failed: ${msg}`);
+    status(/manifold|closed|NotManifold|wound/i.test(msg) ? 'Split by colour needs a closed model (no holes or loose edges). The painted 3MF works for any model.' : e instanceof Cancelled ? 'Split by colour stopped.' : `Split by colour failed: ${msg}`);
   } finally { progress(null); }
 };
 
