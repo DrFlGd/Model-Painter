@@ -45,7 +45,12 @@ export interface FaceState { m: number; code: string | undefined }
  * More state that a step of undo keeps with the paint (the stamps placed on
  * it): saved before the step changes it, and put back on undo and redo.
  */
-export interface UndoState { save(): unknown; load(state: unknown): void }
+export interface UndoState {
+  save(): unknown;
+  load(state: unknown): void;
+  /** after the mesh's vertices moved */
+  moved?(): void;
+}
 
 export interface StampOptions {
   /** stop splitting once a piece is this many pixels across (default 1.5) */
@@ -118,6 +123,7 @@ export class PaintModel {
   moved(): void {
     this.measure();
     this.normals = null;
+    this.extra?.moved?.();
     this.all = true;
     this.changed();
   }
