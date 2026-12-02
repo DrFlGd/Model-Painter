@@ -51,6 +51,36 @@ function png(w, h, pixel) {
 const QUARTERS = [[220, 30, 30], [30, 180, 60], [30, 60, 220], [245, 245, 245]];
 writeFileSync(join(out, 'quarters.png'), png(64, 64, (x, y) => [...QUARTERS[(y < 32 ? 0 : 2) + (x < 32 ? 0 : 1)], 255]));
 
+// a 40 mm open plate as Dark STL exports one (GLB, Y up): one material with a height map in
+// extras.modelWorkshop (docs/INTERCHANGE.md §4.3), a white disc in the middle on mid grey
+{
+  const disc = png(64, 64, (x, y) => { const v = Math.hypot(x - 31.5, y - 31.5) < 16 ? 255 : 128; return [v, v, v, 255]; });
+  const pos = Float32Array.from([0, 0, 0, 40, 0, 0, 40, 0, -40, 0, 0, -40]);
+  const uv = Float32Array.from([0, 1, 1, 1, 1, 0, 0, 0]);
+  const idx = Uint16Array.from([0, 1, 2, 0, 2, 3, 0, 0]);
+  const bin = Buffer.concat([Buffer.from(pos.buffer), Buffer.from(uv.buffer), Buffer.from(idx.buffer)]);
+  const json = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    buffers: [{ byteLength: bin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 48 }, { buffer: 0, byteOffset: 48, byteLength: 32 }, { buffer: 0, byteOffset: 80, byteLength: 12 }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, -40], max: [40, 0, 0] },
+      { bufferView: 1, componentType: 5126, count: 4, type: 'VEC2' },
+      { bufferView: 2, componentType: 5123, count: 6, type: 'SCALAR' },
+    ],
+    images: [{ uri: `data:image/png;base64,${disc.toString('base64')}`, name: 'disc-height.png' }],
+    textures: [{ source: 0 }],
+    materials: [{ name: 'Plate', extras: { modelWorkshop: { height: { index: 0, midLevel: 0.5, depth: 2 } } } }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2, material: 0 }] }],
+  };
+  let text = Buffer.from(JSON.stringify(json));
+  text = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4, 0x20)]);
+  const chunk = (type, data) => { const h = Buffer.alloc(8); h.writeUInt32LE(data.length, 0); h.writeUInt32LE(type, 4); return Buffer.concat([h, data]); };
+  const body = Buffer.concat([chunk(0x4e4f534a, text), chunk(0x004e4942, bin)]);
+  const head = Buffer.alloc(12); head.writeUInt32LE(0x46546c67, 0); head.writeUInt32LE(2, 4); head.writeUInt32LE(12 + body.length, 8);
+  writeFileSync(join(out, 'plate-height.glb'), Buffer.concat([head, body]));
+}
+
 // a 40 mm cube (in the units each format has), every face showing the whole texture
 const C = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
 const QUADS = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
@@ -1490,6 +1520,67 @@ await smokeMixing({ page, check, open, out, unzip });
   await paintAndSave('relief-cube', 4);
   await page.click('button[data-tab="relief"]');
   check(await page.isVisible('#relief-need') && /Finish tab/.test(await page.textContent('#relief-need-text')), `the Relief tab asks for the watertight model first: ${await page.textContent('#relief-need-text')}`);
+  // on the model as opened, with no Finish: Mesh only, Simplify and the walls measured; Textures, Paint, Save and Finish on the result; undone
+  const relief = () => page.evaluate(() => {
+    const mp = window.modelPainter, m = mp.loaded.model;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 2; i < m.mesh.positions.length; i += 3) { lo = Math.min(lo, m.mesh.positions[i]); hi = Math.max(hi, m.mesh.positions[i]); }
+    return { n: m.mesh.triangles.length / 3, id: mp.loaded.id, shown: mp.shown, painted: mp.paint ? mp.paint.count : 0, height: hi - lo, uvs: !!m.uvs, materials: m.materials.length, history: document.getElementById('relief-history').textContent };
+  });
+  const waitPreview = (timeout = 120000) => page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout });
+  check(await page.isDisabled('#relief-colours-run') && await page.isDisabled('#relief-texture-run') && !(await page.isDisabled('#relief-simplify-run')) && !(await page.isDisabled('#relief-thickness-run')),
+    'on the model as opened, Simplify and Show thickness work; raised colours and texture wait for the watertight model');
+  const why = await page.textContent('#relief-displace-why');
+  check(await page.isDisabled('#relief-displace-run') && /no normal or height maps/.test(why) && /Dark STL/.test(why), `Displace says beside its button why it is off: ${why}`);
+  const opened = await relief();
+  await page.check('#relief-d-mesh-only');
+  check(!(await page.isDisabled('#relief-displace-run')) && (await page.textContent('#relief-displace-run')) === 'Preview mesh', 'Mesh only needs no maps');
+  await page.fill('#relief-d-vertices', '10');
+  await page.click('#relief-displace-run');
+  await waitPreview();
+  const meshText = await page.textContent('#relief-preview-text');
+  check(/^Mesh evened out \([\d,]+ vertices\): [\d,]+ triangles/.test(meshText), `Mesh evens out the model as opened: ${meshText}`);
+  await page.click('#relief-apply');
+  const meshed = await relief();
+  check(meshed.shown === 'original' && meshed.id !== opened.id && meshed.n > 10000 && meshed.painted === meshed.n && Math.abs(meshed.height - opened.height) < 0.05 && meshed.uvs && meshed.materials === opened.materials && /Mesh evened out/.test(meshed.history),
+    `applied in place of the model as opened, its paint, UVs and materials kept: ${JSON.stringify({ ...opened, history: undefined })} → ${JSON.stringify(meshed)}`);
+  await page.fill('#relief-simplify-to', '1');
+  await page.click('#relief-simplify-run');
+  await waitPreview();
+  await page.click('#relief-apply');
+  const simple = await relief();
+  check(simple.shown === 'original' && simple.n <= 1000 && simple.n > 12 && simple.painted === simple.n && simple.uvs && Math.abs(simple.height - opened.height) < 0.05, `Simplify works on it too: ${JSON.stringify(simple)}`);
+  await page.click('#relief-thickness-run');
+  await page.waitForFunction(() => /thinnest/.test(document.getElementById('relief-thickness-info').textContent) || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  check(/thinnest is [\d.]+ mm/.test(await page.textContent('#relief-thickness-info')), `the walls of the model as opened measured: ${await page.textContent('#relief-thickness-info')}`);
+  await page.click('#relief-thickness-run');
+  // the Textures tab paints the result, the Paint tab paints on it, and it saves
+  const repainted = await paintAndSave('relief-simplified', 4);
+  check(/Painted in 4 colours/.test(repainted.result) && repainted.painted > 0 && repainted.palette.split(';').length === 4, `the result paints from its texture and saves: ${repainted.result}`);
+  await page.click('button[data-tab="paint"]');
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await page.check('#fill-modes input[value="part"]');
+  await page.keyboard.press('3');
+  const rview = await page.locator('#stage > canvas').first().boundingBox();
+  await page.mouse.click(rview.x + rview.width / 2, rview.y + rview.height / 2);
+  await page.waitForTimeout(200);
+  check(/is colour 3 now/.test(await page.textContent('#status')), `the result paints by hand: ${await page.textContent('#status')}`);
+  await page.click('#paint-tools button[data-tool="brush"]');
+  await page.click('button[data-tab="finish"]');
+  await page.click('#finish-base button[data-base="none"]');
+  await page.click('#finish-run');
+  await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  check(/Watertight in/.test(await page.textContent('#status')), `and is made watertight: ${await page.textContent('#status')}`);
+  await page.click('#finish-show button[data-show="original"]');
+  // undone on the model as opened
+  await page.click('button[data-tab="relief"]');
+  check((await page.textContent('#relief-restart')) === 'Back to the model as opened' && (await page.locator('#relief-history li').count()) === 2, 'the steps on the model as opened are listed, with a way back to it');
+  await page.click('#relief-undo');
+  check((await relief()).n === meshed.n, 'Undo puts the evened-out model back');
+  await page.click('#relief-restart');
+  const back = await relief();
+  check(back.n === opened.n && back.shown === 'original' && (await page.locator('#relief-history li').count()) === 0, `Back to the model as opened: ${JSON.stringify(back)}`);
+  await page.uncheck('#relief-d-mesh-only');
   await page.click('button[data-tab="finish"]');
   await page.click('#finish-base button[data-base="none"]');
   await page.click('#finish-run');
@@ -1556,6 +1647,25 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.click('#relief-thickness-run');
   await page.click('#relief-restart');
   check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n && (await page.locator('#relief-history li').count()) === 0, 'Back to the watertight model undoes every step');
+  // Displace on a model as opened with a height map: no Finish needed
+  const plate = await open(['plate-height.glb']);
+  await page.click('button[data-tab="relief"]');
+  const mapsText = await page.textContent('#relief-maps');
+  check(/Plate: height map/.test(mapsText) && !(await page.isDisabled('#relief-displace-run')) && (await page.textContent('#relief-displace-run')) === 'Preview displace', `the plate's height map is read, Displace on: ${plate} ${mapsText}`);
+  await page.fill('#relief-d-vertices', '20');
+  await page.click('#relief-displace-run');
+  await waitPreview();
+  const dispText = await page.textContent('#relief-preview-text');
+  check(/^Displaced by its maps \([\d,]+ vertices, up to (0\.[5-9]|1\.\d)\d* mm\)/.test(dispText), `Displace raises the disc on the plate as opened: ${dispText}`);
+  await page.click('#relief-apply');
+  const displaced = await relief();
+  check(displaced.shown === 'original' && displaced.n > 20000 && displaced.height > 0.5 && displaced.height < 1.5 && /Displaced by its maps/.test(displaced.history), `applied in place of the plate: ${JSON.stringify(displaced)}`);
+  // a project keeps the model as displaced
+  const pbytes = await page.evaluate(async () => Array.from(await window.modelPainter.projectFile()));
+  await page.evaluate(async (b) => { await window.modelPainter.openProject(Uint8Array.from(b), 'plate.mpaint'); }, pbytes);
+  await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
+  const reopened = await relief();
+  check(reopened.n === displaced.n && Math.abs(reopened.height - displaced.height) < 1e-3 && reopened.uvs, `a project keeps the displaced model: ${JSON.stringify(reopened)}`);
   // a lithophane of the quarters, opened as a model of its own
   await page.setInputFiles('#relief-litho-file', join(out, 'quarters.png'));
   await page.fill('#relief-litho-width', '40');

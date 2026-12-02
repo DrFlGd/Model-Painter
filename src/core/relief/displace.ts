@@ -9,9 +9,12 @@
 // being pushed through themselves, and every vertex moves along its smoothed
 // normal. Optionally (4) the result is simplified back to a sensible size,
 // keeping paint borders, UV seams and sharp edges. Everything the model had
-// (UVs, colours, materials, parts, paint) is carried onto the result. Pure.
+// (UVs, colours, materials, parts, paint) is carried onto the result. A
+// model as opened (not made watertight) works too: its vertices at the same
+// place are joined first, and with no maps (or a strength of 0) only the
+// mesh is evened out, as Dark STL's Mesh. Pure.
 
-import type { IndexedMesh } from '../mesh.ts';
+import { weld, pickFaces, type IndexedMesh } from '../mesh.ts';
 import type { Picture } from '../texpaint.ts';
 import type { FinishedModel, FinishSource } from '../finish-map.ts';
 import { cornerNormals, fromIndexed, vertexNormals, surfaceArea, edgeForVertexCount, type RMesh, type Progress } from './rmesh.ts';
@@ -40,6 +43,29 @@ export function leafAt(n: PaintNode, p: Bary): number {
     }
     n = best;
   }
+}
+
+/**
+ * The model with its vertices at the same place joined (a model as opened
+ * often has its triangles apart at UV seams, or as a triangle soup), and
+ * triangles left with no area dropped; its UVs, colours, materials, parts and
+ * paint follow. A model made watertight comes back as it is.
+ */
+export function weldSource(src: FinishSource): FinishSource {
+  const n = src.mesh.triangles.length / 3;
+  const { mesh, kept } = weld(src.mesh);
+  if (kept.length === n && mesh.positions.length === src.mesh.positions.length) return src;
+  const pick = <T extends Float32Array | Uint8Array | Uint16Array | Uint32Array>(d: T, w: number) => pickFaces(d, w, kept);
+  let paint: FinishSource['paint'] = null;
+  if (src.paint) {
+    const codes = new Map<number, string>();
+    for (let i = 0; i < kept.length; i++) { const c = src.paint.codes.get(kept[i]); if (c) codes.set(i, c); }
+    paint = { colour: pick(src.paint.colour, 1), codes };
+  }
+  return {
+    ...src, mesh, uvs: src.uvs ? pick(src.uvs, 6) : null, vertexColours: src.vertexColours ? pick(src.vertexColours, 9) : null,
+    faceMaterial: pick(Uint16Array.from(src.faceMaterial), 1), faceGroup: pick(Uint32Array.from(src.faceGroup), 1), paint,
+  };
 }
 
 /** A material's maps, decoded. */
@@ -200,19 +226,23 @@ export interface Displaced {
 }
 
 /**
- * Mesh and Displace on a watertight model: evened out, displaced by the
- * materials' maps, maybe simplified. `maps` by material index.
+ * Mesh and Displace on a model (watertight or as opened): evened out,
+ * displaced by the materials' maps, maybe simplified. `maps` by material
+ * index; with none, or a strength of 0, the mesh is only evened out.
  */
-export function displaceModel(src: FinishSource, maps: Map<number, DecodedMaps>, settings: Partial<DisplaceSettings> = {}, progress?: Progress): Displaced {
+export function displaceModel(input: FinishSource, maps: Map<number, DecodedMaps>, settings: Partial<DisplaceSettings> = {}, progress?: Progress): Displaced {
   const s = { ...DISPLACE_DEFAULTS, ...settings };
+  const src = weldSource(input);
+  // no maps, or none of their relief: Mesh alone
+  const meshOnly = !maps.size || s.strength === 0;
   const sub = (lo: number, hi: number): Progress | undefined => progress && ((f, t) => progress(lo + (hi - lo) * f, t));
   progress?.(0, 'Evening out the mesh');
   const base = engineMesh(src);
   const even = evenOut(base, s.targetVertices, s.smooth, sub(0, 0.4));
   const carrier = even.mesh;
   const notes = [...even.notes];
-  progress?.(0.4, 'Working out the heights');
-  const r = reliefHeights(base, carrier, maps, s, even.spacing, sub(0.4, 0.75));
+  progress?.(0.4, meshOnly ? 'Evened out' : 'Working out the heights');
+  const r = meshOnly ? { heights: new Float64Array(carrier.positions.length / 3), notes: [] } : reliefHeights(base, carrier, maps, s, even.spacing, sub(0.4, 0.75));
   notes.push(...r.notes);
   let heights = r.heights;
   if (s.maxDisplacement > 0) heights = heights.map((h) => Math.min(Math.max(h, -s.maxDisplacement), s.maxDisplacement));
