@@ -1,0 +1,113 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { raiseColours, colourReliefModel } from '../src/core/relief/colour-relief.ts';
+import { subdivideMaxEdge } from '../src/core/relief/subdivide.ts';
+import { fromIndexed, isClosed, signedVolume, faceNormals, faceAreas } from '../src/core/relief/rmesh.ts';
+import { straightenBorders } from '../src/core/relief/borders.ts';
+import type { IndexedMesh } from '../src/core/mesh.ts';
+
+/** A box from (0,0,0) to (sx, sy, sz), split into triangles no longer than `edge`. */
+export function box(sx: number, sy: number, sz: number, edge: number): IndexedMesh {
+  const P: number[] = [];
+  for (let i = 0; i < 8; i++) P.push(i & 1 ? sx : 0, i & 2 ? sy : 0, i & 4 ? sz : 0);
+  const T: number[] = [];
+  for (const [a, c, d, e] of [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]) T.push(a, c, d, a, d, e);
+  const m = subdivideMaxEdge(fromIndexed({ positions: Float32Array.from(P), triangles: Uint32Array.from(T) }), edge);
+  return { positions: Float32Array.from(m.positions), triangles: m.triangles };
+}
+
+const centroid = (m: IndexedMesh, f: number) => [0, 1, 2].map((d) => (m.positions[m.triangles[f * 3] * 3 + d] + m.positions[m.triangles[f * 3 + 1] * 3 + d] + m.positions[m.triangles[f * 3 + 2] * 3 + d]) / 3);
+
+test('a colour raised on the top of a box adds its area times its height, its walls in its colour', async () => {
+  const m = box(20, 20, 10, 1);
+  const n = m.triangles.length / 3;
+  const N = faceNormals(m.positions, m.triangles);
+  const colour = new Uint8Array(n), cls = new Int32Array(n).fill(-1);
+  // a 10 × 10 square in the middle of the top, colour 2 (index 1)
+  for (let f = 0; f < n; f++) {
+    const c = centroid(m, f);
+    if (N[f * 3 + 2] > 0.9 && c[0] > 5 && c[0] < 15 && c[1] > 5 && c[1] < 15) { colour[f] = 1; cls[f] = 0; }
+  }
+  const out = await raiseColours({ mesh: m, colour, cls, classes: [{ height: 1.5 }] });
+  assert.ok(isClosed(out.mesh.triangles, out.mesh.positions.length / 3), 'closed');
+  const v = signedVolume(out.mesh.positions, out.mesh.triangles);
+  assert.ok(Math.abs(v - (4000 + 150)) < 0.5, `volume ${v}`);
+  // the walls and top are colour 2: everything above z = 10
+  const N2 = faceNormals(out.mesh.positions, out.mesh.triangles);
+  let walls = 0;
+  for (let t = 0; t < out.source.length; t++) {
+    const c = centroid(out.mesh, t);
+    if (c[2] > 10.01) { assert.equal(out.colour[t], 1); if (Math.abs(N2[t * 3 + 2]) < 0.1) walls++; }
+  }
+  assert.ok(walls >= 4, 'walls');
+});
+
+test('a sunk colour is taken out, and its inlay fits the pocket with the clearance', async () => {
+  const m = box(20, 20, 10, 1);
+  const n = m.triangles.length / 3;
+  const N = faceNormals(m.positions, m.triangles);
+  const colour = new Uint8Array(n), cls = new Int32Array(n).fill(-1);
+  for (let f = 0; f < n; f++) {
+    const c = centroid(m, f);
+    if (N[f * 3 + 2] > 0.9 && c[0] > 5 && c[0] < 15 && c[1] > 5 && c[1] < 15) { colour[f] = 2; cls[f] = 0; }
+  }
+  const out = await raiseColours({ mesh: m, colour, cls, classes: [{ height: -1, inlay: true }], clearance: 0.2 });
+  assert.ok(isClosed(out.mesh.triangles, out.mesh.positions.length / 3));
+  const v = signedVolume(out.mesh.positions, out.mesh.triangles);
+  assert.ok(Math.abs(v - (4000 - 100)) < 0.5, `volume ${v}`);
+  assert.equal(out.inlays.length, 1);
+  assert.equal(out.inlays[0].colour, 2);
+  // 9.6 × 9.6 × 0.8
+  assert.ok(Math.abs(out.inlays[0].volume - 9.6 * 9.6 * 0.8) < 0.3, `inlay ${out.inlays[0].volume}`);
+  // the pocket is colour 1 under its inlay
+  for (let t = 0; t < out.source.length; t++) { const c = centroid(out.mesh, t); if (c[2] < 9.99 && c[2] > 9 && c[0] > 5.5 && c[0] < 14.5 && c[1] > 5.5 && c[1] < 14.5) assert.equal(out.colour[t], 0); }
+});
+
+test('raised and sunk neighbours and a flat patch stay one closed solid', async () => {
+  const m = box(20, 20, 10, 0.8);
+  const n = m.triangles.length / 3;
+  const N = faceNormals(m.positions, m.triangles);
+  const colour = new Uint8Array(n), cls = new Int32Array(n).fill(-1);
+  for (let f = 0; f < n; f++) {
+    const c = centroid(m, f);
+    if (N[f * 3 + 2] > 0.9 && c[1] > 4 && c[1] < 16) { if (c[0] < 10) { colour[f] = 1; cls[f] = 0; } else { colour[f] = 2; cls[f] = 1; } }
+    if (N[f * 3] > 0.9 && c[1] > 4 && c[1] < 16 && c[2] > 2 && c[2] < 8) { colour[f] = 3; cls[f] = 2; }
+  }
+  const out = await raiseColours({ mesh: m, colour, cls, classes: [{ height: 0.6 }, { height: -0.6 }, { height: 1, flat: [1, 0, 0] }] });
+  assert.ok(isClosed(out.mesh.triangles, out.mesh.positions.length / 3));
+  const v = signedVolume(out.mesh.positions, out.mesh.triangles);
+  const area = [0, 0, 0];
+  const A = faceAreas(m.positions, m.triangles);
+  for (let f = 0; f < n; f++) if (cls[f] >= 0) area[cls[f]] += A[f];
+  const want = 4000 + 0.6 * area[0] - 0.6 * area[1] + area[2];
+  assert.ok(Math.abs(v - want) < 0.05, `volume ${v}, ${want}`);
+});
+
+test('the relief model carries the materials and paint', async () => {
+  const m = box(10, 10, 10, 1);
+  const n = m.triangles.length / 3;
+  const colour = new Uint8Array(n), cls = new Int32Array(n).fill(-1);
+  const N = faceNormals(m.positions, m.triangles);
+  for (let f = 0; f < n; f++) if (N[f * 3 + 2] > 0.9 && centroid(m, f)[0] < 5) { colour[f] = 1; cls[f] = 0; }
+  const material = Uint16Array.from({ length: n }, (_, f) => (N[f * 3 + 2] > 0.9 ? 1 : 0));
+  const r = await colourReliefModel({ mesh: m, uvs: null, vertexColours: null, faceMaterial: material, faceGroup: new Uint32Array(n) },
+    { mesh: m, source: Uint32Array.from({ length: n }, (_, i) => i), colour, cls }, [{ height: 1 }], { straighten: 2 });
+  const out = r.model;
+  assert.ok(out.paint);
+  const tops = [...out.paint!.colour].filter((c) => c === 1).length;
+  assert.ok(tops > 10);
+  assert.ok(out.faceMaterial.some((x) => x === 1));
+});
+
+test('straightening moves a jagged border in its plane only', () => {
+  // a flat square grid, colour by a staircase
+  const P: number[] = [], T: number[] = [];
+  const k = 10;
+  for (let j = 0; j <= k; j++) for (let i = 0; i <= k; i++) P.push(i, j, 0);
+  for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) { const a = j * (k + 1) + i; T.push(a, a + 1, a + k + 2, a, a + k + 2, a + k + 1); }
+  const mesh = { positions: Float32Array.from(P), triangles: Uint32Array.from(T) };
+  const colour = new Uint8Array(T.length / 3);
+  for (let f = 0; f < colour.length; f++) { const c = centroid(mesh, f); colour[f] = c[0] + 0.3 * Math.round(c[1]) % 2 > 5 ? 1 : 0; }
+  const s = straightenBorders(mesh, colour, { rounds: 3 });
+  for (let i = 2; i < s.mesh.positions.length; i += 3) assert.equal(s.mesh.positions[i], 0);
+});
