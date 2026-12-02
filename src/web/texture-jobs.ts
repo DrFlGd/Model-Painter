@@ -9,6 +9,8 @@ import type { FinishedModel } from '../core/finish-map.ts';
 import type { CutFace, CutPlane, CutSection, CutSettings, JointReport } from '../core/cut.ts';
 import type { SplitOptions, SplitResult } from '../core/split-colours.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
+import type { PhotoView } from '../core/photo/project.ts';
+import type { PhotoPaint } from '../core/photo/paint.ts';
 
 /** The model made watertight: the model to show, and what finishing did. */
 export interface FinishOutput {
@@ -53,6 +55,7 @@ export type Request = { id: number } & (
   | { op: 'cut'; key: string; groups: Uint32Array; solid: boolean; sheet: number; settings: CutSettings; paint: FinishPaint | null; baseMaterial: number }
   | { op: 'split'; mesh: IndexedMesh; faceMaterial: Uint8Array; count: number; options: SplitOptions }
   | { op: 'section'; key: string; groups: Uint32Array; solid: boolean; sheet: number; plane: CutPlane; wall: number }
+  | { op: 'photo-suggest' | 'photo-paint'; key: string; photos: PhotoView[]; settings: TextureSettings }
 );
 
 type Waiting = { resolve: (v: never) => void; reject: (e: Error) => void; progress?: Progress };
@@ -161,6 +164,22 @@ export class TextureJobs {
   async section(key: string, groups: Uint32Array, solid: boolean, sheet: number, plane: CutPlane, wall: number, progress?: Progress): Promise<CutSection> {
     await this.ready();
     return this.ask({ op: 'section', key, groups, solid, sheet, plane, wall }, progress);
+  }
+
+  /**
+   * The colours that best stand for what photos show of the model
+   * (photo/paint.ts). `key` names the photos and their cameras: the worker
+   * keeps them made ready (their depth passes) while it is the same.
+   */
+  async photoSuggest(key: string, photos: PhotoView[], settings: Partial<TextureSettings>, progress?: Progress): Promise<Suggestion> {
+    await this.ready();
+    return this.ask({ op: 'photo-suggest', key, photos, settings: { ...DEFAULT_SETTINGS, ...settings } }, progress);
+  }
+
+  /** Paints the triangles the photos see, in the palette the settings give. */
+  async photoPaint(key: string, photos: PhotoView[], settings: Partial<TextureSettings>, progress?: Progress): Promise<PhotoPaint> {
+    await this.ready();
+    return this.ask({ op: 'photo-paint', key, photos, settings: { ...DEFAULT_SETTINGS, ...settings } }, progress);
   }
 
   /** Stops whatever the worker is doing. */
