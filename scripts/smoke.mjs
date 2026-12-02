@@ -435,6 +435,12 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.click('#finish-show button[data-show="original"]');
   check(await page.isVisible('#export-which') && /original/.test(await page.textContent('#export-which')), `with the original shown, the Save panel says it saves that: ${await page.textContent('#export-which')}`);
   await page.click('#finish-show button[data-show="finished"]');
+  // the chain over the view: what was done, in order, the model shown marked
+  const chain = await page.textContent('#chain');
+  check(/Opened→Watertight/.test(chain.replace(/\s/g, '')) && (await page.textContent('#chain .link.on')) === 'Watertight', `the chain shows what was done, the watertight model shown: ${chain}`);
+  await page.click('#chain .link[data-go="original"]');
+  check(await page.isVisible('#export-which') && (await page.textContent('#chain .link.on')) === 'Opened', 'a link of the chain shows that model');
+  await page.click('#chain .link[data-go="finished"]');
   const size = await page.textContent('#size-info');
   check(/× 37\.0 mm/.test(size) || /mm/.test(size), `its size: ${size}`);
   await page.screenshot({ path: join(out, 'finish.png') });
@@ -1320,6 +1326,20 @@ await page.dispatchEvent('#brush-num', 'change');
   await undo(); await undo(); await undo();
   const end = { paint: await paintState(), palette: await page.evaluate(() => window.modelPainter.palette.length) };
   check(JSON.stringify(end) === JSON.stringify(start), `undo goes back to the cube as it was, with ${end.palette} colours`);
+
+  // a Clean step makes the model again: a stamp stays a stamp, on its face
+  await page.click('#paint-tools button[data-tool="image"]');
+  await page.keyboard.press('2');
+  await page.mouse.click(...mid);
+  await stamped('The grinning face emoji');
+  await page.keyboard.press('Escape');
+  const s0 = await areas();
+  const stampsBefore = (await records()).length;
+  await goTab(page, 'clean');
+  await page.click('#clean-dedupe');
+  await page.waitForFunction(() => /duplicate/i.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  await goTab(page, 'paint');
+  check(stampsBefore === 1 && (await records()).length === 1 && JSON.stringify(await areas()) === JSON.stringify(s0), `a Clean step keeps the stamp a stamp: ${(await records()).length} (${await statusText()})`);
 }
 
 // the library: Ctrl+S names the work and keeps it; saving again keeps the save before; it opens again from the Library,
