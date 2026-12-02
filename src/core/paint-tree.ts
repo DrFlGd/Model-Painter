@@ -385,3 +385,34 @@ export function leafCode(state: number): string {
   w.leaf(state);
   return w.toString();
 }
+
+/**
+ * A code with every leaf's state changed by `map`, its splits kept exactly
+ * (a mixing project's filaments are numbered apart from the palette's).
+ */
+export function remapCode(code: string, map: (state: number) => number, w = new CodeWriter()): string {
+  if (!code) return code;
+  w.reset();
+  let pos = code.length - 1;
+  const nibble = () => {
+    if (pos < 0) return 0;
+    const c = code.charCodeAt(pos--);
+    return c <= 57 ? c - 48 : (c | 32) - 87;
+  };
+  const KIDS = [0, 2, 3, 4];
+  const visit = (d: number): void => {
+    const c0 = nibble();
+    const sides = c0 & 3;
+    // as walkCode reads it: a node at the depth limit is a leaf
+    if (sides === 0 || d >= 39) {
+      let state = c0 >> 2;
+      if (state === 3) { let extra = nibble(); while (extra === 15) { state += 15; extra = nibble(); } state += extra; }
+      w.leaf(map(state));
+      return;
+    }
+    w.split(sides, c0 >> 2);
+    for (let i = 0; i < KIDS[sides]; i++) visit(d + 1);
+  };
+  visit(0);
+  return w.toString();
+}

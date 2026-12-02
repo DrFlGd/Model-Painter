@@ -11,6 +11,8 @@ import type { SplitOptions, SplitResult } from '../core/split-colours.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
 import type { PhotoView } from '../core/photo/project.ts';
 import type { PhotoPaint } from '../core/photo/paint.ts';
+import type { Recipe } from '../core/mixing/recipes.ts';
+import type { MixEntry, MixOptions } from '../core/mixing/palette.ts';
 
 /** The model made watertight: the model to show, and what finishing did. */
 export interface FinishOutput {
@@ -49,6 +51,7 @@ export type Request = { id: number } & (
   | { op: 'decode'; name: string; bytes: Uint8Array }
   | { op: 'setup'; input: PaintInput }
   | { op: 'suggest'; settings: TextureSettings }
+  | { op: 'mix-suggest'; settings: TextureSettings; recipes: Recipe[]; options: MixOptions }
   | { op: 'reduce'; material: number; palette: string[]; settings: TextureSettings }
   | { op: 'paint'; settings: TextureSettings; suggestion: Suggestion | null }
   | { op: 'finish'; groups: Uint32Array; paint: FinishPaint | null; settings: FinishSettings; baseMaterial: number }
@@ -121,6 +124,12 @@ export class TextureJobs {
   async suggest(settings: Partial<TextureSettings>, progress?: Progress): Promise<Suggestion> {
     await this.ready();
     return this.ask({ op: 'suggest', settings: { ...DEFAULT_SETTINGS, ...settings } }, progress);
+  }
+
+  /** The colour mixes that best paint the model's textures (mixing/palette.ts). */
+  async mixSuggest(settings: Partial<TextureSettings>, recipes: Recipe[], options: MixOptions, progress?: Progress): Promise<MixEntry[]> {
+    await this.ready();
+    return this.ask({ op: 'mix-suggest', settings: { ...DEFAULT_SETTINGS, ...settings }, recipes, options }, progress);
   }
 
   async reduce(material: number, palette: string[], settings: Partial<TextureSettings>): Promise<{ width: number; height: number; labels: Uint8Array }> {

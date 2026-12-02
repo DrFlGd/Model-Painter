@@ -532,6 +532,84 @@ Not verified yet:
 - The photos and their cameras are not saved in the project, and not a step
   of a recipe.
 
+## Colour mixing (built)
+
+For printers that mix their spools layer by layer (Bambu Lab's P3C: cyan,
+magenta, yellow, black and white, a "mixed filament" being a recipe of two
+or three of them): paint a model from its textures in 8 to 64 colours, each
+a mix, and save it as a Bambu Studio project that prints them.
+
+- Recipes (`core/mixing/recipes.ts`, data in `core/mixing/cmykw-290.ts`):
+  the 290 CMYKW mixes Bambu Studio v02.09.02.62 lists as measured for Bambu
+  PLA Palette (`resources/filament_mixing/standard_color_recipes.json`),
+  bundled as id, display colour and measured CIELAB, in the P3C reference
+  catalogue's coverage order. A mix's id is its spools in Bambu's order with
+  their percentages (`C40-Y45-W15`); a spool alone is `C100`. **Load
+  recipes…** in Prepare texture reads Bambu Studio's own file (its CMYKW
+  entries) or the P3C catalogue (`P3C-CMYKW-290.json`, measured CIELAB
+  preferred when filled in), kept in the app's storage until **Built-in
+  recipes** (`web/mix-recipes.ts`).
+- Choosing (`core/mixing/palette.ts`): the surface colours as the normal
+  palette sees them (`surfaceColours` in texpaint.ts: area-weighted, flat
+  texels first, Vivid colours raising small colourful areas), gathered into
+  at most ~1,200 cells, in CIELAB. K mixes minimise Σ weight × CIEDE2000 to
+  the nearest chosen: greedy, then swaps while the cost falls, then any mix
+  nothing is nearest dropped (so a 4-colour texture takes 4). Each colour
+  picked on the texture forces its nearest mix in. The five spools on their
+  own can be candidates too (their CIELAB from the colours set for them).
+- Painting: the normal pipeline with the mixes as the palette; with
+  `settings.labs` the texels go to the nearest mix by CIEDE2000 (three
+  nearest by CIELAB distance, then CIEDE2000 among them) and the palette may
+  hold 69 colours (`MAX_PAINT`; the viewer's palette uniforms and the paint
+  statistics grew with it). Each colour is named for its recipe id, so the
+  names carry the mixing through hand painting, undo and projects. Prepare
+  texture's plan keeps the mode, the count, the spools and the recipe set's
+  name, and a project keeps the plan.
+- Prepare texture: **Palette** or **Colour mixing (CMYK + white)**; with
+  mixing, Colours (mixes) 8–64 (32), the spools on their own, the five spool
+  colours (from the recipe set, else Bambu PLA Palette: C #0090DA,
+  M #E24585, Y #FCE300, K #000000, W #FFFFFF), chips showing the recipe id
+  and share, Load recipes… and the credit to Bambu Studio.
+- Saving (`mixing3mf` in core/export.ts): **Bambu mixing 3MF (P3C)**, the
+  whole model, at 0.16 or 0.20 mm. Laid out as the P3C kit's example
+  projects: `Application` BambuStudio-2.9.2.62 and `3mfVersion` 1,
+  `Metadata/model_settings.config` (object 1, extruder 1, one normal part,
+  plate 1), `Metadata/project_settings.config` with the P3C printer and
+  process (`0.16mm High Quality @BBL P3C` / `0.20mm Standard @BBL P3C`),
+  `enable_mixed_color_sublayer` on (and listed as changed from the
+  process), Bambu PLA Palette @BBL P3C 0.4 nozzle (GFA20) for every
+  filament, the five spools as filaments 1–5 then one mixed filament per mix
+  (`filament_is_mixed`, `filament_mixed_components` as one-based spool
+  numbers, `filament_mixed_sublayer_ratios` to 4 places summing to 1, the
+  gradient arrays off). Every triangle has `paint_color`: split triangles
+  keep their splits with each leaf renumbered (`remapCode`), whole ones
+  `leafCode(filament)`, correct past 16 (17 `EC`, 18 `0FC`, 33 `0FFC`, 37
+  `4FFC`, 69 `6FFFFC`). The object is moved to the plate's middle
+  (128, 128) standing on it.
+- Tests: CIEDE2000 on Sharma's pairs, CIELAB both ways, ids, the built-in
+  set, both file formats (made-up entries), sublayer shares, greedy and
+  swap, picked colours and spools, a texture painted in mixes, 40 mixes at
+  once; codes up to 69 against the kit's generator and renumbering a split
+  code; the project settings' keys and arrays, and a mixing 3MF read back
+  with its paint on the right filaments. Smoke: Colour mixing in Prepare
+  texture on the built-in set, a recipe file in Bambu Studio's format
+  loaded, the cube painted and saved as a P3C project at 0.16 mm, and a
+  project opened again with its mixes.
+
+Not verified yet (only Bambu Studio can say):
+- That Bambu Studio 2.9.2 opens the file as a project with its 5 + K
+  filaments and slices the mixes; the layout copies the kit's examples,
+  which were not checked in Bambu Studio here either. The `Application`
+  metadata says BambuStudio because Bambu Studio treats other apps' files
+  as geometry only; a model at the plate's middle assumes a 256 mm P3C bed.
+- The filament profile and id (the kit's examples use `Bambu PLA Palette
+  @BBL P3C 0.4 nozzle`, GFA20; its generator script used PLA Basic, GFA00).
+- How a mix prints: Bambu's CIELAB is for its PLA Palette spools at an
+  unstated layer height; other spools shift every mix.
+- Only CMYKW (5 spools); other sets (CMYW, RYBW in Bambu's file) are read
+  past. Cut pieces are not saved for mixing, and paint touched up by hand in
+  a colour that is not a mix stops the mixing save until it is removed.
+
 ## Next
 
 - Stamps: raised and sunk stamps from each layer's relief; symmetry and
