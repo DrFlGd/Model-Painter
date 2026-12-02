@@ -134,7 +134,50 @@ Parity with Gus Gus Goose and Print Factory:
   a project of its own, and the last 20 of those are kept.
 - Not kept in a project: the undo history.
 
+## 0.5 (in progress)
+
+- Stamps kept as stamps (core/stamps.ts, web/stamp-tool.ts,
+  web/stamps-panel.ts): each placed text, picture, icon or emoji is a record
+  of its shapes (layers, each a palette colour, with room for a relief in mm
+  per layer for raised or sunk stamps later), size, angle, mode and place (a
+  triangle and its weights, its up and look kept in that triangle's own
+  frame so they turn with the model). The paint is the paint under the
+  stamps with the stamps painted over it in order; a change paints again
+  only the triangles the stamp covered and covers. Hand paint over a stamp
+  is kept under it. Bake makes them paint. Undo steps carry the stamps.
+  Remove colour remaps them; Paint the model drops them.
+- Projection is flat along the direction the stamp was placed from (with a
+  depth test of its own, so it does not depend on the view any more); Wrap
+  unrolls the surface round the point (core/surface-map.ts: a discrete
+  exponential map by unfolding triangles, Dijkstra by distance, each corner
+  at the mean of the unfoldings that agree with the nearest), out to the
+  stamp's radius and only over the surface joined to the point. Tested: a
+  square keeps its sides on a cylinder (within 0.4 mm) and a sphere (4 %),
+  and goes exactly round a box's corner.
+- Border: the stamp's shapes joined and grown by CrossSection offset (grow
+  by width + rounding, shrink by rounding), as Print Factory's clicker and
+  magnet outlines; painted under the stamp, its outline kept on the record.
+- Stamps panel: picture, name, colours; choose, hide, up, down, remove,
+  width, angle, projection or wrap, layer colours, border width, rounding
+  and colour; Bake into paint. On the model: drag to move, corner handles to
+  size, a round handle to turn, Shift / Alt + wheel, Delete, Esc.
+- Projects: version 2 lists each model's stamps in project.json and keeps
+  the paint under them in stamps-faces.u32, stamps-paint.u8 and
+  stamps-codes.bin; version 1 files open as before.
+- Google Noto emoji (src/vendor/emoji.ts, web/emoji-picker.ts, public/emoji/):
+  1,915 colour SVGs (Apache 2.0, flags public domain) in a file per
+  category, 1,884 one-colour outlines (OFL 1.1), names and tags from
+  emojibase (MIT); a picker with search, categories, skin tones and pages,
+  fetched only when it opens. Colour emoji are drawn at 512 px and go through
+  Prepare image; outlines stamp like icons. The 3D renders are left out.
+- Measure (core/measure.ts, web/measure-tool.ts): two points, straight and
+  over the surface (on the unrolled map, up to three times the straight
+  distance). Placing a stamp snaps to the model's centre planes and shows a
+  ruler of its size and place.
+
 ## Next
+
+- Stamps: raised and sunk stamps from each layer's relief.
 
 - Dark STL retires its Finish, Cut and Paint tabs now that Model Painter has
   them (Jerred, 2026-11-09).

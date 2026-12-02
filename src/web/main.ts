@@ -2,7 +2,8 @@
 // its textures; size and turn it for printing; make it watertight (with a
 // flat bottom or a base) keeping its paint; cut it into pieces with joints
 // (cut-tab.ts); paint it from its textures (Prepare texture) or by hand
-// (brush, fill, corners, text, picture stamps made with Prepare image); save
+// (brush, fill, corners, and text, picture, icon and emoji stamps kept as
+// stamps until baked: stamp-tool.ts, stamps-panel.ts; Measure); save
 // a painted 3MF, a 3MF split by colour, or an STL, of the whole model or of
 // each piece. The same page runs in a browser and in the desktop app.
 

@@ -84,6 +84,34 @@ dialog).
    **Icon…** beside Choose picture opens about 1,000 one-colour icons
    (Tabler's filled icons and Phosphor's hands), searchable by name; an icon
    is stamped like a picture, in the highlighted colour.
+
+   **Emoji…** opens Google's Noto emoji, searchable by name and tag, by
+   category, a page at a time. **Colour** emoji (about 1,900, with a skin
+   tone for the ones that have them) go through Prepare image like any
+   picture; **One colour** emoji (about 1,900 outlines) are stamped like an
+   icon, in the highlighted colour.
+
+   **Stamps stay stamps.** Text, pictures, icons and emoji are placed as
+   stamps that can be changed until you bake them. **Lay it on** by
+   **Projection** (straight on from where you look, like a light through a
+   slide) or **Wrap** (laid over the surface from the point you click, like a
+   sticker or a decal, so it follows a curve or goes round an edge without
+   stretching). **Border** puts a sticker outline under it: the stamp's shape
+   grown by the width you set, its corners rounded, in a colour of its own.
+   With **Snap to the model's middle** a stamp near the model's centre line
+   jumps onto it, and a ruler under the stamp shows its size and where it is.
+   Click a placed stamp to choose it: drag it to move it, its corners to size
+   it, its round handle to turn it (or Shift and Alt with the mouse wheel over
+   it); Delete removes it and Esc lets it go. The **Stamps** list shows every
+   stamp with a picture, its name and colours: hide one, move it over or
+   under the others, remove it, or change its width, angle, projection or
+   wrap, the colour of each of its parts and its border. **Bake into paint**
+   keeps the paint as it is and forgets the stamps. Undo covers all of it.
+   Painting by hand where a stamp is stays under the stamp when it moves.
+
+   **Measure** (key M): click two points on the model for the distance
+   between them, straight across (with how far apart they are along X, Y and
+   Z) and over the surface. A third click starts again.
 6. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
    object's own filament), a 3MF split into one solid part per colour (for a
    closed model, such as the watertight one; **Colour depth** says how deep
@@ -111,8 +139,8 @@ them.
 **Save to library** (Ctrl+S) keeps the work as it is, to open again later:
 the model as it came with its textures, its size and turn, the watertight
 model, the cuts with their joints and the pieces, the paint and palette of
-each model, the Prepare texture colours, the picture stamp and the settings of
-every tab and tool. The first time it asks for a name, tags and notes;
+each model, the stamps not yet baked, the Prepare texture colours, the
+picture stamp and the settings of every tab and tool. The first time it asks for a name, tags and notes;
 after that Ctrl+S saves over it, and the save before is kept with it (the
 last 20). **Save as** (Ctrl+Shift+S) saves it as a new project.
 
@@ -149,11 +177,14 @@ JPEG, WebP, BMP and GIF.
 
 ## Licences
 
-The fonts, icons and code that come from elsewhere are listed in
+The fonts, icons, emoji and code that come from elsewhere are listed in
 `public/NOTICE.txt` (`NOTICE.txt` in the app), with their licence texts beside
 it: the fonts are under the SIL Open Font License 1.1 or the Apache License
-2.0 (`fonts/licenses/`), the icons and opentype.js under MIT, and the code
-ported from Print Factory under MIT (`src/vendor/LICENSE-print-factory`).
+2.0 (`fonts/licenses/`), the icons and opentype.js under MIT, the code
+ported from Print Factory under MIT (`src/vendor/LICENSE-print-factory`). The
+emoji (`emoji/`) are Google's Noto: the colour artwork under the Apache
+License 2.0, its flags in the public domain, the one-colour outlines under
+the SIL Open Font License 1.1, with names and tags from emojibase (MIT).
 
 ## Desktop app
 
