@@ -22,7 +22,7 @@ export async function toManifold(mesh: IndexedMesh): Promise<ManifoldT> {
   m.merge();
   const man = new Manifold(m);
   const status = man.status();
-  if (status !== 'NoError') throw new Error(`the model is not a closed solid (${status})`);
+  if (status !== 'NoError') { man.delete(); throw new Error(`the model is not a closed solid (${status})`); }
   return man;
 }
 
