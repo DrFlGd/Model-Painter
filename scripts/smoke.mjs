@@ -221,6 +221,15 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(url);
 
+// the file formats (docs/INTERCHANGE.md) under Formats in the header
+{
+  await page.click('#formats');
+  const spec = await page.textContent('#formats-dialog .spec');
+  check(/Model Workshop interchange, version 1/.test(spec) && /normalTexture/.test(spec), 'Formats shows the interchange spec');
+  await page.keyboard.press('Escape');
+  check(!(await page.$('#formats-dialog')), 'Escape closes it');
+}
+
 async function open(files) {
   await page.click('button[data-tab="model"]');
   await page.evaluate(() => { document.getElementById('model-info').textContent = ''; });

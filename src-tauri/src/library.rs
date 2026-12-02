@@ -14,7 +14,11 @@ use std::sync::Mutex;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Manager, State};
 
-pub const LIBRARY_NAME: &str = "Model Painter Library";
+pub const LIBRARY_NAME: &str = "Model Workshop Library";
+/// The library's name, and the folder the app installed to, before Model
+/// Painter became Model Workshop (0.9.0).
+const OLD_LIBRARY_NAME: &str = "Model Painter Library";
+const OLD_APP_FOLDER: &str = "Model Painter";
 
 /// The library folder, worked out on first use.
 #[derive(Default)]
@@ -56,13 +60,42 @@ fn root(app: &AppHandle, place: &Place) -> Result<PathBuf, String> {
         }
     }
     let beside = app_folder().filter(|d| writable(d)).map(|d| d.join(LIBRARY_NAME));
-    let dir = match beside {
+    let mut dir = match beside {
         Some(d) => d,
         None => app.path().app_data_dir().map_err(|e| format!("no app data folder: {e}"))?.join(LIBRARY_NAME),
     };
+    if !dir.exists() {
+        if let Some(old) = old_library(app) {
+            // moved over (the same disk, so it is quick); if it cannot be, it is used where it is
+            if fs::rename(&old, &dir).is_err() {
+                dir = old;
+            }
+        }
+    }
     fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     *cur = Some(dir.clone());
     Ok(dir)
+}
+
+/// The library an earlier version (Model Painter) kept, when there is one:
+/// beside the app, in the folder Model Painter was installed or unzipped to
+/// next to it, in the folder the app sits in, or in the app's data folder
+/// (the app's identifier did not change, so neither did that folder). The
+/// installer moves an installed one over itself (installer-hooks.nsh); this
+/// finds the rest, such as a portable copy.
+fn old_library(app: &AppHandle) -> Option<PathBuf> {
+    let mut places = Vec::new();
+    if let Some(d) = app_folder() {
+        places.push(d.join(OLD_LIBRARY_NAME));
+        if let Some(parent) = d.parent() {
+            places.push(parent.join(OLD_APP_FOLDER).join(OLD_LIBRARY_NAME));
+            places.push(parent.join(OLD_LIBRARY_NAME));
+        }
+    }
+    if let Ok(d) = app.path().app_data_dir() {
+        places.push(d.join(OLD_LIBRARY_NAME));
+    }
+    places.into_iter().find(|p| p.is_dir())
 }
 
 /// A path inside the library from the page: plain names joined by '/', never

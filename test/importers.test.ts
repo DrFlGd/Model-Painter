@@ -115,6 +115,16 @@ test('GLB with the picture inside it, a triangle strip, and a material with no t
   assert.deepEqual([...new Set(m.faceMaterial)].sort(), [0, 1]);
 });
 
+test('glTF marked as at print size (INTERCHANGE.md §2) says so; one without the marker does not', async () => {
+  const { bytes, json } = gltfJson(undefined);
+  const plain = await importModel(memorySource('quad.glb', { 'quad.glb': glb(json, bytes) }));
+  assert.equal(plain.printSize, undefined);
+  const marked = { ...json, asset: { version: '2.0', generator: 'test', extras: { modelWorkshop: { version: 1, printSize: true } } } };
+  const m = await importModel(memorySource('quad.glb', { 'quad.glb': glb(marked, bytes) }));
+  assert.equal(m.printSize, true);
+  assert.equal(m.units, 'm');
+});
+
 test('OBJ with its MTL: faces fanned, negative indices, V flipped, textures with options, colours and groups', async () => {
   const obj = [
     'mtllib parts.mtl',

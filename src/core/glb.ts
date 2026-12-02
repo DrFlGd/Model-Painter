@@ -137,7 +137,7 @@ export function colouredGlb(m: GlbInput): Uint8Array {
     primitives.push({ attributes: { POSITION: a, NORMAL: a + 1, COLOR_0: a + 2 }, material: materials.length - 1, mode: 4 });
   }
   const json = {
-    asset: { version: '2.0', generator: 'Model Painter' },
+    asset: { version: '2.0', generator: 'Model Workshop' },
     scene: 0, scenes: [{ name: m.name, nodes: [0] }], nodes: [{ name: m.name, mesh: 0 }],
     meshes: [{ name: m.name, primitives }],
     materials, accessors,
@@ -277,7 +277,7 @@ export async function texturedGlb(m: TextureInput): Promise<{ glb: Uint8Array; s
   ];
   const image = bin.add(png);
   const json = {
-    asset: { version: '2.0', generator: 'Model Painter' },
+    asset: { version: '2.0', generator: 'Model Workshop' },
     scene: 0, scenes: [{ name: m.name, nodes: [0] }], nodes: [{ name: m.name, mesh: 0 }],
     meshes: [{ name: m.name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, material: 0, mode: 4 }] }],
     // nearest-pixel sampling: each cell's colours stay crisp and never blend into the next cell

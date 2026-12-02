@@ -1,6 +1,6 @@
-Model Painter: third-party software and assets
+Model Workshop: third-party software and assets
 
-Model Painter carries the following, each under its own licence. The licence
+Model Workshop carries the following, each under its own licence. The licence
 texts are in the files named, beside this one.
 
 Code

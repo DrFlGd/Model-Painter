@@ -55,7 +55,7 @@ export function pickFont(current: string, sample: string): Promise<string | null
     let chosen: string | null = null;
     const d = dialog('Choose a font', true, () => resolve(chosen));
     const search = h('input', { type: 'search', class: 'font-search', placeholder: 'Search fonts', 'aria-label': 'Search fonts' });
-    const sampleInput = h('input', { type: 'text', value: sample.split('\n').find((l) => l.trim()) || 'Model Painter', 'aria-label': 'Preview text' });
+    const sampleInput = h('input', { type: 'text', value: sample.split('\n').find((l) => l.trim()) || 'Model Workshop', 'aria-label': 'Preview text' });
     const signOnly = h('input', { type: 'checkbox' });
     const alertRow = h('p', { class: 'small error-text', role: 'alert' });
     const file = h('input', { type: 'file', accept: '.ttf,.otf,.woff,font/ttf,font/otf,font/woff' });
