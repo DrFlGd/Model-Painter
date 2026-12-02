@@ -532,7 +532,7 @@ Not verified yet:
 - The photos and their cameras are not saved in the project, and not a step
   of a recipe.
 
-## Colour mixing (built)
+## 0.13 (built): colour mixing
 
 For printers that mix their spools layer by layer (Bambu Lab's P3C: cyan,
 magenta, yellow, black and white, a "mixed filament" being a recipe of two
