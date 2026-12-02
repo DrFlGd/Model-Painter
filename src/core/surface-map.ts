@@ -190,6 +190,10 @@ export function surfaceMap(mesh: IndexedMesh, face: number, w: ArrayLike<number>
       let ex = qx - px, ey = qy - py;
       const L2 = Math.hypot(ex, ey);
       if (!(L2 > 1e-12)) continue;
+      // only across a side that comes within the radius: the triangle beyond reaches into the disc, however far
+      // its corner lies (on a box of two triangles a face, every corner is far from the point)
+      const t = Math.max(0, Math.min(1, -(px * ex + py * ey) / (L2 * L2)));
+      if (Math.hypot(px + ex * t, py + ey * t) > R) continue;
       ex /= L2; ey /= L2;
       // lengths in 3D: the new corner's distance along the side and off it
       const lpq = len(p, q), lpc = len(p, c), lqc = len(q, c);
@@ -213,7 +217,6 @@ export function surfaceMap(mesh: IndexedMesh, face: number, w: ArrayLike<number>
     // the vertex of this proposal (the one whose list holds it)
     const v = propVertex[id];
     if (done[v]) continue;
-    if (key > R) break;
     // the mean of the places proposed so far that agree with the nearest (round a cone, such as a box's corner, the
     // ways round disagree: the nearest way wins)
     const bx = propX[id], by = propY[id], tol = Math.max(1e-6, key * 0.03);

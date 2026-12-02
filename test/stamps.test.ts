@@ -133,7 +133,8 @@ test('wrap: round the corner of a box, exactly', () => {
   };
   const w = solve();
   assert.ok(w.every((x) => x >= -1e-9), `inside: ${w}`);
-  const map = surfaceMap(mesh, face, w, { radius: 40, upHint: [0, 0, 1] });
+  // a radius of 12 mm: every corner of the box is further than that, but the triangles' sides come within it
+  const map = surfaceMap(mesh, face, w, { radius: 12, upHint: [0, 0, 1] });
   const loc = new MapLocator(map, mesh);
   // 10 mm to the right: 5 to the edge, 5 round the corner on the right face (x = 20)
   const p = loc.point(10, 0)!;

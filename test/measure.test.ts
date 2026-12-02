@@ -36,3 +36,16 @@ test('measure: straight and over the surface, round a corner of a box', () => {
   assert.equal(mm(3.14159), '3.14 mm');
   assert.equal(mm(31.4159), '31.4 mm');
 });
+
+test('measure: two close points on the two big triangles of one face are joined', () => {
+  const mesh = cube();
+  const T = mesh.triangles;
+  const face = (want: number[]) => Array.from({ length: T.length / 3 }, (_, f) => f).find((f) => want.every((v, k) => T[f * 3 + k] === v))!;
+  // the front face (y = 0) is triangles 0-1-5 and 0-5-4: (10, 0, 9.5) in the first and (9.5, 0, 10) in the second,
+  // 0.7 mm apart across the diagonal, with the far corners 14 mm away
+  const a = face([0, 1, 5]), b = face([0, 5, 4]);
+  const m = measure(mesh, a, [0.5, 0.025, 0.475], b, [0.5, 0.475, 0.025]);
+  assert.ok(Math.abs(m.straight - Math.SQRT1_2) < 1e-5);
+  assert.ok(m.surface !== null && Math.abs(m.surface - m.straight) < 1e-4, `${m.surface} vs ${m.straight}`);
+});
+
