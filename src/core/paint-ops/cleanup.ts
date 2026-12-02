@@ -45,6 +45,19 @@ function withNeighbours(model: PaintModel, faces: Iterable<number>): number[] {
   return out;
 }
 
+/** Every edge between two colours of a baked paint, as segments (six numbers each). */
+function borderSegments(b: BakedPaint): Float64Array {
+  const adj = faceAdjacency(b.mesh), M = b.faceMaterial, P = b.mesh.positions, T = b.mesh.triangles;
+  const seg: number[] = [];
+  for (let t = 0; t < M.length; t++) for (let k = 0; k < 3; k++) {
+    const u = adj[t * 3 + k];
+    if (u < 0 || u < t || M[u] === M[t]) continue;
+    const a = T[t * 3 + k] * 3, q = T[t * 3 + ((k + 1) % 3)] * 3;
+    seg.push(P[a], P[a + 1], P[a + 2], P[q], P[q + 1], P[q + 2]);
+  }
+  return Float64Array.from(seg);
+}
+
 /** The borders of colour `c`: segments (six numbers each) and the colour across each. */
 export function colourBorders(model: PaintModel, c: number): { segments: Float64Array; other: Int16Array; faces: number[] } {
   const seeds = borderFaces(model, c);
@@ -226,7 +239,11 @@ export function smoothBorders(model: PaintModel, radius: number, opts: { allow?:
   if (opts.faces) { const keep = new Set(opts.faces); seeds = seeds.filter((f) => keep.has(f)); }
   if (!seeds.length) return 0;
   const seedSet = new Set(seeds);
-  // split the border triangles finer than the radius, in their open trees
+  const all = withNeighbours(model, seedSet);
+  // where the borders are now, so only the pieces near them are split finer
+  const index = new SegmentIndex(borderSegments(bakePaint(model.mesh, model.faceMaterial, (f) => model.treeOf(f), all)));
+  const reach = radius * 2;
+  // split the border triangles finer than the radius near the borders, in their open trees
   const piece = Math.max(0.02, radius / 3), p2 = piece * piece;
   const trees = new Map<number, PaintNode>();
   const A = [0, 0, 0], B = [0, 0, 0], D = [0, 0, 0];
@@ -238,11 +255,13 @@ export function smoothBorders(model: PaintModel, radius: number, opts: { allow?:
     model.point(f, n.v[0], A); model.point(f, n.v[1], B); model.point(f, n.v[2], D);
     const long: [boolean, boolean, boolean] = [d2(A, B) > p2, d2(B, D) > p2, d2(D, A) > p2];
     if (depth >= 16 || leaves > cap || !(long[0] || long[1] || long[2])) { leaves++; return; }
+    const cx = (A[0] + B[0] + D[0]) / 3, cy = (A[1] + B[1] + D[1]) / 3, cz = (A[2] + B[2] + D[2]) / 3;
+    const r = Math.sqrt(Math.max(d2(A, [cx, cy, cz]), d2(B, [cx, cy, cz]), d2(D, [cx, cy, cz])));
+    if (index.nearest(cx, cy, cz, reach + r).index < 0) { leaves++; return; } // nowhere near a border
     splitLong(n, long);
     for (const c of n.children!) refine(f, c, depth + 1);
   };
   for (const f of seeds) { const t = model.editFace(f); trees.set(f, t); refine(f, t, 0); }
-  const all = withNeighbours(model, seedSet);
   const b = bakePaint(model.mesh, model.faceMaterial, (f) => trees.get(f) ?? model.treeOf(f), all);
   const { area, centre } = measure(b);
   const adj = faceAdjacency(b.mesh), n = b.faceMaterial.length, r2 = radius * radius;

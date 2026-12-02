@@ -41,6 +41,7 @@ import { isProjectName, readProject, writeProject, PROJECT_EXTENSION, PROJECT_VE
 import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
 import { Library } from './library-view.ts';
 import { readInputs, writeInputs, type InputValues } from './inputs.ts';
+import { PaintTools } from './tools/paint-tools.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -816,6 +817,14 @@ function cutSource(): CutSource | null {
   };
 }
 const cut = new CutTab({ stage, jobs, source: cutSource, status, progress, changed: () => { edited(); updateButtons(); } });
+// the extra paint tools and rules (symmetry, protect, tips, line, shape, band, height, pattern, parts, clean up): tools/paint-tools.ts
+const tools = new PaintTools({
+  stage, paint: () => paint, picker: () => picker, active: () => active, palette: () => palette, colourName: (i) => nameOf(i), status,
+  canPaint: (e) => tab === 'paint' && !!paint && !!picker && e.button === 0 && !moving(),
+  stepAside: () => setTool('extra'),
+  painted: () => { updatePaintInfo(); updateHistory(); },
+  paletteChanged: () => { takePalette(); renderPalette(); updatePaintInfo(); updateHistory(); },
+});
 
 // ---------- the paint ----------
 function ensurePaint() {
@@ -933,6 +942,7 @@ function renderPalette() {
     return h('div', { class: `swatch ${i === active ? 'active' : ''}` }, pick, edit, input);
   }));
   renderOutlineColours();
+  tools.renderPalette();
   $<HTMLButtonElement>('palette-add').disabled = palette.length >= MAX_COLOURS;
   $<HTMLButtonElement>('palette-remove').disabled = palette.length <= 1;
 }
@@ -1036,6 +1046,7 @@ function setTab(name: string) {
   cut.setActive(name === 'cut');
   if (name === 'paint' && loaded) { ensurePaint(); setLook('painted'); renderPalette(); updatePaintInfo(); }
   if (name !== 'paint') { paint?.showBrush(null, 0); clearCorners(); }
+  tools.setShown(name === 'paint');
   view.classList.toggle('painting', name === 'paint');
   setMouse();
   updateButtons();
@@ -1045,10 +1056,11 @@ function setTab(name: string) {
 for (const b of document.querySelectorAll<HTMLButtonElement>('.tabs button')) b.onclick = () => setTab(b.dataset.tab!);
 
 // ---------- paint tools ----------
-type Tool = 'brush' | 'bucket' | 'corners' | 'text' | 'image' | 'pick';
+type Tool = 'brush' | 'bucket' | 'corners' | 'text' | 'image' | 'pick' | 'extra';
 let tool: Tool = 'brush';
 function setTool(t: Tool) {
   tool = t;
+  tools.mainTool(t);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button')) b.classList.toggle('active', b.dataset.tool === t);
   for (const x of ['brush', 'bucket', 'corners', 'text', 'image', 'pick']) $(`tool-${x}`).classList.toggle('hidden', x !== t);
   if (t !== 'corners') clearCorners();
@@ -1192,7 +1204,7 @@ function brushAt(x: number, y: number): THREE.Vector3 | null {
     if (!hit.front) dir.negate();
     facing = [dir.x, dir.y, dir.z];
   }
-  paint.brush(hit.point, brushRadius(), active, { facing });
+  tools.dab(hit, brushRadius(), active, facing);
   return hit.point;
 }
 
@@ -1209,6 +1221,7 @@ view.addEventListener('pointerdown', (e) => {
   } else if (tool === 'bucket') {
     const hit = picker.hit(stage.camera, x, y, stage.width, stage.height);
     if (!hit) { status('Click the model to fill a region of it.'); return; }
+    if (tools.fill(hit, active, fillRule())) return;
     paint.snapshot();
     const t0 = performance.now();
     const rule = fillRule();
@@ -1363,7 +1376,7 @@ function paintStamp(labels: Int16Array, what: string, colours?: RGB[]) {
   };
   paint.snapshot();
   const t0 = performance.now();
-  const n = paint.paintLabels({ labels, width: w, height: h }, stampView, candidates);
+  const n = tools.stamp({ labels, width: w, height: h }, { project: stampView.project, ids, eye: [cam.x, cam.y, cam.z] }, candidates) ?? paint.paintLabels({ labels, width: w, height: h }, stampView, candidates);
   if (n && colours) {
     // the stamp's new colours join the palette in its step: undo takes them off again
     while (names.length < colours.length) names.push('');
@@ -2195,7 +2208,7 @@ setCount(4);
 if (desktop) $('subtitle').textContent = 'paint models for colour printing';
 renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
-  get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, stage, jobs, cut,
+  get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, stage, jobs, cut, tools,
   get shown() { return shown; }, get project() { return project; }, library,
   open: (src: FileSource) => openSource(src),
   /** the project file of the work open */
