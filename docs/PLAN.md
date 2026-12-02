@@ -62,6 +62,41 @@
   rebuilt from voxels, where Dark STL itself gives that part 941 or 1035 mm³
   depending on its random seed (here 1035).
 
+## 0.4 (in progress)
+
+Parity with Gus Gus Goose and Print Factory, export and view:
+- Views: Iso, Front, Back, Left, Right and Top buttons over the view and on
+  the number pad (1, 3, 7, Ctrl for the opposite side, 0), framing the model
+  or the pieces from that side (`Stage.frame` takes a direction, as Gus Gus
+  Goose's `frameView`).
+- 3MF colours: every 3MF carries the palette as a standard colour list
+  (`basematerials`, a name and display colour per filament) and each
+  triangle its main colour (`pid`/`p1`), beside the slicer paint codes, as
+  Gus Gus Goose writes it. Colours are named with Print Factory's colour
+  names unless named under Filaments; the names read back in. No Bambu
+  project settings are written (Print Factory found Bambu Studio then
+  replaces the person's presets); read from the slicers' source: Bambu
+  Studio and OrcaSlicer take a painted 3MF from another app as geometry and
+  paint and add any filaments it needs in their own default colours, and
+  Bambu Studio reads the colour list (with a dialog mapping colours to
+  filaments) only when the file has no paint.
+- Save › Paint inside triangles stays slicer paint: unticked, the paint is
+  baked into triangles of its own (`paint.baked()`), each tagged with its
+  colour and no slicer paint, as Gus Gus Goose's `#export-subtri`.
+- Save › Each piece › All in one file: every piece its own object in one 3MF
+  (painted, baked or split by colour) or one STL, laid out side by side 5 mm
+  apart (`layOut`), as Gus Gus Goose's `write3mfParts(…, separate)`.
+- Number boxes, from Gus Gus Goose: typed values held to the box's range and
+  rounded to 0.01 (counts to whole numbers) before anything reads them, no
+  minus sign where a box can't go below zero, PageUp and PageDown ten steps.
+- Fixes: undo after Remove colour, after Paint the model, and after a stamp
+  that added colours brings back the palette with the paint (the palette is
+  part of an undo step); the text's letter height is the capitals' height;
+  stamps are drawn at the screen's own pixels (sharper on HiDPI screens);
+  split by colour frees its manifold solids; the colour depth is always shown;
+  keys 0 and Shift + 1 to 6 pick colours 10 to 16; a stamp's colours that do
+  not fit are matched in Oklab.
+
 ## Next
 
 - Dark STL retires its Finish, Cut and Paint tabs now that Model Painter has

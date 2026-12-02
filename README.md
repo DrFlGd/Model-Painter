@@ -57,23 +57,45 @@ dialog).
    the filament you have), smoothing, specks, exposure, contrast, saturation
    and the smallest feature kept. **Paint the model** paints every triangle.
 5. **Paint**: up to 16 colours (click one to paint with it, its arrow to
-   change it). Brush (only the side facing you, or both); fill over the same
+   change it; keys 1 to 9 pick colours 1 to 9, 0 picks colour 10, and Shift
+   with 1 to 6 colours 11 to 16). Each colour has a name, its colour in words
+   ("Dark blue") unless you type another under Filaments; the name goes into
+   the 3MF. Brush (only the side facing you, or both); fill over the same
    colour (to repaint one painted area), up to creases, over a flat area, or
-   a whole part; corners, text, picture stamps (any picture goes through
-   **Prepare image**: background removal, colours, cleanup), and pick a
-   colour from the model. Undo and redo with Ctrl+Z and Ctrl+Y.
+   a whole part; corners, text (the letter height is the height of the
+   capitals), picture stamps (any picture goes through **Prepare image**:
+   background removal, colours, cleanup), and pick a colour from the model.
+   Undo and redo with Ctrl+Z and Ctrl+Y; undo also takes back what a step did
+   to the colours (a colour removed, the colours of Paint the model, the new
+   colours a picture stamp added).
 6. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
    object's own filament), a 3MF split into one solid part per colour (for a
-   closed model, such as the watertight one), or an STL. **Each piece** saves
-   every piece of the cut model to its own file in a new folder
-   `<name>_pieces` (a zip of it in a browser), laid flat on its biggest cut
-   face without pegs or a tongue on it and centred, dowels on end; or where
-   each is in the model.
+   closed model, such as the watertight one; **Colour depth** says how deep
+   each colour goes), or an STL. **Each piece** saves every piece of the cut
+   model to its own file in a new folder `<name>_pieces` (a zip of it in a
+   browser), or with **All in one file** to one file with each piece its own
+   object, side by side 5 mm apart on the plate. The pieces are laid flat on
+   their biggest cut face without pegs or a tongue on it, dowels on end; or
+   turned as they are in the model.
+
+About the colours in a 3MF: every 3MF this app writes has the slicers' paint
+on its triangles (Bambu Studio and OrcaSlicer read `paint_color`,
+PrusaSlicer `mmu_segmentation`) and also a standard 3MF colour list with each
+colour's name and each triangle's main colour, for other programs that show
+3MF colours. The slicers paint with filament *n*, but they keep the colours
+of your own filaments: give filament *n* the colour shown under Filaments.
+Untick **Paint inside triangles stays slicer paint** to cut the paint into
+triangles of their own, each one colour: any 3MF reader then shows the
+colours, and Bambu Studio asks which of your filaments prints each one.
+OrcaSlicer and PrusaSlicer read only slicer paint, so leave it ticked for
+them.
 
 Moving round the model: the right button turns it while painting (the left
 elsewhere), the middle button, Shift with the turning button, Space with the
 left button, or the Move button (H) slides it, and the wheel zooms towards the
-mouse.
+mouse. Fit (F) brings all of it into view; **Iso**, **Front**, **Back**,
+**Left**, **Right** and **Top** look at it from that side (on the number pad:
+1 front, 3 right, 7 top, with Ctrl the opposite side, 0 Iso).
 
 Models it reads: glTF and GLB, OBJ (with MTL), FBX, Collada (DAE), 3DS, PLY,
 PSK and PSKX (UModel and FModel exports of Unreal games), STL and 3MF (a
