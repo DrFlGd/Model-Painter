@@ -1507,7 +1507,7 @@ await smokeInfra({ page, check, open, out, unzip });
     for (let i = 2; i < m.positions.length; i += 3) { lo = Math.min(lo, m.positions[i]); hi = Math.max(hi, m.positions[i]); }
     return { n: m.triangles.length / 3, id: mp.loaded.id, painted: mp.paint ? mp.paint.count : 0, height: hi - lo, history: document.getElementById('relief-history').textContent };
   });
-  check(after.n > before.n && after.id !== before.id && after.painted === after.n && Math.abs(after.height - 41.5) < 0.05 && /Raised and sunk colours/.test(after.history), `applied in place of the watertight model, painted, 1.5 mm taller: ${JSON.stringify(after)}`);
+  check(after.n > before.n && after.id !== before.id && after.painted === after.n && Math.abs(after.height - 43) < 0.05 && /Raised and sunk colours/.test(after.history), `applied in place of the watertight model, painted, 1.5 mm higher at the top and the bottom: ${JSON.stringify(after)}`);
   // Split by colour has the inlay as a part of its own
   const [split] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#export-split')]);
   await split.saveAs(join(out, 'relief-split.3mf'));
