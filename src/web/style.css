@@ -441,3 +441,6 @@ button.danger { color: var(--err); }
 
 /* the File formats dialog: the interchange spec as written */
 .spec { white-space: pre-wrap; font: 12px/1.5 ui-monospace, Consolas, monospace; margin: 0; }
+/* Prepare texture: the texture is clicked to pick a colour to keep */
+.prep-canvas.pick { cursor: crosshair; }
+.tex-chip.picked { box-shadow: inset 0 0 0 1px var(--accent, currentColor); }

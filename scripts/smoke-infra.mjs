@@ -25,6 +25,16 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
     check(seen.w > 100 && seen.h > 100 && seen.shown >= 1, `Prepare texture shows the reduced texture on the model: ${JSON.stringify(seen)}`);
     const shot = await page.locator('dialog#prepare-texture .prep-model').screenshot({ path: join(out, 'prepare-on-model.png') });
     check(shot.length > 2000, `and draws it (${shot.length} byte screenshot)`);
+    // a click on the texture picks the colour under it to keep; × lets it go again
+    await page.waitForFunction(() => !!document.querySelector('#tex-chips .tex-chip'));
+    const tex = await page.locator('#tex-original').boundingBox();
+    await page.mouse.click(tex.x + tex.width * 0.25, tex.y + tex.height * 0.25);
+    await page.waitForFunction(() => !!document.querySelector('#tex-chips .tex-chip.picked'), null, { timeout: 15000 });
+    const picked = await page.textContent('#tex-chips .tex-chip.picked');
+    check(/📌 #[0-9A-F]{6}/.test(picked), `clicking the texture keeps its colour: ${picked.trim()}`);
+    await page.click('#tex-chips .chip-unpick');
+    await page.waitForFunction(() => !document.querySelector('#tex-chips .tex-chip.picked'), null, { timeout: 15000 });
+    check(true, 'and × lets it go');
     await page.click('#tex-cancel');
     check((await page.locator('dialog#prepare-texture').count()) === 0, 'and closes with the dialog');
   }
