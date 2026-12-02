@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeWatertight, gapCell, narrowestGap, BASE } from '../src/core/finish.ts';
+import { makeWatertight, gapCell, narrowestGap, BASE, capTriangles, facesDown } from '../src/core/finish.ts';
 import { openEdges, type IndexedMesh } from '../src/core/mesh.ts';
 
 type Box = [number, number, number, number, number, number];
@@ -175,4 +175,114 @@ test('the bottom is cut flat, and a base added under the foot', async () => {
   const square = await makeWatertight(box, null, { base: 'square', baseHeight: 2, baseMargin: 1 });
   closed(square.mesh);
   assert.ok(Math.abs(square.volume - (12 * 12 * 2.5 + 1000 - 50)) < 1e-3, `square ${square.volume}`);
+});
+
+/**
+ * A prism standing on the floor with no bottom, as games leave buildings: its outline `ring` (x, y, counter-
+ * clockwise from above, each corner's z given, so the bottom rim can be uneven), `h` tall, a lid on top.
+ */
+function openPrism(ring: [number, number, number][], h: number): IndexedMesh {
+  const n = ring.length, P: number[] = [], T: number[] = [];
+  for (const [x, y, z] of ring) P.push(x, y, z);
+  for (const [x, y] of ring) P.push(x, y, h);
+  const c = ring.reduce((s, [x, y]) => [s[0] + x / n, s[1] + y / n], [0, 0]);
+  P.push(c[0], c[1], h);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    T.push(i, j, n + j, i, n + j, n + i); // the side, facing out
+    T.push(n + i, n + j, 2 * n); // the lid, facing up
+  }
+  return { positions: Float32Array.from(P), triangles: Uint32Array.from(T) };
+}
+
+const star = (points: number, outer: number, inner: number, z = (_i: number) => 0): [number, number, number][] =>
+  Array.from({ length: points * 2 }, (_, i) => { const r = i % 2 ? inner : outer, a = (i / (points * 2)) * Math.PI * 2; return [r * Math.cos(a), r * Math.sin(a), z(i)]; });
+
+test('an open bottom is capped flat along its outline; one facing up is left to the rest', async () => {
+  // a low box with no bottom: the opening is half of what's left, so without capping it's an open surface
+  const low = without(boxes([0, 0, 0, 20, 20, 5]), [0, 1]);
+  const a = await makeWatertight(low, null);
+  closed(a.mesh);
+  assert.ok(Math.abs(a.volume - 2000) < 1e-3, `volume ${a.volume}`);
+  assert.ok(a.notes.some((n) => n.includes('1 opening facing down closed flat')), a.notes.join(' / '));
+  assert.ok(!a.notes.some((n) => n.includes('thickened')), a.notes.join(' / '));
+  inPlane(low, a.mesh, a.source);
+  // the cap adds no corner of its own: the bottom is the outline's, flat at z = 0
+  let lowest = Infinity;
+  for (let v = 0; v < a.mesh.positions.length / 3; v++) lowest = Math.min(lowest, a.mesh.positions[v * 3 + 2]);
+  assert.ok(Math.abs(lowest) < 1e-6, `lowest ${lowest}`);
+  // turned off, it's thickened as an open surface, as before
+  const off = await makeWatertight(low, null, { capBottoms: false });
+  assert.ok(off.volume < 1500 && off.notes.some((n) => n.includes('thickened')), `${off.volume} ${off.notes.join(' / ')}`);
+  // the same box with no top: that opening faces up, so it isn't capped
+  const up = await makeWatertight(without(boxes([0, 0, 0, 20, 20, 5]), [2, 3]), null);
+  assert.ok(!up.notes.some((n) => n.includes('facing down')), up.notes.join(' / '));
+  assert.ok(up.volume < 1500, `volume ${up.volume}`);
+});
+
+test('a building of overlapping shells, each open at the bottom, becomes one solid', async () => {
+  // a body and two pylons pushed into it, as a StarCraft II building is made
+  const body = without(boxes([0, 0, 0, 30, 20, 12]), [0, 1]);
+  const left = without(boxes([-6, 4, 0, 4, 16, 18]), [0, 1]);
+  const right = without(boxes([26, 4, 0, 36, 16, 18]), [0, 1]);
+  const P: number[] = [], T: number[] = [];
+  for (const m of [body, left, right]) {
+    const b = P.length / 3;
+    P.push(...m.positions);
+    for (const t of m.triangles) T.push(t + b);
+  }
+  const r = await makeWatertight({ positions: Float32Array.from(P), triangles: Uint32Array.from(T) }, null);
+  closed(r.mesh);
+  assert.equal(r.shells, 1);
+  const want = 30 * 20 * 12 + 2 * (10 * 12 * 18) - 2 * (4 * 12 * 12);
+  assert.ok(Math.abs(r.volume - want) < 1e-2, `volume ${r.volume}, want ${want}`);
+  assert.ok(r.notes.some((n) => n.includes('3 openings facing down closed flat on 3 parts')), r.notes.join(' / '));
+});
+
+test('an uneven, star-shaped rim is capped without spikes', async () => {
+  const ring = star(8, 12, 5, (i) => (i % 3) * 0.3); // a rim that rises and falls by up to 0.6 mm
+  const r = await makeWatertight(openPrism(ring, 10), null);
+  closed(r.mesh);
+  assert.ok(r.notes.some((n) => n.includes('1 opening facing down closed flat')), r.notes.join(' / '));
+  let lowest = Infinity;
+  for (let v = 0; v < r.mesh.positions.length / 3; v++) lowest = Math.min(lowest, r.mesh.positions[v * 3 + 2]);
+  assert.ok(lowest > -1e-6, `nothing below the rim: lowest ${lowest}`);
+});
+
+test('caps follow the outline: ear clipping a concave shape, and which openings face down', () => {
+  // an L-shaped opening in the bottom of a surface facing out: its open edge runs counter-clockwise seen from above
+  const L: [number, number][] = [[0, 0], [20, 0], [20, 10], [10, 10], [10, 20], [0, 20]];
+  const P = Float32Array.from(L.flatMap(([x, y]) => [x, y, 0]));
+  const loop = [0, 1, 2, 3, 4, 5];
+  assert.ok(facesDown(P, loop));
+  const tris = capTriangles(P, loop)!;
+  assert.equal(tris.length, 4 * 3);
+  let total = 0;
+  for (let t = 0; t < tris.length; t += 3) {
+    const [a, b, c] = [tris[t], tris[t + 1], tris[t + 2]];
+    const z = (P[b * 3] - P[a * 3]) * (P[c * 3 + 1] - P[a * 3 + 1]) - (P[b * 3 + 1] - P[a * 3 + 1]) * (P[c * 3] - P[a * 3]);
+    assert.ok(z < 0, 'each triangle faces down');
+    total -= z / 2;
+  }
+  assert.ok(Math.abs(total - 300) < 1e-6, `area ${total}`);
+  // the same opening the other way round faces up; one tipped 60° from flat faces sideways
+  assert.ok(!facesDown(P, [5, 4, 3, 2, 1, 0]));
+  const tipped = Float32Array.from([[0, 0], [10, 0], [10, 10], [0, 10]].flatMap(([x, y]) => [x, y * 0.5, y * Math.sin(Math.PI / 3)]));
+  assert.ok(!facesDown(tipped, [0, 1, 2, 3]));
+  // a ragged edge far from any plane (a cape's hem) isn't an opening to cap
+  const ragged = Float32Array.from([0, 0, 0, 10, 0, 8, 10, 10, 0, 0, 10, 8]);
+  assert.ok(!facesDown(ragged, [0, 1, 2, 3]));
+  assert.ok(facesDown(Float32Array.from([0, 0, 0, 10, 0, 0.5, 10, 10, 0, 0, 10, 0.5]), [0, 1, 2, 3]), 'a slightly uneven rim still is');
+});
+
+test('a tube open at both ends gets its bottom capped and its top closed; a flat sheet lying face up is thickened', async () => {
+  const tube = await makeWatertight(without(boxes([0, 0, 0, 10, 10, 18]), [0, 1, 2, 3]), null);
+  closed(tube.mesh);
+  assert.ok(Math.abs(tube.volume - 1800) < 1e-3, `volume ${tube.volume}`);
+  assert.ok(tube.notes.some((n) => n.includes('1 opening facing down closed flat')), tube.notes.join(' / '));
+  // only the top of a box: its edge faces down seen from below, but a cap would shut nothing in
+  const sheet = await makeWatertight(without(boxes([0, 0, 0, 20, 20, 20]), [0, 1, 4, 5, 6, 7, 8, 9, 10, 11]), null, { sheet: 1.5 });
+  closed(sheet.mesh);
+  assert.ok(Math.abs(sheet.volume - 400 * 1.5) < 1, `volume ${sheet.volume}`);
+  assert.ok(!sheet.notes.some((n) => n.includes('facing down')), sheet.notes.join(' / '));
 });

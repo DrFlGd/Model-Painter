@@ -704,6 +704,7 @@ function finishSettings(): FinishSettings {
   return {
     sheet: n('finish-sheet', 0.2, 20, FINISH_DEFAULTS.sheet),
     fillHollows: $<HTMLInputElement>('finish-hollows').checked,
+    capBottoms: $<HTMLInputElement>('finish-bottoms').checked,
     closeGaps: $<HTMLInputElement>('finish-gaps').checked ? n('finish-gap-mm', 0.1, 20, 1) : 0,
     loose: $<HTMLInputElement>('finish-loose').checked ? n('finish-loose-pct', 0.1, 100, 1) : 0,
     flatten: $<HTMLInputElement>('finish-flatten').checked ? n('finish-flatten-mm', 0.1, 50, 0.6) : 0,
