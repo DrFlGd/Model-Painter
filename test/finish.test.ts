@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeWatertight, gapCell, narrowestGap, BASE, capTriangles, facesDown } from '../src/core/finish.ts';
+import { makeWatertight, gapCell, narrowestGap, BASE, capTriangles, facesDown, finishGroups } from '../src/core/finish.ts';
 import { openEdges, type IndexedMesh } from '../src/core/mesh.ts';
 
 type Box = [number, number, number, number, number, number];
@@ -285,4 +285,95 @@ test('a tube open at both ends gets its bottom capped and its top closed; a flat
   closed(sheet.mesh);
   assert.ok(Math.abs(sheet.volume - 400 * 1.5) < 1, `volume ${sheet.volume}`);
   assert.ok(!sheet.notes.some((n) => n.includes('facing down')), sheet.notes.join(' / '));
+});
+
+/** Meshes as one, each keeping its own vertices. */
+function joined(...meshes: IndexedMesh[]): IndexedMesh {
+  const P: number[] = [], T: number[] = [];
+  for (const m of meshes) {
+    const b = P.length / 3;
+    P.push(...m.positions);
+    for (const t of m.triangles) T.push(t + b);
+  }
+  return { positions: Float32Array.from(P), triangles: Uint32Array.from(T) };
+}
+
+/** The area of the result's triangles facing straight down at its lowest height. */
+function bottomArea(mesh: IndexedMesh): number {
+  const P = mesh.positions, T = mesh.triangles;
+  let z0 = Infinity;
+  for (let v = 0; v < P.length / 3; v++) z0 = Math.min(z0, P[v * 3 + 2]);
+  let total = 0;
+  for (let f = 0; f < T.length / 3; f++) {
+    const a = T[f * 3] * 3, b = T[f * 3 + 1] * 3, c = T[f * 3 + 2] * 3;
+    if (Math.max(P[a + 2], P[b + 2], P[c + 2]) > z0 + 1e-3) continue;
+    const nz = (P[b] - P[a]) * (P[c + 1] - P[a + 1]) - (P[b + 1] - P[a + 1]) * (P[c] - P[a]);
+    if (nz < 0) total += -nz / 2;
+  }
+  return total;
+}
+
+test('shells that only close up together get a floor, and the inside under their roof is filled', async () => {
+  // two halves of a building, each open at the bottom and along the side tucked into the other (as the
+  // dome and plates of a StarCraft II building are): neither has an opening of its own to cap
+  const a = without(boxes([0, 0, 0, 12, 20, 10]), [0, 1, 10, 11]);
+  const b = without(boxes([8, 0, 0, 20, 20, 10]), [0, 1, 8, 9]);
+  const model = joined(a, b);
+  const off = await makeWatertight(model, null, { capBottoms: false });
+  assert.ok(off.volume < 2000, `without it, two shells: volume ${off.volume}`);
+  const r = await makeWatertight(model, null);
+  closed(r.mesh);
+  assert.equal(r.shells, 1);
+  assert.ok(r.notes.some((n) => n.includes('open underside closed with a floor')), r.notes.join(' / '));
+  assert.ok(r.volume > 0.9 * 4000 && r.volume <= 4000 + 1e-3, `volume ${r.volume}`);
+  assert.ok(bottomArea(r.mesh) > 0.95 * 400, `bottom ${bottomArea(r.mesh)}`);
+  // nothing of it outside the building
+  const P = r.mesh.positions;
+  for (let v = 0; v < P.length / 3; v++) {
+    assert.ok(P[v * 3] > -1e-3 && P[v * 3] < 20 + 1e-3 && P[v * 3 + 1] > -1e-3 && P[v * 3 + 1] < 20 + 1e-3 && P[v * 3 + 2] < 10 + 1e-3, `corner ${v} outside`);
+  }
+  // kept hollow when hollows aren't filled: the floor alone
+  const hollow = await makeWatertight(model, null, { fillHollows: false });
+  closed(hollow.mesh);
+  assert.ok(hollow.volume < 0.6 * 4000 && bottomArea(hollow.mesh) > 0.95 * 400, `volume ${hollow.volume}, bottom ${bottomArea(hollow.mesh)}`);
+});
+
+test('no floor where nothing roofs the space: a ring lying flat keeps its hole', async () => {
+  const ring = boxes([0, 0, 0, 30, 5, 4], [0, 25, 0, 30, 30, 4], [0, 0, 0, 5, 30, 4], [25, 0, 0, 30, 30, 4]);
+  const r = await makeWatertight(ring, Uint32Array.from({ length: 48 }, (_, f) => Math.floor(f / 12)));
+  assert.ok(Math.abs(r.volume - (900 - 400) * 4) < 1e-2, `volume ${r.volume}`);
+  assert.ok(!r.notes.some((n) => n.includes('floor')), r.notes.join(' / '));
+});
+
+test('a piece stopping just above the bottom is carried down to it', async () => {
+  const r = await makeWatertight(boxes([0, 0, 0, 10, 10, 10], [20, 0, 0.8, 30, 10, 10]), null);
+  closed(r.mesh);
+  assert.ok(r.notes.some((n) => n.includes('1 piece stopping just above the bottom carried down')), r.notes.join(' / '));
+  let low = Infinity;
+  for (let v = 0; v < r.mesh.positions.length / 3; v++) if (r.mesh.positions[v * 3] > 15) low = Math.min(low, r.mesh.positions[v * 3 + 2]);
+  assert.ok(Math.abs(low) < 1e-6, `lowest of the second box ${low}`);
+  assert.ok(Math.abs(r.volume - 2000) < 0.5, `volume ${r.volume}`);
+  // standing on the bottom already, nothing changes
+  const both = await makeWatertight(boxes([0, 0, 0, 10, 10, 10], [20, 0, 0, 30, 10, 8]), null);
+  assert.ok(!both.notes.some((n) => n.includes('carried down')), both.notes.join(' / '));
+  assert.ok(Math.abs(both.volume - 1800) < 1e-2, `volume ${both.volume}`);
+});
+
+test('pieces of one mesh told apart by material keep their detail when they tangle', async () => {
+  // a box, and a panel of another material laid along one of its top edges, running the same way as the
+  // box's triangle there (as a glowing panel on a building does): the edge has three triangles
+  const box = boxes([0, 0, 0, 10, 10, 10]);
+  const P = [...box.positions, 5, -5, 15];
+  const T = [...box.triangles, 4, 5, 8];
+  const model = { positions: Float32Array.from(P), triangles: Uint32Array.from(T) };
+  const materials = [...new Array(12).fill(0), 1];
+  const together = await makeWatertight(model, null);
+  assert.ok(together.notes.some((n) => n.includes('rebuilt from voxels')), together.notes.join(' / '));
+  const groups = finishGroups(new Uint32Array(13), materials);
+  assert.deepEqual([...new Set(groups)], [0, 1]);
+  const r = await makeWatertight(model, groups);
+  assert.ok(!r.notes.some((n) => n.includes('voxels')), r.notes.join(' / '));
+  // the box's own sides are all still there, from its triangles
+  assert.ok([...r.source].filter((f) => f >= 0 && f < 12).length >= 12);
+  assert.ok(r.volume > 1000 - 1e-3, `volume ${r.volume}`);
 });
