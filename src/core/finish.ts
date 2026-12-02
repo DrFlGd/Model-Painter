@@ -11,7 +11,12 @@
 //    sleeve end) closed with a fan, an open surface (a cape) thickened into a
 //    shell, and whatever is still broken rebuilt from voxels.
 //    The parts are united, so where they cross only the outside stays, exactly
-//    as it was.
+//    as it was. Pieces of one mesh are told apart by material too
+//    (finishGroups), so a panel tangled with a body leaves the body as it is.
+//    A building made of shells that only close up together (a dome, plates
+//    and towers, each open along the ground) gets a floor where its walls
+//    ring a space under its roof, and that space is filled; a piece stopping
+//    just short of the ground is carried down to it (closeUnderside).
 // 2. Hollows sealed inside the model (between a body and a closed coat over
 //    it) are filled, so no inside surfaces are left.
 // 3. Optionally, gaps narrower than a width are bridged (the slit between a
@@ -28,11 +33,12 @@
 // (finish-map.ts). Sizes in millimetres. Pure apart from manifold's
 // WebAssembly.
 
-import type { Manifold, ManifoldToplevel } from 'manifold-3d';
+import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import { manifold } from './solid.ts';
 import { weld, type IndexedMesh, type V3 } from './mesh.ts';
 import { blobs, blur, dilateBall, erodeBall, fieldSdf, fillHoles, grid, stepCross, type Grid } from './voxels.ts';
 import { hollowOf } from './hollow.ts';
+import { TriangleIndex } from './bvh.ts';
 
 export interface FinishSettings {
   /** open surfaces are thickened to this, mm */
@@ -833,6 +839,166 @@ function removeLoose(o: Origins, s: Manifold, percent: number): { solid: Manifol
   return { solid: out, removed: parts.length - kept.length };
 }
 
+/** Twice a 2D outline's area, positive when it runs counter-clockwise. */
+function area2(poly: readonly (readonly number[])[]): number {
+  let a = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) a += (poly[j][0] - poly[i][0]) * (poly[j][1] + poly[i][1]);
+  return a;
+}
+
+/** Whether a point is inside outlines (even-odd, so holes count out). */
+function insideOutlines(polys: readonly (readonly (readonly number[])[])[], x: number, y: number): boolean {
+  let inside = false;
+  for (const poly of polys) {
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/**
+ * The space under a roof filled, in steps: columns `cell` wide from the bottom
+ * up to just under the first surface above them, grouped into up to 40 heights.
+ * Filling hollows only fills a space sealed all round; a building's pieces
+ * often leave a slit somewhere (a pillar standing a step off its wall), and
+ * its inside would print as a thin shell needing supports no one can reach.
+ * The steps stay inside: each column stops below the surface it looks up at.
+ */
+function underRoof(o: Origins, index: TriangleIndex, polys: readonly (readonly (readonly number[])[])[], b: { min: readonly number[]; max: readonly number[] }, zs: number, z0: number, sheet: number, cell: number): Manifold[] {
+  const nx = Math.max(1, Math.ceil((b.max[0] - b.min[0]) / cell)), ny = Math.max(1, Math.ceil((b.max[1] - b.min[1]) / cell));
+  if ((nx + 1) * (ny + 1) > 250_000) return [];
+  // the height of the surface above each grid corner inside the space (NaN: outside it, or nothing above)
+  const H = new Float64Array((nx + 1) * (ny + 1)).fill(NaN);
+  for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) {
+    const x = b.min[0] + i * cell, y = b.min[1] + j * cell;
+    if (!insideOutlines(polys, x, y)) continue;
+    const hit = index.raycast(x, y, zs, 0, 0, 1);
+    if (hit) H[i * (ny + 1) + j] = zs + hit.t;
+  }
+  const tops: { i: number; j: number; top: number }[] = [];
+  let high = zs;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const top = Math.min(H[i * (ny + 1) + j], H[(i + 1) * (ny + 1) + j], H[i * (ny + 1) + j + 1], H[(i + 1) * (ny + 1) + j + 1]) - sheet / 4;
+    if (!(top > zs)) continue; // NaN too
+    tops.push({ i, j, top });
+    high = Math.max(high, top);
+  }
+  if (!tops.length) return [];
+  const dz = Math.max(cell, (high - zs) / 40);
+  const steps = new Map<number, number[][][]>();
+  for (const { i, j, top } of tops) {
+    const k = Math.floor((top - zs) / dz);
+    if (k < 1) continue;
+    const x = b.min[0] + i * cell, y = b.min[1] + j * cell;
+    let l = steps.get(k);
+    if (!l) steps.set(k, (l = []));
+    l.push([[x, y], [x + cell, y], [x + cell, y + cell], [x, y + cell]]);
+  }
+  const out: Manifold[] = [];
+  for (const [k, squares] of steps) {
+    const cs = new o.m.CrossSection(squares as [number, number][][], 'NonZero');
+    out.push(cs.extrude(zs + k * dz - z0).translate([0, 0, z0]));
+    cs.delete();
+  }
+  return out;
+}
+
+/**
+ * The open underside of a model standing on the plate closed with a floor.
+ * Game buildings are often shells that stop at the ground: a dome, plates and
+ * towers, each open along the ground and up its sides where it tucks under the
+ * next one, so no one part has an opening to cap. Together they ring the
+ * inside, though: the solid is cut across just above its lowest point, and each
+ * space its walls ring there that the model roofs over (the inside of a
+ * building, not the hole of a ring lying flat or the inside of a cup) gets a
+ * slab from the bottom up to the cut. That seals the space inside, which
+ * filling hollows then fills. Slits narrower than a sheet between the walls'
+ * feet are bridged. A piece that stops just short of the ground (a pillar
+ * hovering a step above it) is carried down to it the same way, so it does not
+ * print in the air. The solid (the one given is used up), how many spaces were
+ * closed, the floor's area, and how many pieces were carried down.
+ */
+function closeUnderside(o: Origins, s: Manifold, sheet: number, fill: boolean): { solid: Manifold; closed: number; area: number; lowered: number } {
+  const none = { solid: s, closed: 0, area: 0, lowered: 0 };
+  const bb = s.boundingBox();
+  const z0 = bb.min[2], tall = bb.max[2] - z0;
+  if (!(tall > 0)) return none;
+  const lift = Math.min(tall * 0.25, Math.max(sheet, tall * 0.02));
+  const zs = z0 + lift;
+  const r = sheet / 2;
+  const cut = s.slice(zs);
+  if (cut.isEmpty()) { cut.delete(); return none; }
+  const grown = cut.offset(r, 'Round');
+  const walls = grown.offset(-r, 'Round');
+  grown.delete();
+  const outer = walls.toPolygons().filter((p) => area2(p) > 0);
+  const footprint = new o.m.CrossSection(outer, 'NonZero');
+  const between = footprint.subtract(walls);
+  walls.delete();
+  const spaces = between.decompose();
+  between.delete();
+  const { mesh } = o.read(s);
+  const P = mesh.positions;
+  const parts: CrossSection[] = [];
+  let index: TriangleIndex | null = null;
+  let closed = 0, area = 0, lowered = 0;
+  const fillers: Manifold[] = [];
+  const cell = Math.max(sheet, Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1]) / 150);
+  for (const sp of spaces) {
+    const a = sp.area();
+    if (a < sheet * sheet) { sp.delete(); continue; }
+    const polys = sp.toPolygons();
+    const b = sp.bounds();
+    // points across it, each looking straight up for the model above
+    let tried = 0, covered = 0;
+    const n = 8;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const x = b.min[0] + ((i + 0.5) / n) * (b.max[0] - b.min[0]), y = b.min[1] + ((j + 0.5) / n) * (b.max[1] - b.min[1]);
+      if (!insideOutlines(polys, x, y)) continue;
+      tried++;
+      index ??= new TriangleIndex(mesh);
+      if (index.raycast(x, y, zs, 0, 0, 1)) covered++;
+    }
+    if (tried && covered >= 0.8 * tried) {
+      // reaching into the walls round it
+      parts.push(sp.offset(r, 'Round'));
+      closed++;
+      area += a;
+      if (fill) fillers.push(...underRoof(o, index!, polys, b, zs, z0, sheet, cell));
+    }
+    sp.delete();
+  }
+  // the pieces the cut crosses that do not reach down to the bottom
+  const islands = cut.decompose();
+  cut.delete();
+  const low: number[] = [];
+  for (let v = 0; v < P.length / 3; v++) if (P[v * 3 + 2] < zs) low.push(v);
+  for (const isl of islands) {
+    const polys = isl.toPolygons();
+    const ib = isl.bounds();
+    let bottom = zs;
+    for (const v of low) {
+      const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
+      if (z < bottom && x >= ib.min[0] && x <= ib.max[0] && y >= ib.min[1] && y <= ib.max[1] && insideOutlines(polys, x, y)) bottom = z;
+    }
+    if (bottom > z0 + lift * 0.2) { parts.push(isl); lowered++; } else isl.delete();
+  }
+  if (!parts.length) { footprint.delete(); return none; }
+  const joined = o.m.CrossSection.union(parts);
+  for (const c of parts) c.delete();
+  // never past the walls' outside
+  const floor = joined.intersect(footprint);
+  joined.delete(); footprint.delete();
+  const slab = floor.extrude(lift + sheet * 0.1).translate([0, 0, z0]);
+  floor.delete();
+  const out = o.m.Manifold.union([s, slab, ...fillers]);
+  s.delete(); slab.delete();
+  for (const f of fillers) f.delete();
+  return { solid: out, closed, area, lowered };
+}
+
 /**
  * A base under the solid: round or square, round its feet (what of it is in
  * the lowest tenth of its height, seen from above) with the margin, the model
@@ -899,6 +1065,24 @@ function hollowOut(o: Origins, solid: Manifold, s: FinishSettings, notes: string
 
 const cm3 = (mm3: number) => { const c = mm3 / 1000; return c >= 100 ? Math.round(c).toLocaleString('en') : c.toPrecision(3).replace(/\.?0+$/, ''); };
 
+/**
+ * The groups to finish a model by: its parts (`groups`, a mesh or object of
+ * the file) told apart by material too. One mesh of a game file often holds
+ * several pieces as one primitive each (a building's body, and a glowing panel
+ * laid along its edge): when they tangle, each can be made solid on its own.
+ */
+export function finishGroups(groups: ArrayLike<number>, materials: ArrayLike<number>): Uint32Array {
+  const ids = new Map<number, number>();
+  const out = new Uint32Array(groups.length);
+  for (let f = 0; f < groups.length; f++) {
+    const k = groups[f] * 65536 + materials[f];
+    let id = ids.get(k);
+    if (id === undefined) ids.set(k, (id = ids.size));
+    out[f] = id;
+  }
+  return out;
+}
+
 /** The model as one watertight solid with nothing inside it. See the notes at the top. */
 export async function makeWatertight(mesh: IndexedMesh, groups: ArrayLike<number> | null, settings: Partial<FinishSettings> = {}, progress?: Progress): Promise<Finished> {
   const s = { ...FINISH_DEFAULTS, ...settings };
@@ -910,6 +1094,14 @@ export async function makeWatertight(mesh: IndexedMesh, groups: ArrayLike<number
   let solid = made.solid;
   const notes = made.notes.slice();
   if (made.parts > 1) notes.push(`${made.parts} parts joined into one; the surfaces inside one another removed.`);
+  if (s.capBottoms) {
+    progress?.(gaps ? 0.555 : 0.855, 'Closing the underside');
+    await idle();
+    const r = closeUnderside(o, solid, s.sheet, s.fillHollows);
+    solid = r.solid;
+    if (r.closed) notes.push(`The open underside closed with a floor (${r.area >= 100 ? `${(r.area / 100).toFixed(1)} cm²` : `${r.area.toFixed(0)} mm²`}).`);
+    if (r.lowered) notes.push(`${plural(r.lowered, 'piece')} stopping just above the bottom carried down to it.`);
+  }
   let hollows = 0;
   if (s.fillHollows) {
     progress?.(gaps ? 0.56 : 0.86, 'Filling hollows inside the model');

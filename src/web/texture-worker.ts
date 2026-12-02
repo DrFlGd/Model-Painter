@@ -10,7 +10,7 @@
 import { decodePicture, setBrowserDecoder } from '../core/images/index.ts';
 import { MAX_TEXTURE, paintModel, reduce, shrink, suggestPalette, type PaintInput, type Picture } from '../core/texpaint.ts';
 import { parseHex } from '../core/colour.ts';
-import { makeWatertight } from '../core/finish.ts';
+import { finishGroups, makeWatertight } from '../core/finish.ts';
 import { mapFinished, type FinishedModel } from '../core/finish-map.ts';
 import { Cutter } from '../core/cut.ts';
 import { splitByMaterial } from '../core/split-colours.ts';
@@ -51,7 +51,7 @@ async function cutterFor(mesh: PaintInput['mesh'], r: { key: string; solid: bool
     cutter?.dispose();
     cutter = null;
     progress(0.01, r.solid ? 'Reading the solid' : 'Making it solid to cut');
-    cutter = await Cutter.of(mesh, { solid: r.solid, groups: r.groups, sheet: r.sheet, progress });
+    cutter = await Cutter.of(mesh, { solid: r.solid, groups: input ? finishGroups(r.groups, input.faceMaterial) : r.groups, sheet: r.sheet, progress });
     cutterKey = r.key;
   }
   return cutter;
@@ -106,7 +106,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
       }
       case 'finish': {
         if (!input) throw new Error('no model');
-        const fin = await makeWatertight(input.mesh, r.groups, r.settings, (f, m) => progress(f * 0.8, m));
+        const fin = await makeWatertight(input.mesh, finishGroups(r.groups, input.faceMaterial), r.settings, (f, m) => progress(f * 0.8, m));
         progress(0.82, 'Carrying the paint and textures over');
         const model = mapFinished({
           mesh: input.mesh, uvs: input.uvs, vertexColours: input.vertexColours ?? null, faceMaterial: input.faceMaterial, faceGroup: r.groups,

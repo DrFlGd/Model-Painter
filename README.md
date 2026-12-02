@@ -72,7 +72,10 @@ dialog).
    such as the open undersides of game buildings capped flat along their
    outline, small openings closed flat, open sheets such as capes thickened,
    broken parts rebuilt from voxels) and they are joined into one solid with
-   only the outside left.
+   only the outside left. A building made of shells that only close up
+   together (a dome, plates and towers, each open along the ground) gets a
+   floor, and the space under its roof is filled; a piece that stops just
+   short of the ground is carried down to it.
    Hollows sealed inside it are filled; narrow gaps (a sleeve round an arm)
    can be bridged under the surface, and loose bits removed. The bottom can
    be cut flat and a round or square base added under the feet. **Hollow it
