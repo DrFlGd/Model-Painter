@@ -1,0 +1,223 @@
+// The Model tab's turning and printer tools: a turn of any angle round X, Y
+// or Z, a ring in the view to turn it by hand (three.js TransformControls),
+// mirrors, the way up that needs least support where it shows (orient.ts),
+// and the printer: its bed drawn round the model with whether it fits, and
+// its nozzle (the Print tab's checks use it).
+
+import * as THREE from 'three';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import type { Stage } from './stage.ts';
+import { h } from './prepare-image.ts';
+import { autoOrient, turnAbout, type Axis, type M3 } from '../core/orient.ts';
+import { BEDS, checkFit } from '../core/beds.ts';
+import type { IndexedMesh } from '../core/mesh.ts';
+import { bed, onPrinter, printer, setPrinter } from './printer.ts';
+
+export interface OrientHost {
+  stage: Stage;
+  /** the model shown, at print size, standing on the plate (null: none open) */
+  mesh(): IndexedMesh | null;
+  /** how much each face counts when it needs support (painted faces more), or null */
+  weights(): ArrayLike<number> | null;
+  /** turns the model by R (3 × 3, row-major) after its own turn */
+  turnBy(R: M3, what: string): void;
+  mirror(axis: Axis): void;
+  status(text: string): void;
+  /** the pieces' sizes laid flat, when the model is cut */
+  pieceSizes(): { name: string; size: number[] }[] | null;
+}
+
+const cm2 = (mm2: number) => `${(mm2 / 100).toFixed(mm2 < 1000 ? 1 : 0)} cm²`;
+
+export class OrientTools {
+  private controls: TransformControls;
+  private pivot = new THREE.Object3D();
+  private centre = new THREE.Vector3();
+  private freeOn = false;
+  private outline = new THREE.Group();
+  private active = true;
+  readonly element: HTMLElement;
+  readonly printerElement: HTMLElement;
+  private fit: HTMLElement;
+  private info: HTMLElement;
+
+  constructor(private host: OrientHost) {
+    const st = host.stage;
+    this.controls = new TransformControls(st.camera, st.renderer.domElement);
+    this.controls.setMode('rotate');
+    this.controls.setSpace('world');
+    this.controls.setRotationSnap(THREE.MathUtils.degToRad(5));
+    this.controls.size = 0.9;
+    this.controls.addEventListener('dragging-changed', (e) => {
+      const dragging = (e as unknown as { value: boolean }).value;
+      st.controls.enabled = !dragging;
+      if (!dragging) this.bake();
+    });
+    this.controls.addEventListener('objectChange', () => this.preview());
+    this.controls.addEventListener('change', () => st.render());
+    st.extras.add(this.pivot, this.outline);
+
+    // ---------- turning ----------
+    const angle = h('input', { type: 'number', id: 'turn-angle', min: '-360', max: '360', step: '1', value: '15', 'aria-label': 'Angle' });
+    const by = (axis: Axis) => () => {
+      const a = Number(angle.value);
+      if (!Number.isFinite(a) || !a) return;
+      host.turnBy(turnAbout(axis, a), `Turned ${a}° round ${axis.toUpperCase()}.`);
+    };
+    const free = h('button', { type: 'button', id: 'turn-free', 'aria-pressed': 'false', title: 'Rings in the view: drag one to turn the model round that axis (5° steps)' }, 'Turn in the view');
+    free.onclick = () => this.setFree(!this.freeOn);
+    this.info = h('p', { class: 'small muted', id: 'orient-info' });
+    const auto = h('button', { type: 'button', id: 'turn-auto', title: 'Stands it the way that needs the least support, painted faces counting most, as supports leave marks' }, 'Least support');
+    auto.onclick = () => this.autoOrient();
+    const mirrorBtn = (axis: Axis, label: string, title: string) => h('button', { type: 'button', id: `mirror-${axis}`, title, onclick: () => host.mirror(axis) }, label);
+    this.element = h('div', { class: 'orient-tools', id: 'orient-tools' },
+      h('span', { class: 'field-label' }, 'Turn by any angle'),
+      h('div', { class: 'row turn-any' },
+        h('span', { class: 'val' }, angle, h('span', { class: 'unit' }, '°')),
+        h('button', { type: 'button', id: 'turn-any-x', onclick: by('x') }, 'X'),
+        h('button', { type: 'button', id: 'turn-any-y', onclick: by('y') }, 'Y'),
+        h('button', { type: 'button', id: 'turn-any-z', onclick: by('z') }, 'Z')),
+      h('div', { class: 'row' }, free, auto),
+      h('span', { class: 'field-label' }, 'Mirror'),
+      h('div', { class: 'row' },
+        mirrorBtn('x', 'Left–right', 'Mirror across X: left becomes right'),
+        mirrorBtn('y', 'Front–back', 'Mirror across Y: front becomes back'),
+        mirrorBtn('z', 'Up–down', 'Mirror across Z: the top becomes the bottom')),
+      this.info);
+
+    // ---------- the printer ----------
+    const p = printer();
+    const select = h('select', { id: 'bed', 'aria-label': 'Printer' },
+      ...BEDS.map((b) => h('option', { value: b.id }, b.name)), h('option', { value: 'custom' }, 'My printer (set its size)'));
+    select.value = p.bed;
+    const size = (i: 0 | 1 | 2, label: string) => h('input', {
+      type: 'number', min: '20', max: '2000', step: '1', value: String(p.custom[i]), 'aria-label': label, id: `bed-custom-${i}`,
+      onchange: (e: Event) => { const c = printer().custom.slice() as [number, number, number]; c[i] = Math.max(20, Number((e.target as HTMLInputElement).value) || c[i]); setPrinter({ custom: c }); },
+    });
+    const customRow = h('div', { class: 'field sub', id: 'bed-custom-row' }, h('span', null, 'Width × depth × height'), h('span', { class: 'val bed-dims' }, size(0, 'Width'), '×', size(1, 'Depth'), '×', size(2, 'Height'), h('span', { class: 'unit' }, 'mm')));
+    const nozzle = h('input', { type: 'number', id: 'nozzle', min: '0.1', max: '2', step: '0.05', value: String(p.nozzle) });
+    nozzle.onchange = () => setPrinter({ nozzle: Math.max(0.1, Math.min(2, Number(nozzle.value) || 0.4)) });
+    const show = h('input', { type: 'checkbox', id: 'bed-show', checked: p.showBed });
+    show.onchange = () => setPrinter({ showBed: show.checked });
+    select.onchange = () => setPrinter({ bed: select.value });
+    this.fit = h('p', { class: 'small', id: 'bed-fit' });
+    this.printerElement = h('div', { class: 'step', id: 'printer-step' },
+      h('h2', null, h('span', { class: 'n' }, '3'), 'Printer'),
+      h('div', { class: 'field' }, h('span', null, 'Printer'), select),
+      customRow,
+      h('div', { class: 'field' }, h('span', null, 'Nozzle'), h('span', { class: 'val' }, nozzle, h('span', { class: 'unit' }, 'mm'))),
+      h('label', { class: 'check' }, show, h('span', null, 'Show its bed in the view')),
+      this.fit);
+    onPrinter(() => { customRow.classList.toggle('hidden', printer().bed !== 'custom'); this.moved(); });
+    customRow.classList.toggle('hidden', p.bed !== 'custom');
+  }
+
+  /** The tab is shown (the rings and the bed only show on the tabs that turn or place the model). */
+  setActive(on: boolean): void {
+    this.active = on;
+    if (!on) this.setFree(false);
+    this.moved();
+  }
+
+  private setFree(on: boolean) {
+    const mesh = this.host.mesh();
+    this.freeOn = on && !!mesh;
+    const b = document.getElementById('turn-free');
+    b?.setAttribute('aria-pressed', String(this.freeOn));
+    b?.classList.toggle('active', this.freeOn);
+    if (this.freeOn) {
+      this.placePivot();
+      this.controls.attach(this.pivot);
+      this.host.stage.extras.add(this.controls.getHelper());
+      this.host.status('Drag a ring round the model to turn it round that axis; it settles on the plate when you let go.');
+    } else {
+      this.controls.detach();
+      this.host.stage.extras.remove(this.controls.getHelper());
+    }
+    this.host.stage.render();
+  }
+
+  private placePivot() {
+    const mesh = this.host.mesh();
+    if (!mesh) return;
+    const P = mesh.positions;
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < P.length; i += 3) for (let d = 0; d < 3; d++) { lo[d] = Math.min(lo[d], P[i + d]); hi[d] = Math.max(hi[d], P[i + d]); }
+    this.centre.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
+    this.pivot.position.copy(this.centre);
+    this.pivot.quaternion.identity();
+    this.pivot.updateMatrixWorld();
+  }
+
+  /** While a ring is dragged the model is shown turned round its middle. */
+  private preview() {
+    const content = this.host.stage.content;
+    content.quaternion.copy(this.pivot.quaternion);
+    content.position.copy(this.centre).sub(this.centre.clone().applyQuaternion(this.pivot.quaternion));
+    content.updateMatrixWorld();
+  }
+
+  /** Let go: the turn becomes the model's. */
+  private bake() {
+    const q = this.pivot.quaternion.clone();
+    const content = this.host.stage.content;
+    content.quaternion.identity();
+    content.position.set(0, 0, 0);
+    content.updateMatrixWorld();
+    if (Math.abs(q.w) > 1 - 1e-9) { this.placePivot(); return; }
+    const e = new THREE.Matrix4().makeRotationFromQuaternion(q).elements;
+    const R = [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]].map((v) => (Math.abs(v) < 1e-12 ? 0 : Math.abs(Math.abs(v) - 1) < 1e-12 ? Math.sign(v) : v));
+    const deg = (2 * Math.acos(Math.min(1, Math.abs(q.w))) * 180) / Math.PI;
+    this.host.turnBy(R, `Turned ${deg.toFixed(0)}° in the view.`);
+    this.placePivot();
+  }
+
+  private autoOrient() {
+    const mesh = this.host.mesh();
+    if (!mesh) return;
+    const r = autoOrient(mesh, { threshold: printer().overhang, weight: this.host.weights() });
+    const better = r.before.supported - r.supported > Math.max(1, r.before.supported * 0.02) || r.before.paintedSupported - r.paintedSupported > 1;
+    if (!better) {
+      this.info.textContent = `It stands the best way already: ${cm2(r.before.supported)} needs support (overhangs past ${printer().overhang}°).`;
+      this.host.status(this.info.textContent);
+      return;
+    }
+    this.host.turnBy(r.turn, '');
+    this.info.textContent = `Turned to need support under ${cm2(r.supported)} instead of ${cm2(r.before.supported)}${r.before.paintedSupported ? `, painted faces ${cm2(r.paintedSupported / 4)} instead of ${cm2(r.before.paintedSupported / 4)}` : ''}. Undo with “As it came”, or turn it again.`;
+    this.host.status(this.info.textContent);
+  }
+
+  /** After the model moved, turned or changed: the bed round it and whether it fits. */
+  moved(): void {
+    if (this.freeOn) this.placePivot();
+    const mesh = this.host.mesh();
+    const b = bed(), p = printer();
+    for (const c of [...this.outline.children]) { this.outline.remove(c); (c as THREE.Line).geometry?.dispose(); }
+    if (!mesh) { this.fit.textContent = ''; this.host.stage.render(); return; }
+    const P = mesh.positions;
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < P.length; i += 3) for (let d = 0; d < 3; d++) { lo[d] = Math.min(lo[d], P[i + d]); hi[d] = Math.max(hi[d], P[i + d]); }
+    const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    const f = checkFit(size, b);
+    const pieces = this.host.pieceSizes();
+    const tooBig = pieces?.filter((x) => !checkFit(x.size, b).fits) ?? [];
+    this.fit.className = `small ${f.fits ? 'ok' : 'warn'}`;
+    this.fit.textContent = (f.fits
+      ? `It fits on the ${b.name} (${b.size[0]} × ${b.size[1]} × ${b.height} mm)${f.turned ? ', turned a quarter round' : ''}.`
+      : `Too big for the ${b.name}: ${f.why}. Make it smaller, or cut it into pieces on the Cut tab.`)
+      + (pieces ? (tooBig.length ? ` Cut pieces too big for it: ${tooBig.map((x) => x.name).join(', ')}.` : ' Every cut piece fits laid flat.') : '');
+    if (p.showBed && this.active) {
+      const [W, D] = b.size;
+      const pts = [[-W / 2, -D / 2], [W / 2, -D / 2], [W / 2, D / 2], [-W / 2, D / 2], [-W / 2, -D / 2]].map(([x, y]) => new THREE.Vector3(x, y, 0.02));
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: f.fits ? 0x2f9e5f : 0xd9822b }));
+      line.name = 'bed-outline';
+      this.outline.add(line);
+      if (b.height > 0) {
+        const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(W, D, b.height)), new THREE.LineBasicMaterial({ color: f.fits ? 0x2f9e5f : 0xd9822b, transparent: true, opacity: 0.18 }));
+        box.position.z = b.height / 2;
+        this.outline.add(box);
+      }
+    }
+    this.host.stage.render();
+  }
+}

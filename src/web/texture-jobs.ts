@@ -6,7 +6,7 @@ import type { PaintInput, PaintResult, Picture, Progress, Suggestion, TextureSet
 import { DEFAULT_SETTINGS } from '../core/texpaint.ts';
 import { FINISH_DEFAULTS, type FinishSettings } from '../core/finish.ts';
 import type { FinishedModel } from '../core/finish-map.ts';
-import type { CutFace, CutSettings, JointReport } from '../core/cut.ts';
+import type { CutFace, CutPlane, CutSection, CutSettings, JointReport } from '../core/cut.ts';
 import type { SplitOptions, SplitResult } from '../core/split-colours.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
 
@@ -52,6 +52,7 @@ export type Request = { id: number } & (
   | { op: 'finish'; groups: Uint32Array; paint: FinishPaint | null; settings: FinishSettings; baseMaterial: number }
   | { op: 'cut'; key: string; groups: Uint32Array; solid: boolean; sheet: number; settings: CutSettings; paint: FinishPaint | null; baseMaterial: number }
   | { op: 'split'; mesh: IndexedMesh; faceMaterial: Uint8Array; count: number; options: SplitOptions }
+  | { op: 'section'; key: string; groups: Uint32Array; solid: boolean; sheet: number; plane: CutPlane; wall: number }
 );
 
 type Waiting = { resolve: (v: never) => void; reject: (e: Error) => void; progress?: Progress };
@@ -154,6 +155,12 @@ export class TextureJobs {
    */
   split(mesh: IndexedMesh, faceMaterial: Uint8Array, count: number, options: SplitOptions = {}, progress?: Progress): Promise<SplitResult> {
     return this.ask({ op: 'split', mesh: { positions: mesh.positions, triangles: mesh.triangles }, faceMaterial, count, options }, progress);
+  }
+
+  /** Where a cut goes through the model made solid (kept under `key`, as for cut), laid flat: where its joints can go. */
+  async section(key: string, groups: Uint32Array, solid: boolean, sheet: number, plane: CutPlane, wall: number, progress?: Progress): Promise<CutSection> {
+    await this.ready();
+    return this.ask({ op: 'section', key, groups, solid, sheet, plane, wall }, progress);
   }
 
   /** Stops whatever the worker is doing. */

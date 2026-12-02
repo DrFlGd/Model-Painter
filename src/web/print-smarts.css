@@ -1,0 +1,84 @@
+/* The filaments, palette, Print tab, plate, cut-flat and slicer dialogs (print-smarts.ts). */
+
+/* ---- Filaments dialog ---- */
+#filaments-dialog .dialog-body { gap: 8px; }
+.fil-tabs { margin-top: 4px; }
+.fil-page { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.fil-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.fil-filters input[type='search'] { flex: 2 1 180px; }
+.fil-filters select { flex: 1 1 120px; }
+.fil-list { display: flex; flex-direction: column; gap: 2px; overflow: auto; min-height: 120px; max-height: 52vh; }
+.fil-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.fil-row.sub { padding-left: 26px; border-bottom: none; }
+.fil-row > .fil-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fil-row > button { margin-left: auto; }
+.fil-n { width: 1.6em; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fil-arrow { color: var(--muted); }
+.fil-swatch { display: inline-block; width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 20%); flex: none; vertical-align: middle; }
+.fil-swatch.none { background: repeating-linear-gradient(45deg, var(--panel-2) 0 3px, var(--line) 3px 6px); }
+.fil-table-wrap { overflow: auto; max-height: 52vh; }
+.fil-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.fil-table th { text-align: left; font-weight: 560; color: var(--muted); padding: 4px; border-bottom: 1px solid var(--line-strong); position: sticky; top: 0; background: var(--panel); }
+.fil-table td { padding: 2px 4px; border-bottom: 1px solid var(--line); }
+.fil-table input { width: 100%; min-width: 50px; margin: 0; }
+.fil-table input[type='color'] { width: 32px; padding: 0; }
+.fil-shop-opts { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.fil-fams { display: flex; gap: 8px; flex-wrap: wrap; }
+.fil-credit { margin-top: auto; }
+.check.inline { display: inline-flex; margin: 0; }
+.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.filament-tools > button { flex: 1 1 45%; }
+
+/* ---- Suggest a palette ---- */
+.pal-options { display: flex; flex-direction: column; gap: 6px; }
+.pal-option { display: flex; flex-direction: column; align-items: stretch; gap: 4px; text-align: left; padding: 8px 10px; height: auto; }
+.pal-option.active { outline: 2px solid var(--accent); outline-offset: -1px; }
+.pal-swatches { display: flex; gap: 3px; }
+.pal-swatches i { flex: 1; height: 18px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%); }
+
+/* ---- Model tab: turning and the printer ---- */
+.turn-any { align-items: center; }
+.turn-any > .val { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.turn-any input { width: 64px; }
+.bed-dims { display: inline-flex; align-items: center; gap: 4px; }
+.bed-dims input { width: 58px; }
+#bed-fit.ok { color: var(--ok); }
+#bed-fit.warn { color: var(--warn); }
+
+/* ---- Print tab ---- */
+.plan-strip { display: block; width: 100%; height: 72px; margin-top: 10px; border-radius: 6px; background: var(--panel-2); image-rendering: pixelated; }
+.plan-merges, .bands { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.plan-merges li, .bands li { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.plan-merges li > span { flex: 1; min-width: 0; }
+.small-btn { padding: 2px 8px; min-height: 0; font-size: 12px; }
+.pause-list { max-height: 180px; overflow: auto; background: var(--panel-2); border-radius: 6px; padding: 8px; margin: 8px 0 0; white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+
+/* ---- A cut laid flat ---- */
+.cut-view-frame { flex: 1; min-height: 280px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); overflow: hidden; }
+.cut-view-svg { display: block; width: 100%; height: 100%; min-height: 280px; touch-action: none; cursor: crosshair; }
+.cut-view-svg .wall { fill: var(--line-strong); fill-rule: evenodd; stroke: var(--muted); stroke-width: 0.3; vector-effect: non-scaling-stroke; }
+.cut-view-svg .room { fill: color-mix(in srgb, var(--ok) 35%, transparent); fill-rule: evenodd; stroke: none; }
+.cut-view-svg .hole { fill: none; stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+.cut-view-svg .feature { fill: var(--accent); stroke: var(--panel); stroke-width: 1; vector-effect: non-scaling-stroke; cursor: grab; }
+.cut-view-svg .feature.bad { fill: var(--warn); }
+#cut-hand-row { align-items: center; }
+#cut-hand-row > small { flex: 1 1 100%; }
+
+/* ---- Plate ---- */
+.plate-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; flex: 1; min-height: 0; }
+.plate-frame { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); display: flex; align-items: center; justify-content: center; min-height: 0; }
+.plate-canvas { max-width: 100%; max-height: 100%; touch-action: none; cursor: move; }
+.plate-list { list-style: none; margin: 0; padding: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.plate-list li { display: flex; align-items: center; gap: 6px; padding: 4px; font-size: 12.5px; border-radius: 6px; cursor: pointer; }
+.plate-list li.selected { background: var(--accent-soft); }
+.plate-list li > span:nth-of-type(1) { flex: 1; min-width: 0; }
+.plate-list li small { display: block; color: var(--muted); font-size: 11.5px; }
+.plate-buttons { display: flex; gap: 2px; }
+.plate-buttons button { padding: 2px 6px; min-height: 0; }
+@media (max-width: 720px) { .plate-layout { grid-template-columns: 1fr; } }
+
+/* ---- Open in slicer ---- */
+.slicer-list { display: flex; flex-direction: column; gap: 8px; }
+.slicer-row { display: flex; align-items: center; gap: 8px; }
+.slicer-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.top .tabs { width: min(620px, 100%); }

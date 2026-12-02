@@ -4,10 +4,12 @@
 // sibling folder such as "../textures") are found without choosing them;
 // save exports through the system's save dialog, and a cut model's pieces
 // into a new folder; open the model the app was started with (dropped on
-// its icon, or "Open with"); and keep the library of saved projects as a
-// folder of files (library.rs).
+// its icon, or "Open with"); keep the library of saved projects as a
+// folder of files (library.rs); and find the slicers, open a 3MF in one, and
+// read the filament presets made in them (slicers.rs).
 
 mod library;
+mod slicers;
 
 use std::collections::HashSet;
 use std::fs;
@@ -223,9 +225,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Made::default())
         .manage(library::Place::default())
+        .manage(slicers::Slicers::default())
         .invoke_handler(tauri::generate_handler![
             read_file, path_kind, list_files, pick_file, export_file, pick_folder, make_folder, write_file, startup_file,
-            library::library_dir, library::library_list, library::library_read, library::library_write, library::library_rename, library::library_remove
+            library::library_dir, library::library_list, library::library_read, library::library_write, library::library_rename, library::library_remove,
+            slicers::slicer_list, slicers::slicer_pick, slicers::slicer_open, slicers::slicer_presets
         ])
         .run(tauri::generate_context!())
         .expect("error while running Model Painter");

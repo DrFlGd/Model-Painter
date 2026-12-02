@@ -264,6 +264,68 @@ Speed, history, recipes, tests and previews:
   transforms (core/thin.ts: an opening by a disc the nozzle's width).
   Approximate: measured in the view's pixels at the orbit target's depth.
 
+## 0.8 (built)
+
+Print smarts:
+
+- Filaments (core/filaments.ts, web/filaments-view.ts, web/filament-store.ts):
+  My filaments (brand, material, name, hex, notes, grams left, price), kept as
+  `my-filaments.json` in the library folder on the desktop (the library's
+  own Rust commands) and in localStorage in a browser; read from Bambu Studio
+  and OrcaSlicer user presets (`%APPDATA%\BambuStudio|OrcaSlicer\user\*\filament`,
+  and the macOS and Linux equivalents; slicers.rs `slicer_presets`) or from
+  preset files picked by hand, brand and material taken from `inherits` or
+  the name when the preset doesn't say. All filaments: SpoolmanDB (MIT,
+  checked), 1.75 mm only, compacted by scripts/refresh-filaments.mjs into
+  public/filament-catalogue.json (6,592 filaments, 87 brands; 229 kB, 60 kB
+  gzipped) and fetched when the dialog first needs it. Match snaps palette
+  colours to the nearest owned or catalogue filament within a ΔE (Oklab ×
+  100), the filament's name becoming the colour's name in the 3MF; one undo
+  step. Shopping list: catalogue filaments for colours no owned filament is
+  within reach of, by brand and material, copied or saved as text or CSV.
+- Suggest a palette (core/palette-suggest.ts, web/palette-view.ts): weighted
+  k-means in Oklab over the paint's areas, or the textures' pixels before
+  painting; true to the texture, high contrast (spread clusters, a little
+  more chroma) and only owned filaments (greedy pick with swaps); 4 to 8
+  colours or as many as suit it; shown on the paint before Use, which
+  remaps the paint in one undo step.
+- Colour changes (core/layers.ts, the Print tab): the paint's leaves sliced
+  at the layer height into a colour mask per layer; changes per layer with
+  the inside in colour 1, purge grams and time, and the merges that save
+  most. By layer: bands no thinner than a minimum, the layers to pause at and
+  an M600 list, and the bands painted on the model to see it.
+- Checks (core/print-checks.ts, core/orient.ts): walls thinner than the
+  nozzle (a ray in from each face, a BVH, on the page's thread in chunks),
+  painted details narrower than the nozzle, an overhang heatmap; drawn over
+  the model. Hollowing (core/hollow.ts, a Finish setting): voxel distance,
+  level set of the cavity, drain-hole cylinders from the bottom to each
+  cavity's lowest point, subtracted as finishing faces so the inside is
+  colour 1 and the outside keeps its paint.
+- Turning (web/orient-tools.ts): any angle, TransformControls rings in 5°
+  steps (previewed, then baked into the turn), mirrors (core/mirror.ts: the
+  triangles turned round and the paint mapped through finish-map), and
+  least support (core/orient.ts: the six sides, the biggest flats and 64
+  directions all round, painted faces weighted). Printers (core/beds.ts,
+  after Print Factory's plates): 18 beds and your own size, the bed drawn
+  round the model, whether it and each cut piece fit.
+- Joints placed by hand (web/cut-view.ts, after Gus Gus Goose's cut view):
+  the cut laid flat in the worker (Cutter.section), the room where a feature
+  has its wall, sites clicked, dragged and removed; cut.ts takes them in
+  place of placeFeatures, keeping its depth and break-through checks.
+- Plates (core/plate.ts, web/plate-view.ts): models, cut pieces and models
+  from files on the chosen bed, arranged (a shelf packer, quarter turns) or
+  dragged, saved as one 3MF through objects3mf with one shared palette
+  (colours within ΔE 1.5 merged, past 16 the nearest), placed in the bed's
+  own coordinates.
+- Open in slicer (src-tauri/src/slicers.rs, web/slicer.ts): Bambu Studio,
+  OrcaSlicer and PrusaSlicer found in their install folders, the Windows
+  registry (App Paths, Uninstall) or PATH, or picked by hand once; the 3MF
+  written to `%TEMP%\Model Painter` and opened. A browser explains instead.
+- Not yet tried on a real Windows install: the registry and default-path
+  detection, opening the slicers and reading their presets (the Rust is
+  checked for the Windows target only). Whether the slicers keep a plate's
+  positions on their own beds is not checked.
+
 ## Next
 
 - Stamps: raised and sunk stamps from each layer's relief; symmetry and
