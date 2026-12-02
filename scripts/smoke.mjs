@@ -341,7 +341,8 @@ await page.goto(url);
 
 async function open(files) {
   await page.click('button[data-tab="model"]');
-  await page.evaluate(() => { document.getElementById('model-info').textContent = ''; });
+  // the status cleared too: a line left from before (with a colon) mustn't count as this one opening
+  await page.evaluate(() => { document.getElementById('model-info').textContent = ''; document.getElementById('status').textContent = ''; });
   await page.setInputFiles('#model-file', files.map((f) => join(out, f)));
   await page.waitForFunction(() => /triangle/.test(document.getElementById('model-info').textContent) || /:/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
   return page.textContent('#model-info');
