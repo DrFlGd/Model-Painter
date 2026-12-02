@@ -35,6 +35,10 @@ import type { RGB } from '../core/colour.ts';
 import { parseSvg } from '../vendor/svg.ts';
 import { bounds as contourBounds, type Contour } from '../vendor/contour.ts';
 import { downscale, type Raster } from '../vendor/trace.ts';
+import { isProjectName, readProject, writeProject, PROJECT_EXTENSION, PROJECT_VERSION, type Project, type ProjectModel } from '../core/project.ts';
+import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
+import { Library } from './library-view.ts';
+import { readInputs, writeInputs, type InputValues } from './inputs.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -114,7 +118,7 @@ let models = 0;
 let paintEdits = 0;
 
 $('model-kinds').textContent = [...new Set(modelExtensions().map((e) => e.slice(1).toUpperCase()))].join(', ');
-$<HTMLInputElement>('model-file').accept = modelExtensions().concat(PICTURE_EXTENSIONS, ['.mtl', '.bin']).join(',');
+$<HTMLInputElement>('model-file').accept = modelExtensions().concat(PICTURE_EXTENSIONS, ['.mtl', '.bin', PROJECT_EXTENSION]).join(',');
 
 function looks(l: Loaded): MaterialLook[] {
   return l.model.materials.map((m, i) => ({
@@ -147,7 +151,31 @@ function modelChanged() {
 
 const anyPaintSource = () => !!loaded && loaded.use.some((u, i) => u !== 'none' && (u !== 'texture' || !!loaded!.pictures[i]));
 
+/** Puts away the model open and the one made watertight from it, before another opens. */
+function closeModel() {
+  dropOther();
+  if (loaded) { stage.content.remove(loaded.textured.object); loaded.textured.dispose(); }
+  if (paint) { stage.content.remove(paint.object); paint.dispose(); paint = null; }
+  picker?.dispose(); picker = null;
+  loaded = null;
+  shown = 'original'; finishInfo = null; changes = 0;
+  plan = null; lastPaint = null;
+}
+
+/** A model's textures, read (at most MAX_TEXTURE across); a material whose texture can't be read says why. */
+async function readPictures(model: ImportedModel, at: number, span: number): Promise<(Picture | null)[]> {
+  const pictures: (Picture | null)[] = model.materials.map(() => null);
+  const withTexture = model.materials.map((m, i) => [m, i] as const).filter(([m]) => m.texture?.bytes);
+  let done = 0;
+  for (const [m, i] of withTexture) {
+    progress(`Reading ${m.texture!.name}…`, at + (span * done++) / withTexture.length);
+    try { pictures[i] = await jobs.decode(m.texture!.name, m.texture!.bytes!); } catch (e) { m.note = `${m.texture!.name} couldn't be read: ${errorText(e)}`; }
+  }
+  return pictures;
+}
+
 async function openSource(src: FileSource) {
+  if (isProjectName(src.name)) { await openProjectBytes(src.bytes, src.name); return; }
   if (jobs.busy) jobs.cancel();
   progress(`Opening ${src.name}…`, 0.05);
   status(`Opening ${src.name}…`);
@@ -161,22 +189,11 @@ async function openSource(src: FileSource) {
     return;
   }
   // the old model goes, and the one made watertight from it
-  dropOther();
-  if (loaded) { stage.content.remove(loaded.textured.object); loaded.textured.dispose(); }
-  if (paint) { stage.content.remove(paint.object); paint.dispose(); paint = null; }
-  picker?.dispose(); picker = null;
-  shown = 'original'; finishInfo = null; changes = 0;
-  plan = null; lastPaint = null;
-  const pictures: (Picture | null)[] = model.materials.map(() => null);
+  closeModel();
+  project = { id: null, name: '', description: '', tags: [], named: false, keepLast: false };
   const use: Use[] = model.materials.map(() => 'none');
+  const pictures = await readPictures(model, 0.1, 0.6);
   const l: Loaded = { id: ++models, version: 0, model, original: model.mesh.positions.slice(), turn: IDENTITY.slice(), scale: 1, pictures, use, textured: null as unknown as TexturedView };
-  // the textures
-  const withTexture = model.materials.map((m, i) => [m, i] as const).filter(([m]) => m.texture?.bytes);
-  let done = 0;
-  for (const [m, i] of withTexture) {
-    progress(`Reading ${m.texture!.name}…`, 0.1 + (0.6 * done++) / withTexture.length);
-    try { pictures[i] = await jobs.decode(m.texture!.name, m.texture!.bytes!); } catch (e) { m.note = `${m.texture!.name} couldn't be read: ${errorText(e)}`; }
-  }
   const tinted = (c: RGB | undefined) => !!c && c.some((v) => v < 250);
   const vertexColoured = !!model.vertexColours && model.vertexColours.some((v) => v < 250);
   model.materials.forEach((m, i) => {
@@ -228,6 +245,7 @@ async function openSource(src: FileSource) {
   cut.reset();
   updateButtons();
   setMouse();
+  savedEdits = edits;
   status(model.paint ? `${model.name} is open with its paint.` : anyPaintSource()
     ? `${model.name} is open. The Textures tab paints it from its ${found ? 'textures' : 'colours'}; Paint paints it by hand.`
     : `${model.name} is open. It has no textures or colours to paint from: paint it by hand on the Paint tab${named ? ', or choose its textures on the Textures tab' : ''}.`);
@@ -258,21 +276,8 @@ function defaultScale(model: ImportedModel): { scale: number; note?: string } {
 function applyTransform(changed = true) {
   if (!loaded) return;
   if (changed && shown === 'original') changes++;
-  if (changed) loaded.version++;
-  const { model, original: O, turn: R, scale: k } = loaded;
-  const P = model.mesh.positions;
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < O.length; i += 3) {
-    const x = O[i], y = O[i + 1], z = O[i + 2];
-    for (let d = 0; d < 3; d++) {
-      const v = (R[d * 3] * x + R[d * 3 + 1] * y + R[d * 3 + 2] * z) * k;
-      P[i + d] = v;
-      if (v < lo[d]) lo[d] = v;
-      if (v > hi[d]) hi[d] = v;
-    }
-  }
-  const shift = [-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]];
-  for (let i = 0; i < P.length; i += 3) { P[i] += shift[0]; P[i + 1] += shift[1]; P[i + 2] += shift[2]; }
+  if (changed) { loaded.version++; edited(); }
+  const { lo, hi } = place(loaded);
   loaded.textured.moved();
   paint?.moved();
   faceMapCache = null;
@@ -287,6 +292,25 @@ function applyTransform(changed = true) {
   $<HTMLInputElement>('brush-num').max = String(brushMax);
   fillSlider($<HTMLInputElement>('brush'));
   stage.render();
+}
+
+/** Sets a model's vertices from those it came with, its turn and its size: standing on the plate, centred. */
+function place(l: Loaded): { lo: number[]; hi: number[] } {
+  const { model, original: O, turn: R, scale: k } = l;
+  const P = model.mesh.positions;
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < O.length; i += 3) {
+    const x = O[i], y = O[i + 1], z = O[i + 2];
+    for (let d = 0; d < 3; d++) {
+      const v = (R[d * 3] * x + R[d * 3 + 1] * y + R[d * 3 + 2] * z) * k;
+      P[i + d] = v;
+      if (v < lo[d]) lo[d] = v;
+      if (v > hi[d]) hi[d] = v;
+    }
+  }
+  const shift = [-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]];
+  for (let i = 0; i < P.length; i += 3) { P[i] += shift[0]; P[i + 1] += shift[1]; P[i + 2] += shift[2]; }
+  return { lo, hi };
 }
 
 function resize(axis: 'height' | 'width') {
@@ -338,6 +362,8 @@ async function chooseModel(models: GivenFile[]): Promise<GivenFile | null> {
 }
 
 async function openGiven(files: GivenFile[]) {
+  const saved = files.find((f) => isProjectName(f.path));
+  if (saved) { await openProjectBytes(new Uint8Array(await saved.file.arrayBuffer()), baseName(saved.path)); return; }
   const models = modelsAmong(files);
   if (!models.length) {
     // pictures alone: a texture for a material that has none
@@ -361,6 +387,7 @@ async function openPath(path: string) {
       return;
     }
     if (loaded && isPicture(path)) { await textureFromBytes(baseName(path), await readFile(path)); return; }
+    if (isProjectName(path)) { await openProjectBytes(await readFile(path), baseName(path)); return; }
     await openSource(await diskSource(path));
   } catch (e) {
     progress(null);
@@ -368,7 +395,7 @@ async function openPath(path: string) {
   }
 }
 
-const modelFilter = () => [{ name: 'Models', extensions: modelExtensions().map((e) => e.slice(1)) }];
+const modelFilter = () => [{ name: 'Models and projects', extensions: modelExtensions().concat(PROJECT_EXTENSION).map((e) => e.slice(1)) }];
 async function openDesktop() {
   const path = await pickFile('Open a model', modelFilter());
   if (path) await openPath(path);
@@ -745,6 +772,7 @@ async function runFinish() {
     const { model: _model, ...rest } = out;
     finishInfo = { request, from, out: rest, triangles: model.mesh.triangles.length / 3, before: l.model.mesh.triangles.length / 3 };
     show('finished');
+    edited();
     const secs = (performance.now() - t0) / 1000;
     status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This is the model painted and saved now; Original on the Finish tab goes back.`);
   } catch (e) {
@@ -768,7 +796,7 @@ function cutSource(): CutSource | null {
     palette, looks: looks(loaded), sheet: finishSettings().sheet,
   };
 }
-const cut = new CutTab({ stage, jobs, source: cutSource, status, progress, changed: () => updateButtons() });
+const cut = new CutTab({ stage, jobs, source: cutSource, status, progress, changed: () => { edited(); updateButtons(); } });
 
 // ---------- the paint ----------
 function ensurePaint() {
@@ -784,7 +812,7 @@ function ensurePaint() {
 let infoTimer = 0;
 function onPaintChange() {
   if (shown === 'original' && !switching) changes++;
-  if (!switching) paintEdits++;
+  if (!switching) { paintEdits++; edited(); }
   stage.render();
   updateHistory();
   clearTimeout(infoTimer);
@@ -865,6 +893,7 @@ function renderPalette() {
     });
     input.addEventListener('input', () => {
       palette[i] = parseColour(input.value);
+      edited();
       show();
       paint?.setPalette(palette);
       stage.render();
@@ -880,6 +909,7 @@ const parseColour = (s: string): RGB => [parseInt(s.slice(1, 3), 16), parseInt(s
 
 $('palette-add').onclick = () => {
   if (palette.length >= MAX_COLOURS) return;
+  edited();
   const used = new Set(palette.map(hex));
   palette.push(SPARE.find((c) => !used.has(hex(c))) ?? [128, 128, 128]);
   active = palette.length - 1;
@@ -904,6 +934,7 @@ $('palette-remove').onclick = () => {
         for (let i = 0; i < map.length; i++) if (map[i] > gone) map[i]--;
         if (paint) { paint.snapshot(); paint.remap(map); }
         palette.splice(gone, 1);
+        edited();
         active = Math.min(map[gone], palette.length - 1);
         paint?.setPalette(palette);
         renderPalette();
@@ -1520,13 +1551,367 @@ $('export-split').onclick = async () => {
   } finally { progress(null); }
 };
 
+// ---------- projects: the work saved and opened again, and the library ----------
+// A project (core/project.ts) keeps the model as it came, its textures, the
+// watertight model, the cuts and pieces, the paint and palette of each, and
+// the settings of every tab and tool. Save to library (Ctrl+S) keeps it in the
+// library (library-view.ts), Save file writes its .mpaint; opening one, from
+// the library, a file, a drop or the desktop's Open with, puts it all back.
+// Autosave keeps the work in the library every so often once it changes.
+
+/** changes to the work, and how many there were when it was last saved or opened */
+let edits = 0;
+let savedEdits = 0;
+let lastEdit = 0;
+let lastSave = 0;
+let saving = false;
+/** the project open: where it is in the library (null when it is not there yet) and what was typed when it was saved */
+let project: ProjectInfo = { id: null, name: '', description: '', tags: [], named: false, keepLast: false };
+/** `keepLast`: an earlier save of it was opened, so its last save is kept in its history when it is saved over, autosave or not */
+interface ProjectInfo { id: string | null; name: string; description: string; tags: string[]; named: boolean; keepLast: boolean }
+function edited() { edits++; lastEdit = performance.now(); }
+
+/** What the page keeps with a project besides the models. */
+interface PageState {
+  tab: string;
+  tool: Tool;
+  active: number;
+  inputs: InputValues;
+  finishBase: FinishSettings['base'];
+  cutWall: string;
+  cutSpread: string;
+  plan: TexturePlan | null;
+  finishInfo: { request: string; out: Omit<FinishOutput, 'model'>; triangles: number; before: number; stale: boolean } | null;
+  stamp: { name: string; layers: { color: RGB; contours: Contour[]; rule: CanvasFillRule }[] } | null;
+  stampSettings: Partial<ImageSettings>;
+  exportWhat: 'model' | 'pieces';
+  camera: { position: number[]; target: number[] };
+  paintResult: string;
+}
+
+/** The panels whose inputs a project keeps (the Cut tab's own are kept with each cut). */
+const inputRoots = () => [$('tab-paint'), $('tab-textures'), $('tab-finish'), $('export-panel')];
+const NOT_KEPT = new Set(['autosave']);
+
+function pageState(): PageState {
+  return {
+    tab, tool, active,
+    inputs: readInputs(inputRoots(), NOT_KEPT),
+    finishBase: finishSettings().base,
+    cutWall: $<HTMLInputElement>('cut-wall').value,
+    cutSpread: $<HTMLInputElement>('cut-spread').value,
+    plan,
+    finishInfo: finishInfo && { request: finishInfo.request, out: finishInfo.out, triangles: finishInfo.triangles, before: finishInfo.before, stale: finishInfo.from !== changes },
+    stamp: stamp && { name: stamp.name, layers: stamp.layers.map((l) => ({ color: l.color, contours: l.contours, rule: l.rule })) },
+    stampSettings,
+    exportWhat,
+    camera: { position: stage.camera.position.toArray(), target: stage.controls.target.toArray() },
+    paintResult: $('paint-result').textContent ?? '',
+  };
+}
+
+/** A model and its paint as a project keeps them: copies of what changes, so painting on while it is written changes nothing in it. */
+function slotProject(s: Slot): ProjectModel {
+  const l = s.loaded;
+  const { paint: _paint, ...model } = l.model;
+  return {
+    model: { ...model, materials: model.materials.map((m) => ({ ...m })), mesh: { positions: l.original, triangles: l.model.mesh.triangles } },
+    turn: l.turn.slice(), scale: l.scale, use: l.use.slice(),
+    paint: s.paint ? { faceMaterial: s.paint.faceMaterial.slice(), codes: new Map(s.paint.codes) } : null,
+    palette: s.palette.map((c) => c.slice() as RGB), look: s.look,
+  };
+}
+
+/** The work as it is now. */
+function projectNow(thumbnail: Uint8Array | null): Project {
+  if (!loaded) throw new Error('No model is open');
+  const now: Slot = { loaded, paint, picker, look, palette };
+  const original = shown === 'original' ? now : other!;
+  const finished = shown === 'finished' ? now : other;
+  return {
+    version: PROJECT_VERSION, name: exportName(), saved: Date.now(), app: 'Model Painter',
+    original: slotProject(original), finished: finished ? slotProject(finished) : null, shown,
+    cut: cut.state(), page: pageState() as unknown as Record<string, unknown>,
+    images: stampRaster ? { stamp: stampRaster } : {},
+    thumbnail,
+  };
+}
+
+/** A picture of the work for the library and the project: its paint when it has any. The view never shows the paint for it. */
+async function projectThumbnail(): Promise<Uint8Array | null> {
+  const flip = !!paint && !!loaded && look !== 'painted';
+  if (flip) { paint!.object.visible = true; loaded!.textured.object.visible = false; }
+  // the picture is drawn before the first wait in it, so the view is as it was before it is shown again
+  const pending = stage.thumbnail(384);
+  if (flip) { paint!.object.visible = false; loaded!.textured.object.visible = true; stage.render(); }
+  try { return await pending; } catch { return null; }
+}
+
+/** What the library lists of the work. */
+function summary() {
+  const sourceName = (shown === 'original' ? loaded : other?.loaded)?.model.name ?? loaded?.model.name ?? '';
+  return {
+    sourceName, triangles: loaded ? loaded.model.mesh.triangles.length / 3 : 0, colours: palette.map((c) => hex(c)),
+    watertight: shown === 'finished' || !!other, pieces: cut.pieces?.length ?? 0,
+  };
+}
+
+/** The project's file, as bytes. */
+async function projectBytes(thumbnail: Uint8Array | null): Promise<Uint8Array> {
+  return join(await writeProject(projectNow(thumbnail)));
+}
+
+/** Saves the work to the library: over the project open, or (Save as, or never named) as one named in the dialog. */
+async function saveToLibrary(asNew: boolean): Promise<boolean> {
+  if (!loaded) { status('Open a model first.'); return false; }
+  if (saving) { status('Saving already…'); return false; }
+  saving = true;
+  try {
+    const thumb = await projectThumbnail();
+    let details = { name: project.name || exportName(), description: project.description, tags: project.tags };
+    if (asNew || !project.id || !project.named) {
+      const d = await library.details(asNew ? 'Save as a new project' : 'Save to library', details, thumb);
+      if (!d) { status('Not saved.'); return false; }
+      details = d;
+    }
+    const at = edits;
+    progress('Saving to the library…', 0.3);
+    await frame();
+    const bytes = await projectBytes(thumb);
+    progress('Saving to the library…', 0.8);
+    const origin = asNew && project.id ? { id: project.id, name: project.name } : undefined;
+    const was = project;
+    const meta = await library.save({ id: asNew ? null : project.id, ...details, auto: false, keepLast: project.keepLast, origin, project: bytes, thumbnail: thumb, ...summary() });
+    // (unless other work was opened meanwhile)
+    if (project === was) {
+      project = { id: meta.id, name: meta.name, description: meta.description, tags: meta.tags, named: true, keepLast: false };
+      savedEdits = at;
+    }
+    lastSave = performance.now();
+    status(`Saved ${meta.name} to the library (${(bytes.length / 1e6).toFixed(1)} MB).`);
+    return true;
+  } catch (e) {
+    status(`It couldn't be saved to the library: ${errorText(e)}`);
+    return false;
+  } finally {
+    saving = false;
+    progress(null);
+    renderProject();
+  }
+}
+
+/** Saves the project as a .mpaint file (a download in a browser). */
+async function saveProjectFile() {
+  if (!loaded) return;
+  progress('Writing the project…', 0.3);
+  await frame();
+  try {
+    const bytes = await projectBytes(await projectThumbnail());
+    progress(null);
+    await save(`${exportName()}${PROJECT_EXTENSION}`, [bytes]);
+  } catch (e) {
+    status(`The project couldn't be written: ${errorText(e)}`);
+  } finally { progress(null); }
+}
+
+// ---------- autosave ----------
+const AUTOSAVE_KEY = 'model-painter-autosave';
+let autosaveOn = true;
+try { autosaveOn = localStorage.getItem(AUTOSAVE_KEY) !== 'off'; } catch { /* on */ }
+$<HTMLInputElement>('autosave').checked = autosaveOn;
+$('autosave').addEventListener('change', () => {
+  autosaveOn = $<HTMLInputElement>('autosave').checked;
+  try { localStorage.setItem(AUTOSAVE_KEY, autosaveOn ? 'on' : 'off'); } catch { /* not kept */ }
+  renderProject();
+});
+
+/** Saves the work to the library when it changed: after a pause in the changes, or at least every two minutes while they go on (`now`: at once). */
+async function autosave(now = false) {
+  if (!autosaveOn || !loaded || saving || jobs.busy || stroke || edits === savedEdits) return;
+  const t = performance.now();
+  if (!now && t - lastEdit < 8000 && t - lastSave < 120_000) return;
+  saving = true;
+  const at = edits, was = project;
+  try {
+    const thumb = await projectThumbnail();
+    const bytes = await projectBytes(thumb);
+    if (project !== was) return; // other work was opened meanwhile
+    const meta = await library.save({
+      id: project.id, name: project.name || exportName(), description: project.description, tags: project.tags,
+      auto: true, keepLast: project.keepLast, project: bytes, thumbnail: thumb, ...summary(),
+    });
+    if (project === was) {
+      project = { ...project, id: meta.id, name: meta.name, keepLast: false };
+      savedEdits = at;
+    }
+    lastSave = performance.now();
+    renderProject();
+  } catch (e) {
+    lastSave = performance.now(); // not again at once
+    status(`Autosave failed: ${errorText(e)}`);
+  } finally { saving = false; }
+}
+setInterval(() => void autosave(), 4000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void autosave(true); });
+
+/** The Project group: where the work is saved. */
+function renderProject() {
+  const has = !!loaded;
+  for (const id of ['project-save', 'project-save-as', 'project-file']) $<HTMLButtonElement>(id).disabled = !has;
+  const unsaved = edits !== savedEdits;
+  $('project-info').textContent = !has ? 'Open a model, or a project from the library.'
+    : project.id && project.named ? `In the library as ${project.name}${unsaved ? ', with changes since it was saved' : ''}.`
+    : project.id ? `Autosaved to the library${unsaved ? '; changed since' : ''}. Save to library names it.`
+    : unsaved ? (autosaveOn ? 'Not saved yet: autosave keeps it in the library when you pause.' : 'Not saved yet.') : 'Not saved yet.';
+}
+setInterval(renderProject, 5000);
+
+// ---------- opening a project ----------
+/** A model of a project, made ready to show (its textures read, its paint on it). */
+async function slotOf(pm: ProjectModel, at: number, span: number): Promise<Slot> {
+  const pictures = await readPictures(pm.model, at, span);
+  const l: Loaded = { id: ++models, version: 0, model: pm.model, original: pm.model.mesh.positions.slice(), turn: pm.turn.slice(), scale: pm.scale, pictures, use: pm.use.slice() as Use[], textured: null as unknown as TexturedView };
+  place(l);
+  l.textured = new TexturedView(l.model, looks(l));
+  let p: PaintView | null = null, pick: Picker | null = null;
+  const colours = pm.palette.slice(0, MAX_COLOURS);
+  if (pm.paint) {
+    p = new PaintView(l.model.mesh, colours);
+    p.restore(pm.paint.faceMaterial, pm.paint.codes);
+    p.onChange = onPaintChange;
+    pick = new Picker(stage.renderer, p);
+  }
+  return { loaded: l, paint: p, picker: pick, look: p ? pm.look : 'original', palette: colours.length ? colours : DEFAULT_PALETTE.slice(0, 4) };
+}
+
+async function openProjectBytes(bytes: Uint8Array, name: string, from?: { meta: ProjectMeta; version?: ProjectVersion }) {
+  if (jobs.busy) jobs.cancel();
+  progress(`Opening ${name}…`, 0.03);
+  status(`Opening ${name}…`);
+  await frame();
+  let p: Project;
+  try { p = await readProject(bytes); } catch (e) { progress(null); status(`${name}: ${errorText(e)}`); return; }
+  try {
+    await openProject(p);
+  } catch (e) {
+    progress(null);
+    status(`${name} couldn't be opened: ${errorText(e)}`);
+    return;
+  }
+  project = from
+    ? { id: from.meta.id, name: from.meta.name, description: from.meta.description, tags: from.meta.tags, named: from.meta.named, keepLast: !!from.version }
+    : { id: null, name: p.name, description: '', tags: [], named: false, keepLast: false };
+  savedEdits = edits;
+  lastSave = performance.now();
+  renderProject();
+  const what = from?.version ? `${from.meta.name} as saved ${new Date(from.version.at).toLocaleString()}` : from ? from.meta.name : name;
+  status(`${what} is open as it was saved${p.cut?.result ? ', with its pieces' : ''}.`);
+}
+
+/** Puts a project's work back: its models, paint, palettes, the tab and tool, settings, cuts and pieces, the stamp and the view. */
+async function openProject(p: Project) {
+  const page = p.page as Partial<PageState>;
+  closeModel();
+  const o = await slotOf(p.original, 0.1, 0.5);
+  const f = p.finished ? await slotOf(p.finished, 0.6, 0.3) : null;
+  progress('Showing it…', 0.95);
+  await frame();
+  loaded = o.loaded; paint = o.paint; picker = o.picker; palette = o.palette;
+  stage.content.add(loaded.textured.object);
+  if (paint) stage.content.add(paint.object);
+  other = f;
+  faceMapCache = null;
+  setLook(o.look);
+  applyTransform(false);
+  // the settings, after the size (which sets how big the brush can be)
+  if (page.inputs) writeInputs(inputRoots(), page.inputs, NOT_KEPT);
+  for (const root of inputRoots()) for (const r of root.querySelectorAll<HTMLInputElement>('input[type="range"]')) fillSlider(r);
+  if (page.finishBase) for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('active', b.dataset.base === page.finishBase);
+  showFinishRows();
+  showFillMode();
+  if (page.cutWall) $<HTMLInputElement>('cut-wall').value = page.cutWall;
+  if (page.cutSpread) $<HTMLInputElement>('cut-spread').value = page.cutSpread;
+  plan = page.plan ?? null;
+  if (plan) setCount(planPalette(plan.entries).length, true);
+  finishInfo = f && page.finishInfo ? { request: page.finishInfo.request, out: page.finishInfo.out, triangles: page.finishInfo.triangles, before: page.finishInfo.before, from: page.finishInfo.stale ? -1 : changes } : null;
+  if (p.shown === 'finished' && other) show('finished');
+  active = Math.max(0, Math.min(palette.length - 1, page.active ?? 1));
+  if (p.cut) cut.restore(p.cut); else cut.reset();
+  if (page.stamp?.layers.length) {
+    const raster = p.images.stamp;
+    stampRaster = raster ? { width: raster.width, height: raster.height, data: new Uint8ClampedArray(raster.data) } : null;
+    stampSettings = page.stampSettings ?? {};
+    try { setStamp(page.stamp.name, page.stamp.layers); } catch { stamp = null; }
+  }
+  setExportWhat(page.exportWhat === 'pieces' && cut.pieces ? 'pieces' : 'model');
+  $<HTMLInputElement>('export-name').value = p.name || loaded.model.name;
+  $('export-info').textContent = '';
+  $('paint-result').textContent = page.paintResult ?? '';
+  $('empty').classList.add('hidden');
+  const model = (shown === 'original' ? loaded : other!.loaded).model;
+  $('model-info').textContent = `${p.name}, a project of ${model.name} (${model.format}): ${plural(model.mesh.triangles.length / 3, 'triangle')}, ${plural(model.materials.length, 'material')}.`;
+  $('model-notes').replaceChildren(...model.notes.map((n) => h('li', null, n)));
+  for (const id of ['size-height', 'size-width', 'turn-x', 'turn-y', 'turn-z', 'turn-reset']) $<HTMLInputElement>(id).disabled = false;
+  setTab(page.tab && ['model', 'finish', 'cut', 'textures', 'paint'].includes(page.tab) ? page.tab : 'model');
+  if (page.tool) setTool(page.tool);
+  if (page.camera?.position?.length === 3 && page.camera.target?.length === 3) {
+    stage.camera.position.fromArray(page.camera.position);
+    stage.controls.target.fromArray(page.camera.target);
+    stage.controls.update();
+  } else stage.frame(new THREE.Box3().setFromObject(stage.content));
+  renderMaterials();
+  renderPlan();
+  renderPalette();
+  updatePaintInfo();
+  renderFinish();
+  updateButtons();
+  setMouse();
+  stage.render();
+  progress(null);
+}
+
+const library = new Library({
+  open: (meta, bytes, version) => openProjectBytes(bytes, meta.name, { meta, version }),
+  status,
+  saveFile: (name, bytes) => save(name, [bytes]),
+  currentId: () => project.id,
+});
+
+/** Ctrl+O: a model or a project, from the open dialog. */
+function chooseToOpen() {
+  if (desktop) void openDesktop();
+  else $<HTMLInputElement>('model-file').click();
+}
+
+$('project-save').onclick = () => void saveToLibrary(false);
+$('project-save-as').onclick = () => void saveToLibrary(true);
+$('project-file').onclick = () => void saveProjectFile();
+for (const id of ['library-open', 'library']) $(id).onclick = () => void library.show();
+// every setting changed is a change to the work (the Cut tab says when its cuts change)
+$('app').addEventListener('change', (e) => { if (e.target !== $('autosave')) edited(); });
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k !== 's' && k !== 'o') return;
+  e.preventDefault(); // not the browser's own Save page or Open file
+  if (document.querySelector('dialog[open]')) return;
+  if (k === 's') void saveToLibrary(e.shiftKey);
+  else chooseToOpen();
+});
+
 // ---------- start ----------
 setTab('model');
 renderPalette();
 updateButtons();
 setCount(4);
 if (desktop) $('subtitle').textContent = 'paint models for colour printing';
+renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
   get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, stage, jobs, cut,
+  get shown() { return shown; }, get project() { return project; }, library,
   open: (src: FileSource) => openSource(src),
+  /** the project file of the work open */
+  projectFile: () => projectBytes(null),
+  openProject: (bytes: Uint8Array, name = 'project.mpaint') => openProjectBytes(bytes, name),
+  autosave: () => autosave(true),
 };

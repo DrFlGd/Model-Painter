@@ -3,8 +3,9 @@
 // texture (or vertex colours) and saved as a painted 3MF, which is read back.
 // Then a model of overlapping parts made watertight on the Finish tab, cut
 // into pieces with joints on the Cut tab and each piece saved, and the hand
-// tools on a cube. Run with `npm run smoke` (it builds first); it needs
-// Playwright's Chromium.
+// tools on a cube; the work saved as a project file and to the library, and
+// opened again as it was, after a reload too. Run with `npm run smoke` (it
+// builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
@@ -381,13 +382,59 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.click('#export-what button[data-what="model"]');
 }
 
+// a project: the work saved as a .mpaint and opened again, with the watertight model, both paints, the cuts and the pieces
+{
+  const state = () => page.evaluate(() => {
+    const m = window.modelPainter, p = m.paint;
+    return {
+      shown: m.shown, n: p.count, faces: Array.from(p.faceMaterial).join(''), codes: JSON.stringify([...p.codes].sort((a, b) => a[0] - b[0])), palette: JSON.stringify(m.palette),
+      positions: Array.from(m.loaded.model.mesh.positions.slice(0, 30)).map((v) => v.toFixed(4)).join(','), materials: m.loaded.model.materials.length,
+      pieces: m.cut.pieces.map((x) => `${x.name}:${x.model.mesh.triangles.length}:${x.model.paint?.codes.size}`).join(';'),
+      cuts: document.getElementById('cut-list').textContent, size: document.getElementById('size-info').textContent,
+    };
+  });
+  await page.click('button[data-tab="cut"]');
+  const cutStale = await page.isVisible('#cut-stale');
+  const before = await state();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#project-file')]);
+  const file = join(out, 'parts.mpaint');
+  await download.saveAs(file);
+  const parts = unzip(readFileSync(file));
+  const head = JSON.parse(parts.get('project.json').toString());
+  check(head.format === 'model-painter-project' && head.version === 1 && parts.has('finished/codes.bin') && parts.has('pieces/0/positions.f32') && [...parts.keys()].some((k) => k.startsWith('textures/')),
+    `the project file keeps both models, the pieces and the texture: ${[...parts.keys()].length} files`);
+  await open(['cube.ply']);
+  // work never saved, changed, is autosaved into a project of its own
+  const auto = await page.evaluate(async () => {
+    document.getElementById('fill-all').click();
+    await window.modelPainter.autosave();
+    const id = window.modelPainter.project.id;
+    const m = (await window.modelPainter.library.list()).find((x) => x.id === id);
+    return m && { name: m.name, named: m.named, auto: m.auto, triangles: m.triangles };
+  });
+  check(auto?.auto && !auto.named && auto.triangles === 12, `changed work never saved is autosaved to the library: ${JSON.stringify(auto)}`);
+  await page.evaluate(() => { document.getElementById('status').textContent = ''; });
+  await page.setInputFiles('#model-file', file);
+  await page.waitForFunction(() => /as it was saved|couldn't|:/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
+  check(/is open as it was saved, with its pieces/.test(await page.textContent('#status')), `the project opens: ${await page.textContent('#status')}`);
+  const after = await state();
+  check(JSON.stringify(after) === JSON.stringify(before), `the watertight model, its paint, the palette, the cuts and the pieces come back as they were${JSON.stringify(after) === JSON.stringify(before) ? '' : `: ${JSON.stringify(before)} / ${JSON.stringify(after)}`}`);
+  check((await page.isVisible('#cut-stale')) === cutStale && cutStale, `a cut moved since cutting still says so: ${await page.textContent('#cut-stale')}`);
+  await page.click('button[data-tab="finish"]');
+  check(await page.isHidden('#finish-stale'), 'the watertight model is not out of date after opening');
+  await page.click('#finish-show button[data-show="original"]');
+  const original = await page.evaluate(() => ({ n: window.modelPainter.paint.count, codes: window.modelPainter.paint.codes.size }));
+  check(original.n === 26 && original.codes > 0, `and the original, with its own paint: ${JSON.stringify(original)}`);
+  await page.click('#finish-show button[data-show="finished"]');
+}
+
 // the hand tools on the cube
 await open(['cube.obj', 'cube.mtl', 'quarters.png']);
 await page.click('button[data-tab="paint"]');
 const box = await page.locator('#stage > canvas').first().boundingBox();
 const mid = [box.x + box.width / 2, box.y + box.height / 2];
 const statusText = () => page.textContent('#status');
-const paintState = () => page.evaluate(() => { const p = window.modelPainter.paint; return { codes: p.codes.size, faces: Array.from(p.faceMaterial).join(''), paint: Array.from(p.codes.entries()).join('|') }; });
+const paintState = () => page.evaluate(() => { const p = window.modelPainter.paint; return { codes: p.codes.size, faces: Array.from(p.faceMaterial).join(''), paint: Array.from(p.codes.entries()).sort((a, b) => a[0] - b[0]).join('|') }; });
 const target = () => page.evaluate(() => window.modelPainter.stage.controls.target.toArray().map((v) => Math.round(v * 100) / 100).join(','));
 const fillMode = (m) => page.check(`#fill-modes input[value="${m}"]`);
 const undo = async () => { await page.keyboard.press('Control+z'); await page.waitForTimeout(150); };
@@ -481,6 +528,68 @@ await drag('left', 30, 0);
 check(JSON.stringify(await paintState()) !== JSON.stringify(before), 'after Space is let go, a left drag paints again');
 await undo();
 await page.screenshot({ path: join(out, 'paint.png') });
+
+// the library: Ctrl+S names the work and keeps it; saving again keeps the save before; it opens again from the Library,
+// and autosave keeps the work there too, through a reload
+{
+  const chooser = page.waitForEvent('filechooser', { timeout: 3000 }).then(() => true, () => false);
+  await page.keyboard.press('Control+o');
+  check(await chooser, 'Ctrl+O asks for a model or a project');
+  const first = await paintState();
+  await page.keyboard.press('Control+s');
+  await page.waitForSelector('#save-dialog');
+  await page.fill('#save-name', 'Smoke cube');
+  await page.fill('#save-tags', 'test, cube');
+  await page.click('#save-confirm');
+  await page.waitForFunction(() => /to the library|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  check(/Saved Smoke cube to the library/.test(await statusText()), `Ctrl+S saves to the library: ${await statusText()}`);
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await fillMode('part');
+  await page.keyboard.press('3');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  const second = await paintState();
+  check(second.faces !== first.faces, 'the cube painted again');
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => /Saved Smoke cube to the library/.test(document.getElementById('status').textContent) && !document.querySelector('dialog[open]'), null, { timeout: 30000 });
+  await page.click('#library');
+  await page.waitForSelector('#library .lib-card');
+  await page.fill('#lib-search', 'smoke');
+  check((await page.locator('#library .lib-card').count()) === 1, `the library finds it: ${await page.textContent('#library .lib-grid-wrap')}`);
+  await page.click('#library .lib-card');
+  check((await page.locator('#lib-history li').count()) === 1, `saving over it kept the save before: ${await page.textContent('#lib-history')}`);
+  await page.screenshot({ path: join(out, 'library.png') });
+  await page.click('#lib-history li button');
+  await page.waitForFunction(() => /as it was saved/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  check(JSON.stringify(await paintState()) === JSON.stringify(first), `the earlier save opens with its paint: ${await statusText()}`);
+  // a change, autosaved over the project, comes back after a reload
+  await page.click('button[data-tab="paint"]');
+  await page.keyboard.press('2');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  const third = await paintState();
+  await page.evaluate(() => window.modelPainter.autosave());
+  // (autosave may have kept the other models opened above as well, each on its own)
+  const listed = await page.evaluate(async () => (await window.modelPainter.library.list()).filter((m) => m.name === 'Smoke cube').map((m) => ({ name: m.name, auto: m.auto, history: m.history.length })));
+  check(listed.length === 1 && listed[0].auto && listed[0].history === 2, `autosave saved it over the project, keeping the save before: ${JSON.stringify(listed)}`);
+  await page.reload();
+  await page.click('#library');
+  await page.waitForSelector('#library .lib-card');
+  await page.fill('#lib-search', 'smoke');
+  await page.dblclick('#library .lib-card');
+  await page.waitForFunction(() => /as it was saved/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  check(JSON.stringify(await paintState()) === JSON.stringify(third), `after a reload the autosave opens from the Library with its paint: ${await statusText()}`);
+  const name = await page.inputValue('#export-name');
+  check(name === 'cube', `with its settings: ${name}`);
+  await page.click('#library');
+  await page.fill('#lib-search', 'smoke');
+  await page.click('#library .lib-card');
+  await page.click('#lib-delete');
+  await page.click('#lib-delete-confirm');
+  await page.waitForFunction(() => /Deleted/.test(document.getElementById('status').textContent));
+  check((await page.locator('#library .lib-card').count()) === 0, 'Delete removes it from the library');
+  await page.keyboard.press('Escape');
+}
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

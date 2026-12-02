@@ -23,6 +23,7 @@ import { join, ZipWriter } from '../core/zip-write.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
 import type { ImportedModel, ModelMaterial } from '../core/model.ts';
 import type { RGB } from '../core/colour.ts';
+import type { ProjectCut } from '../core/project.ts';
 
 /** The model shown, as the Cut tab cuts it. */
 export interface CutSource {
@@ -48,7 +49,7 @@ export interface CutHost {
   source(): CutSource | null;
   status(text: string): void;
   progress(text: string | null, fraction?: number, stop?: () => void): void;
-  /** a job started or ended, or the pieces came or went: buttons follow */
+  /** a job started or ended, the pieces came or went, or the cuts changed: buttons follow */
   changed(): void;
 }
 
@@ -124,7 +125,7 @@ export class CutTab {
       if (!c) return;
       c.normal = at.normal.map((v) => round(v, 1e6)) as V3;
       c.point = at.point;
-      if (done) this.recentre(c);
+      if (done) { this.recentre(c); this.host.changed(); }
       this.render(!done);
     };
     let saved: Partial<CutTab['saved']> = {};
@@ -239,6 +240,7 @@ export class CutTab {
       if (!c) return;
       for (const x of this.cuts) x.joint = { ...c.joint };
       this.render();
+      this.host.changed();
       this.host.status(`Every cut has ${JOINT_NAME[c.joint.kind].toLowerCase()} joints now.`);
     };
     $('cut-wall').addEventListener('change', () => { this.remember(); this.renderResult(); });
@@ -285,6 +287,7 @@ export class CutTab {
     this.saved.joint = { ...c.joint };
     this.remember();
     this.render();
+    this.host.changed();
   }
 
   private pick() {
@@ -306,6 +309,7 @@ export class CutTab {
   private edited(quick = false) {
     if (this.showing !== 'model' && this.result) this.setShow('model');
     this.render(quick);
+    if (!quick) this.host.changed();
   }
 
   // ---------- showing it ----------
@@ -492,14 +496,7 @@ export class CutTab {
       const out = await this.host.jobs.cut(`${s.key}:${s.watertight ? 'solid' : s.sheet}`, s.model.faceGroup, s.watertight, s.sheet, settings, paint, s.model.materials.length, (f, m) => this.host.progress(m, f));
       this.host.progress('Showing the pieces…', 0.99);
       await frame();
-      this.view?.dispose();
-      this.result = {
-        out, key: s.key, edits: s.edits, request, watertight: s.watertight,
-        materials: [...s.model.materials, CUT_FACE], looks: [...s.looks, { colour: CUT_FACE.colour }], painted: !!paint,
-      };
-      this.palette = JSON.stringify(s.palette);
-      this.view = new PiecesView(out.pieces.map((p) => p.model.mesh), (i) => this.lookOf(i));
-      this.host.stage.extras.add(this.view.object);
+      this.showPieces(s, { out, key: s.key, edits: s.edits, request, watertight: s.watertight, painted: !!paint });
       this.showing = 'pieces';
       const secs = (performance.now() - t0) / 1000;
       const pieces = out.pieces.filter((p) => p.kind === 'piece').length, dowels = out.pieces.length - pieces;
@@ -514,6 +511,49 @@ export class CutTab {
       this.render();
       this.host.changed();
     }
+  }
+
+  private showPieces(s: CutSource, r: Omit<Result, 'materials' | 'looks'>) {
+    this.view?.dispose();
+    this.result = { ...r, materials: [...s.model.materials, CUT_FACE], looks: [...s.looks, { colour: CUT_FACE.colour }] };
+    this.palette = JSON.stringify(s.palette);
+    this.view = new PiecesView(r.out.pieces.map((p) => p.model.mesh), (i) => this.lookOf(i));
+    this.host.stage.extras.add(this.view.object);
+  }
+
+  /** The cuts and the pieces as they are, for a project. */
+  state(): ProjectCut {
+    const r = this.result, s = this.host.source();
+    return {
+      cuts: this.cuts.map((c) => ({ normal: [...c.normal] as V3, point: [...c.point] as V3, joint: { ...c.joint } })),
+      selected: this.selected,
+      showing: this.showing,
+      result: r && {
+        pieces: r.out.pieces, notes: r.out.notes, joints: r.out.joints, volume: r.out.volume,
+        request: r.request, painted: r.painted, watertight: r.watertight,
+        stale: { shape: !s || r.key !== s.key, paint: !s || r.edits !== s.edits },
+      },
+    };
+  }
+
+  /** The cuts and pieces of a project opened, on the model shown now (which is the one they were made on). */
+  restore(state: ProjectCut): void {
+    this.reset();
+    this.cuts = state.cuts.map((c) => ({ normal: [...c.normal] as V3, point: [...c.point] as V3, joint: { ...JOINT_DEFAULTS, ...c.joint } }));
+    this.selected = Math.min(state.selected, this.cuts.length - 1);
+    const s = this.host.source();
+    const r = state.result;
+    if (r && s) {
+      const out: CutOutput = { pieces: r.pieces, notes: r.notes, joints: r.joints, volume: r.volume };
+      // pieces cut before a change stay out of date
+      this.showPieces(s, {
+        out, request: r.request, painted: r.painted, watertight: r.watertight,
+        key: r.stale.shape || r.watertight !== s.watertight ? `${s.key}:before` : s.key, edits: r.stale.paint ? -1 : s.edits,
+      });
+    }
+    this.showing = this.result ? state.showing : 'pieces';
+    this.render();
+    this.host.changed();
   }
 
   /** Piece i in its paint (or its textures, when the model had none). */
