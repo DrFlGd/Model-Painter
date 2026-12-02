@@ -123,6 +123,40 @@ export class TexturedView {
     this.geometry.computeBoundingSphere();
   }
 
+  /**
+   * A copy of the model for another view (Prepare texture's view of it):
+   * the same geometry, its own materials, so a material's picture can be
+   * swapped for another (the texture as it will be painted) without
+   * touching this one.
+   */
+  preview(): { mesh: THREE.Mesh; setPicture(material: number, picture: Picture): void; dispose(): void } {
+    const materials = this.materials.map((m) => m.clone());
+    const own = new Map<number, THREE.DataTexture>();
+    const mesh = new THREE.Mesh(this.geometry, materials);
+    return {
+      mesh,
+      setPicture: (i, p) => {
+        const m = materials[i];
+        if (!m) return;
+        const map = new THREE.DataTexture(new Uint8Array(p.data.buffer as ArrayBuffer, p.data.byteOffset, p.data.byteLength), p.width, p.height, THREE.RGBAFormat);
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        // the painted colours as flat as painting makes them
+        map.magFilter = THREE.NearestFilter;
+        map.minFilter = THREE.LinearMipmapLinearFilter;
+        map.generateMipmaps = true;
+        map.flipY = false;
+        map.needsUpdate = true;
+        own.get(i)?.dispose();
+        own.set(i, map);
+        m.map = map;
+        m.vertexColors = false;
+        m.needsUpdate = true;
+      },
+      dispose: () => { for (const m of materials) m.dispose(); for (const t of own.values()) t.dispose(); },
+    };
+  }
+
   dispose(): void {
     this.geometry.dispose();
     for (const m of this.materials) m.dispose();

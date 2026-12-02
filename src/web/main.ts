@@ -575,7 +575,7 @@ $('prepare-texture').onclick = async () => {
   const textures = l.model.materials.map((m, i) => ({ material: i, name: `${m.name}${m.texture ? `: ${m.texture.name}` : ''}`, picture: l.pictures[i]! }))
     .filter((t, i) => t.picture && l.use[i] === 'texture');
   const initial = plan ?? { settings: { ...DEFAULT_SETTINGS, colours: num('tex-count') }, entries: [] };
-  const got = await prepareTexture(jobs, textures, initial);
+  const got = await prepareTexture(jobs, textures, initial, l.textured);
   if (!got) { status('Prepare texture: nothing changed.'); return; }
   plan = got;
   setCount(planPalette(got.entries).length, true);

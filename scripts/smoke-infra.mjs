@@ -11,6 +11,23 @@ export async function smokeInfra({ page, check, open, out }) {
 
   // ---------- picking: the ray agrees with the GPU ----------
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
+
+  // ---------- Prepare texture shows the texture as it will be painted on the model ----------
+  {
+    await page.click('button[data-tab="textures"]');
+    await page.click('button#prepare-texture');
+    await page.waitForSelector('dialog#prepare-texture .prep-model canvas');
+    await page.waitForFunction(() => Number(document.querySelector('dialog#prepare-texture .prep-model')?.dataset.shown) > 0, null, { timeout: 30000 });
+    const seen = await page.evaluate(() => {
+      const c = document.querySelector('dialog#prepare-texture .prep-model canvas');
+      return { w: c.width, h: c.height, shown: Number(c.parentElement.dataset.shown) };
+    });
+    check(seen.w > 100 && seen.h > 100 && seen.shown >= 1, `Prepare texture shows the reduced texture on the model: ${JSON.stringify(seen)}`);
+    const shot = await page.locator('dialog#prepare-texture .prep-model').screenshot({ path: join(out, 'prepare-on-model.png') });
+    check(shot.length > 2000, `and draws it (${shot.length} byte screenshot)`);
+    await page.click('#tex-cancel');
+    check((await page.locator('dialog#prepare-texture').count()) === 0, 'and closes with the dialog');
+  }
   await page.click('button[data-tab="paint"]');
   const box = await page.locator('#stage > canvas').first().boundingBox();
   const mid = [box.x + box.width / 2, box.y + box.height / 2];
