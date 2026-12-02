@@ -3,7 +3,9 @@
 // texture (or vertex colours) and saved as a painted 3MF, which is read back.
 // Then a model of overlapping parts made watertight on the Finish tab, cut
 // into pieces with joints on the Cut tab and each piece saved, and the hand
-// tools on a cube, with text in a bundled font and an icon stamped on it,
+// tools on a cube (and the extra ones: symmetry, protected colours, tips,
+// line, shape, band, height and slope, pattern, parts, clean-up, replace and
+// sort), with text in a bundled font and an icon stamped on it,
 // the views, and the Save choices (baked paint, every piece in one file); the
 // work saved as a project file and to the library, and opened again as it
 // was, after a reload too. Run with `npm run smoke` (it builds first); it
@@ -599,6 +601,164 @@ await page.dispatchEvent('#brush-num', 'change');
   const palette1 = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '));
   check(removed === palette0.split(' ').length - 1 && palette1 === palette0 && (await paintState()).faces === faces0 && (await page.locator('#palette .swatch').count()) === removed + 1,
     `undo after Remove brings the colour back with the paint: ${palette1} (${(await paintState()).faces})`);
+}
+
+// the extra paint tools (tools/paint-tools.ts) on the cube, each once, each one undo step
+{
+  const start = await paintState();
+  const areasNow = () => page.evaluate(() => Array.from(window.modelPainter.paint.colourAreas()).map((a) => Math.round(a * 10) / 10));
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const back = async (what) => { await undo(); check(JSON.stringify(await paintState()) === JSON.stringify(start), `${what}: one undo takes it off`); };
+  const dab = async (x, y) => { await page.mouse.click(x, y); await page.waitForTimeout(150); };
+  await page.click('#paint-tools button[data-tool="brush"]');
+  await page.keyboard.press('4');
+  // a square tip, then symmetry: the dab mirrored across X lands on the other half of the front too
+  await page.click('#brush-tip button[data-value="square"]');
+  await dab(mid[0] - 50, mid[1]);
+  const square = (await areasNow())[3];
+  check(square > 1, `a square tip paints: ${square} mm² of colour 4`);
+  await back('the square dab');
+  await page.click('#brush-tip button[data-value="round"]');
+  await dab(mid[0] - 50, mid[1]);
+  const one = (await areasNow())[3];
+  await undo();
+  await page.check('#sym-x');
+  await dab(mid[0] - 50, mid[1]);
+  const two = (await areasNow())[3];
+  check(two > one * 1.6 && two < one * 2.4, `with Mirror across X one dab paints both sides: ${one} → ${two} mm²`);
+  await page.screenshot({ path: join(out, 'symmetry.png') });
+  await back('the mirrored dab');
+  // the same mirrored, through Corners (a screen stamp)
+  await page.click('#paint-tools button[data-tool="corners"]');
+  for (const [dx, dy] of [[-70, -20], [-40, -20], [-40, 10]]) await page.mouse.click(mid[0] + dx, mid[1] + dy);
+  await page.click('#corners-apply');
+  await page.waitForTimeout(300);
+  const corners = (await areasNow())[3];
+  check(corners > 1 && /Corners|painted/.test(await statusText()), `corners with symmetry: ${await statusText()} (${corners} mm²)`);
+  await back('the mirrored corners');
+  await page.uncheck('#sym-x');
+  // the eraser paints colour 1
+  await page.click('#paint-tools button[data-tool="brush"]');
+  await page.keyboard.press('e');
+  check(await page.isChecked('#brush-eraser'), 'E turns the eraser on');
+  await page.keyboard.press('e');
+  // protect the colour under the middle: the brush and the fill leave it alone
+  const under = await page.evaluate(([x, y]) => { const m = window.modelPainter; const r = m.stage.renderer.domElement.getBoundingClientRect(); const hit = m.picker.hit(m.stage.camera, x - r.left, y - r.top, m.stage.width, m.stage.height); return m.paint.colourAt(hit.face, hit.weights); }, mid);
+  await page.click(`.pt-protect .chip[data-colour="${under}"]`);
+  await dab(mid[0], mid[1]);
+  check(JSON.stringify(await paintState()) === JSON.stringify(start), `a protected colour (${under + 1}) is not brushed over`);
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await fillMode('colour');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(150);
+  check(/protected/.test(await statusText()) && JSON.stringify(await paintState()) === JSON.stringify(start), `nor filled: ${await statusText()}`);
+  await page.click(`.pt-protect .chip[data-colour="${under}"]`);
+  // a line along the surface
+  await page.click('#paint-tools-more button[data-tool="line"]');
+  await page.mouse.click(mid[0] - 60, mid[1] - 10);
+  await page.mouse.click(mid[0] + 60, mid[1] + 20);
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(200);
+  check(/A line [\d.]+ mm long, [\d.]+ mm wide: \d+ triangles? painted/.test(await statusText()), `a line: ${await statusText()}`);
+  await back('the line');
+  // a shape, a band
+  await page.click('#paint-tools-more button[data-tool="shape"]');
+  await page.mouse.move(...mid);
+  await page.waitForTimeout(100);
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  check(/Circle: \d+ triangles? painted/.test(await statusText()), `a circle: ${await statusText()}`);
+  await back('the circle');
+  await page.click('#paint-tools-more button[data-tool="band"]');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  const band = (await areasNow())[3];
+  check(/A band 4 mm wide/.test(await statusText()) && band > 4 * 40 * 4 - 20, `a band right round: ${await statusText()} (${band} mm², 640 round four sides)`);
+  await back('the band');
+  // height: preview, cancel, then apply
+  await page.click('#paint-tools-more button[data-tool="height"]');
+  await page.click('#height-add');
+  await page.click('#height-preview');
+  await page.waitForTimeout(200);
+  const shown = await areasNow();
+  check(shown[3] > 1000, `the height preview shows on the model: ${shown[3]} mm² above half way`);
+  await page.click('#height-cancel');
+  check(JSON.stringify(await paintState()) === JSON.stringify(start), 'Cancel takes the preview off');
+  await page.click('#height-mode button[data-value="slope"]');
+  await page.selectOption('#slope-colour', '3');
+  await page.click('#height-apply');
+  await page.waitForTimeout(200);
+  check(Math.abs((await areasNow())[3] - 1600) < 1, `the top, facing up, by slope: ${(await areasNow())[3]} mm²`);
+  await back('paint by slope');
+  // a pattern over the whole model
+  await page.click('#paint-tools-more button[data-tool="pattern"]');
+  await page.selectOption('#pattern-kind', 'checker');
+  await page.click('#pattern-apply');
+  await page.waitForTimeout(400);
+  const checks = await areasNow();
+  check(/Pattern: \d+ triangles painted/.test(await statusText()) && checks[0] > 3000 && checks[1] > 3000, `checks over the cube: ${await statusText()} (${checks.slice(0, 2).join(', ')} mm²)`);
+  await back('the pattern');
+  // parts: the front face cut off at its creases, filled, and painting kept inside it
+  await page.click('#paint-tools-more button[data-tool="parts"]');
+  await page.click('#parts-mode button[data-value="creases"]');
+  await page.check('#parts-ridges');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  check((await page.evaluate(() => window.modelPainter.tools.selected)) === 2, `a part picked at the creases: ${await statusText()}`);
+  await page.click('#parts-fill');
+  await page.waitForTimeout(150);
+  check(Math.abs((await areasNow())[3] - 1600) < 1, `Fill it paints that face: ${(await areasNow())[3]} mm²`);
+  await back('filling the part');
+  await page.click('#parts-mode button[data-value="smart"]');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  check(/Part 1 of \d+/.test(await statusText()), `a smart part: ${await statusText()}`);
+  await page.click('#parts-clear');
+  // clean up: a dab grown, shrunk, smoothed; specks removed
+  await page.click('#paint-tools button[data-tool="brush"]');
+  await dab(mid[0] - 30, mid[1]);
+  const dot = await paintState();
+  const dotArea = (await areasNow())[3];
+  await page.click('#paint-tools-more button[data-tool="clean"]');
+  await page.selectOption('#clean-colour', '3');
+  await page.click('#clean-grow');
+  await page.waitForTimeout(200);
+  const grown = (await areasNow())[3];
+  check(grown > dotArea && /grown by/.test(await statusText()), `Grow: ${dotArea} → ${grown} mm²`);
+  await undo();
+  check(JSON.stringify(await paintState()) === JSON.stringify(dot), 'Grow is one undo step');
+  await page.click('#clean-shrink');
+  await page.waitForTimeout(200);
+  check((await areasNow())[3] < dotArea, `Shrink: ${(await areasNow())[3]} mm²`);
+  await undo();
+  await page.click('#clean-smooth-run');
+  await page.waitForTimeout(200);
+  check(/Borders smoothed/.test(await statusText()), `Smooth borders runs: ${await statusText()}`);
+  if (JSON.stringify(await paintState()) !== JSON.stringify(dot)) await undo();
+  await page.fill('#clean-speck-num', '50');
+  await page.dispatchEvent('#clean-speck-num', 'change');
+  await page.click('#clean-specks');
+  await page.waitForTimeout(300);
+  check(!(await areasNow())[3], `a dot under 50 mm² is a speck, removed: ${await statusText()}`);
+  await undo();
+  check(JSON.stringify(await paintState()) === JSON.stringify(dot), 'each clean-up is one undo step');
+  await back('the dab');
+  // the palette: replace a colour, undone; sort by use, undone
+  const palette0 = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '));
+  await page.click('#palette-replace');
+  await page.selectOption('dialog[open] #colour-from', String(under));
+  await page.selectOption('dialog[open] #colour-to', '3');
+  await page.click('#colour-go');
+  await page.waitForTimeout(150);
+  check((await areasNow())[3] > 1500 && /is colour 4 now/.test(await statusText()), `Replace: ${await statusText()}`);
+  await back('Replace');
+  await page.click('#palette-sort');
+  await page.waitForTimeout(150);
+  const sorted = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '));
+  await undo();
+  check((sorted !== palette0 || /already/.test(await statusText())) && (await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '))) === palette0 && JSON.stringify(await paintState()) === JSON.stringify(start),
+    `Sort by use reorders the palette, and undo puts it back: ${sorted}`);
+  await page.click('#paint-tools button[data-tool="brush"]');
 }
 
 // paint baked into triangles: a 3MF with no slicer paint, every triangle its colour from the colour list
