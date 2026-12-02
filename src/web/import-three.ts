@@ -1,6 +1,7 @@
 // FBX, Collada (DAE), 3DS and PLY models, read with three.js's loaders in
 // the page (they need its DOM for embedded pictures) and made into the app's
-// model like every other format. The loaders' own texture loading is
+// model like every other format, with their skeleton, bone weights and
+// animations when they have them (three-rig.ts). The loaders' own texture loading is
 // stood in for while they parse: each texture a material asks for is only
 // noted, and found beside the model through the FileSource as the other
 // importers find theirs (or fetched, when the file embeds it).
@@ -13,6 +14,7 @@ import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { addImporter } from '../core/import/index.ts';
 import { baseName, findFile, ModelBuilder, stem, textureRole, type FileSource, type ImportedModel, type ModelMaterial } from '../core/model.ts';
 import type { RGB } from '../core/colour.ts';
+import { ThreeRig } from './three-rig.ts';
 
 /** Y up (three.js) to Z up, column-major. */
 const Y_TO_Z = new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1);
@@ -49,6 +51,11 @@ async function fromScene(src: FileSource, root: THREE.Object3D, format: string, 
   const materials = new Map<THREE.Material, number>();
   const wanted = new Map<number, THREE.Texture>();
   const place = new THREE.Matrix4();
+  // the model's place with no mesh's own: its skeleton is read in it
+  const base = new THREE.Matrix4();
+  if (!zUp) base.premultiply(Y_TO_Z);
+  if (scale !== 1) base.premultiply(new THREE.Matrix4().makeScale(scale, scale, scale));
+  const bones = new ThreeRig(root, base);
   let skipped = 0;
   const materialIndex = (m: THREE.Material | undefined): number => {
     if (!m) return builder.addMaterial({ name: 'Model' });
@@ -92,6 +99,7 @@ async function fromScene(src: FileSource, root: THREE.Object3D, format: string, 
     if (scale !== 1) place.premultiply(new THREE.Matrix4().makeScale(scale, scale, scale));
     const p = new Float32Array(pos.count * 3);
     for (let v = 0; v < pos.count; v++) { p[v * 3] = pos.getX(v); p[v * 3 + 1] = pos.getY(v); p[v * 3 + 2] = pos.getZ(v); }
+    bones.add(mesh, place, builder.vertexCount, pos.count);
     builder.add({ positions: p, indices: index ? (index.array as ArrayLike<number>) : null, uvs, colours, colourWidth: 3, colourScale: 255, material: perFace, matrix: place.elements });
   });
   if (skipped) builder.notes.push(`${skipped} parts that are lines or points were left out.`);
@@ -116,7 +124,10 @@ async function fromScene(src: FileSource, root: THREE.Object3D, format: string, 
     if (!found) m.note = `${baseName(url)} wasn't found beside the model`;
     else if (textureRole(found.path) === 'normal') m.note = 'this looks like a normal map rather than colours';
   }
-  return builder.build(stem(src.name), format, units);
+  const model = builder.build(stem(src.name), format, units);
+  const rig = bones.rig(builder.vertexMap!, model.mesh.positions.length / 3, root.animations ?? [], model.notes);
+  if (rig) model.rig = rig;
+  return model;
 }
 
 /** An FBX file's UnitScaleFactor (centimetres per unit), from its text or its binary property, or null. */

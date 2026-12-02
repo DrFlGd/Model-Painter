@@ -44,6 +44,10 @@ import { StampTool, type StampDraft } from './stamp-tool.ts';
 import { renderStampsPanel } from './stamps-panel.ts';
 import { MeasureTool } from './measure-tool.ts';
 import { readStamp, type StampKind, type StampLayer as RecordLayer } from '../core/stamps.ts';
+import { freshSession, projectOf, sessionFromProject, SourceControl, type SourceSession } from './source.ts';
+import { PoseTab } from './pose-tab.ts';
+import { CleanTab } from './clean-tab.ts';
+import type { FacePaint } from '../core/clean/paint.ts';
 import { readInputs, writeInputs, type InputValues } from './inputs.ts';
 import { PaintTools } from './tools/paint-tools.ts';
 import { DabQueue } from './stroke.ts';
@@ -130,6 +134,8 @@ interface Loaded {
   textured: TexturedView;
   /** how far it is from a closed solid, once the Finish tab has looked */
   check?: { open: number; overused: number };
+  /** what the Pose and Clean tabs made it from (the model as imported, the pose, the clean-up), once either is used */
+  source?: SourceSession;
 }
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const UNIT_MM: Record<ImportedModel['units'], number> = { mm: 1, cm: 10, m: 1000, in: 25.4, unknown: 1 };
@@ -283,6 +289,8 @@ async function openSource(src: FileSource) {
   updatePaintInfo();
   renderFinish();
   cut.reset();
+  sources.reset();
+  poseTab.reset();
   updateButtons();
   setMouse();
   savedEdits = edits;
@@ -323,6 +331,8 @@ function applyTransform(changed = true) {
   paint?.moved();
   faceMapCache = null;
   modelChanged();
+  poseTab.moved();
+  cleanTab.moved();
   const w = hi[0] - lo[0], d = hi[1] - lo[1], ht = hi[2] - lo[2];
   stage.setPlate(Math.max(w, d));
   $<HTMLInputElement>('size-height').value = ht.toFixed(1);
@@ -865,6 +875,80 @@ const tools = new PaintTools({
   paletteChanged: () => { takePalette(); renderPalette(); updatePaintInfo(); updateHistory(); },
 });
 
+// ---------- posing and cleaning ----------
+// The Pose and Clean tabs (pose-tab.ts, clean-tab.ts) make the original model
+// again from the model as imported (source.ts): posed, models attached, the
+// clean-up's steps done. It then takes the place of the one open, its paint
+// carried onto the faces that remain, and the watertight model and pieces
+// made before show as out of date.
+const sources = new SourceControl({
+  stage, view, status, progress: (text, fraction) => progress(text, fraction),
+  model: () => (loaded && shown === 'original' ? loaded : null),
+  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'The watertight model is shown: show the original (on the Finish tab) to pose or clean it.' : null),
+  session: () => (loaded && shown === 'original' ? (loaded.source ??= freshSession(loaded.model, loaded.original)) : null),
+  paint: () => (paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null),
+  apply: (model, p) => replaceModel(model, p),
+  preview: (positions) => previewModel(positions),
+});
+const poseTab = new PoseTab(sources);
+const cleanTab = new CleanTab(sources);
+
+/** The original model made again by the Pose or Clean tab, shown in place of the one open with `p` (its paint carried) on it. */
+async function replaceModel(model: ImportedModel, p: FacePaint | null) {
+  if (!loaded) return;
+  const l = loaded;
+  // the textures read already, and how each material was painted, kept; an attached model's read now
+  const read = new Map<Uint8Array, Picture | null>();
+  l.model.materials.forEach((m, i) => { if (m.texture?.bytes) read.set(m.texture.bytes, l.pictures[i]); });
+  const useOf = new Map(l.model.materials.map((m, i) => [m.name, l.use[i]]));
+  const pictures: (Picture | null)[] = [];
+  for (const m of model.materials) {
+    const bytes = m.texture?.bytes;
+    if (bytes && !read.has(bytes)) {
+      try { read.set(bytes, await jobs.decode(m.texture!.name, bytes)); } catch (e) { read.set(bytes, null); m.note = `${m.texture!.name} couldn't be read: ${errorText(e)}`; }
+    }
+    pictures.push(bytes ? read.get(bytes) ?? null : null);
+  }
+  if (loaded !== l) return;
+  const use = model.materials.map((m, i): Use => useOf.get(m.name) ?? (pictures[i] ? 'texture' : m.colour ? 'colour' : 'none'));
+  stage.content.remove(l.textured.object);
+  l.textured.dispose();
+  const painted = !!paint;
+  if (paint) { stage.content.remove(paint.object); paint.dispose(); paint = null; }
+  picker?.dispose(); picker = null;
+  l.model = model;
+  l.original = model.mesh.positions.slice();
+  l.pictures = pictures;
+  l.use = use;
+  place(l);
+  l.textured = new TexturedView(model, looks(l));
+  stage.content.add(l.textured.object);
+  if (painted && p) {
+    ensurePaint();
+    switching = true;
+    try { paint!.restore(p.faceMaterial, p.codes); } finally { switching = false; }
+  }
+  lastPaint = null;
+  setLook(paint ? look : 'original');
+  applyTransform();
+  renderMaterials();
+  updatePaintInfo();
+  renderFinish();
+  cut.render();
+  updateButtons();
+}
+
+/** The original model's vertices moved for a moment (a bone being turned, an animation playing). */
+function previewModel(positions: Float32Array) {
+  if (!loaded || positions.length !== loaded.original.length) return;
+  loaded.original.set(positions);
+  place(loaded);
+  loaded.textured.moved();
+  paint?.moved();
+  faceMapCache = null;
+  stage.render();
+}
+
 // ---------- the paint ----------
 function ensurePaint() {
   if (paint || !loaded) return;
@@ -1087,10 +1171,12 @@ window.addEventListener('blur', () => { if (spaceHeld) { spaceHeld = false; setM
 function setTab(name: string) {
   tab = name;
   for (const x of document.querySelectorAll<HTMLButtonElement>('.tabs button')) x.classList.toggle('active', x.dataset.tab === name);
-  for (const t of ['model', 'finish', 'cut', 'textures', 'paint', 'print']) $(`tab-${t}`).classList.toggle('hidden', t !== name);
+  for (const t of ['model', 'pose', 'clean', 'finish', 'cut', 'textures', 'paint', 'print']) $(`tab-${t}`).classList.toggle('hidden', t !== name);
   if (name === 'finish') renderFinish();
   smarts?.setTab(name);
   cut.setActive(name === 'cut');
+  poseTab.setActive(name === 'pose');
+  cleanTab.setActive(name === 'clean');
   if (name === 'paint' && loaded) { ensurePaint(); setLook('painted'); renderPalette(); updatePaintInfo(); }
   if (name !== 'paint') { paint?.showBrush(null, 0); clearCorners(); }
   tools.setShown(name === 'paint');
@@ -2061,6 +2147,12 @@ function slotProject(s: Slot): ProjectModel {
   };
 }
 
+/** What the original was made from, for the project: when it was posed or cleaned, or has a skeleton to pose it by later. */
+function madeFrom(l: Loaded): Pick<ProjectModel, 'source'> {
+  if (!l.source && !l.model.rig) return {};
+  return { source: projectOf(l.source ??= freshSession(l.model, l.original)) };
+}
+
 /** The work as it is now. */
 function projectNow(thumbnail: Uint8Array | null): Project {
   if (!loaded) throw new Error('No model is open');
@@ -2069,7 +2161,7 @@ function projectNow(thumbnail: Uint8Array | null): Project {
   const finished = shown === 'finished' ? now : other;
   return {
     version: PROJECT_VERSION, name: exportName(), saved: Date.now(), app: 'Model Workshop',
-    original: slotProject(original), finished: finished ? slotProject(finished) : null, shown,
+    original: { ...slotProject(original), ...madeFrom(original.loaded) }, finished: finished ? slotProject(finished) : null, shown,
     cut: cut.state(), page: pageState() as unknown as Record<string, unknown>,
     images: stampRaster ? { stamp: stampRaster } : {},
     thumbnail,
@@ -2210,6 +2302,7 @@ setInterval(renderProject, 5000);
 async function slotOf(pm: ProjectModel, at: number, span: number): Promise<Slot> {
   const pictures = await readPictures(pm.model, at, span);
   const l: Loaded = { id: ++models, version: 0, model: pm.model, original: pm.model.mesh.positions.slice(), turn: pm.turn.slice(), scale: pm.scale, pictures, use: pm.use.slice() as Use[], textured: null as unknown as TexturedView };
+  if (pm.source) l.source = sessionFromProject(pm.source);
   place(l);
   l.textured = new TexturedView(l.model, looks(l));
   let p: PaintView | null = null, pick: Picker | null = null;
@@ -2302,7 +2395,9 @@ async function openProject(p: Project) {
   $('model-info').textContent = `${p.name}, a project of ${model.name} (${model.format}): ${plural(model.mesh.triangles.length / 3, 'triangle')}, ${plural(model.materials.length, 'material')}.`;
   $('model-notes').replaceChildren(...model.notes.map((n) => h('li', null, n)));
   for (const id of ['size-height', 'size-width', 'turn-x', 'turn-y', 'turn-z', 'turn-reset']) $<HTMLInputElement>(id).disabled = false;
-  setTab(page.tab && ['model', 'finish', 'cut', 'textures', 'paint', 'print'].includes(page.tab) ? page.tab : 'model');
+  sources.reset();
+  poseTab.reset();
+  setTab(page.tab && ['model', 'pose', 'clean', 'finish', 'cut', 'textures', 'paint', 'print'].includes(page.tab) ? page.tab : 'model');
   if (page.tool) setTool(page.tool);
   if (page.camera?.position?.length === 3 && page.camera.target?.length === 3) {
     stage.camera.position.fromArray(page.camera.position);
@@ -2467,6 +2562,7 @@ if (desktop) $('subtitle').textContent = 'get 3D models ready to print';
 renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
   get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, stage, jobs, cut, tools,
+  sources, poseTab, cleanTab,
   get shown() { return shown; }, get project() { return project; }, library,
   /** the stamps kept as stamps, and the Measure tool */
   stamps, measurer,

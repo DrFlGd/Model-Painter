@@ -13,6 +13,8 @@
       <div class="title"><h1>Model Workshop</h1><span class="subtitle" id="subtitle">get 3D models ready to print</span></div>
       <nav class="tabs segmented" aria-label="Mode">
         <button data-tab="model" class="active">Model</button>
+        <button data-tab="pose" id="pose-tab-button">Pose</button>
+        <button data-tab="clean" id="clean-tab-button">Clean</button>
         <button data-tab="finish" id="finish-tab-button">Finish</button>
         <button data-tab="cut" id="cut-tab-button">Cut</button>
         <button data-tab="textures" id="textures-tab-button">Textures</button>
@@ -59,6 +61,98 @@
             </div>
             <div class="row"><button id="turn-reset" disabled>As it came</button></div>
             <p class="small muted">It always stands on the plate. Paint stays where it is when the model is turned or resized.</p>
+          </div>
+        </section>
+
+        <!-- ============ Pose ============ -->
+        <section id="tab-pose" class="tab hidden">
+          <div class="step">
+            <h2><span class="n">1</span>Pose it</h2>
+            <p id="pose-what" class="small muted">Open a model first.</p>
+            <div id="pose-controls" class="hidden">
+              <div id="pose-animation-row">
+                <span class="field-label">Animation</span>
+                <select id="pose-animation" aria-label="Animation"></select>
+                <div id="pose-frame-row" class="hidden">
+                  <div class="slider" title="The animation's frame the model is posed at">
+                    <div class="slider-head"><span>Frame <small id="pose-frame-info" class="muted"></small></span><span class="val"><input type="number" id="pose-frame-num" min="0" step="1" value="0" /></span></div>
+                    <input type="range" id="pose-frame" min="0" max="0" step="1" value="0" />
+                  </div>
+                  <div class="row"><button type="button" id="pose-play" title="Play the animation; where it stops is the pose">Play</button></div>
+                </div>
+              </div>
+              <span class="field-label">Bones</span>
+              <input type="search" id="pose-filter" placeholder="Find a bone" aria-label="Find a bone" />
+              <ul id="pose-bones" class="bone-list" aria-label="Bones"></ul>
+              <div id="pose-bone" class="hidden">
+                <h3 id="pose-bone-name" class="bone-name"></h3>
+                <div class="slider"><div class="slider-head"><span>Round X</span><span class="val"><input type="number" id="pose-x-num" min="-180" max="180" step="1" /><span class="unit">°</span></span></div><input type="range" id="pose-x" min="-180" max="180" step="1" value="0" /></div>
+                <div class="slider"><div class="slider-head"><span>Round Y</span><span class="val"><input type="number" id="pose-y-num" min="-180" max="180" step="1" /><span class="unit">°</span></span></div><input type="range" id="pose-y" min="-180" max="180" step="1" value="0" /></div>
+                <div class="slider"><div class="slider-head"><span>Round Z</span><span class="val"><input type="number" id="pose-z-num" min="-180" max="180" step="1" /><span class="unit">°</span></span></div><input type="range" id="pose-z" min="-180" max="180" step="1" value="0" /></div>
+                <div class="row"><button type="button" id="pose-mirror">Mirror onto the other side</button><button type="button" id="pose-reset-bone">Reset this bone</button></div>
+              </div>
+              <div class="row">
+                <select id="pose-mirror-side" aria-label="Side to copy"><option value="left">Left side</option><option value="right">Right side</option></select>
+                <button type="button" id="pose-mirror-all" title="Copy every turned bone of that side onto the other, mirrored">Mirror onto the other</button>
+              </div>
+              <div class="row"><button type="button" id="pose-reset">Reset every bone</button></div>
+              <p class="small muted">Bones pair up by their names (L_Hand and R_Hand, hand_l and hand_r, Bip01 L Hand, LeftHand). Clean, Finish, Cut and Paint use the model as posed; its paint stays on it.</p>
+            </div>
+          </div>
+          <div class="step">
+            <h2><span class="n">2</span>Saved poses</h2>
+            <div class="row"><input type="text" id="pose-name" placeholder="Name this pose" aria-label="Pose name" maxlength="80" /><button type="button" id="pose-save">Save</button></div>
+            <ul id="pose-saved" class="cut-list"></ul>
+            <p id="pose-saved-none" class="small muted">None saved for this skeleton yet. A pose saved here can be used on any model with the same bones.</p>
+          </div>
+          <div class="step">
+            <h2><span class="n">3</span>Attached models</h2>
+            <p class="small muted">A sword in a hand, a lantern on a belt: put another model on a bone and it moves with it. It is a part of the model, painted like the rest.</p>
+            <label class="btn file-btn" title="A model to attach to the bone chosen (a GLB keeps its textures inside)"><input type="file" id="attach-file" />Attach a model…</label>
+            <ul id="attach-list" class="attach-list"></ul>
+            <p id="attach-none" class="small muted">Nothing attached.</p>
+          </div>
+        </section>
+
+        <!-- ============ Clean ============ -->
+        <section id="tab-clean" class="tab hidden">
+          <div class="step">
+            <h2><span class="n">1</span>Parts</h2>
+            <p id="clean-what" class="small muted">Open a model first.</p>
+            <ul id="clean-parts" class="cut-list part-list"></ul>
+            <p id="clean-parts-none" class="small muted">It is all one part.</p>
+            <div class="row"><button type="button" id="clean-hidden-parts" title="Parts entirely inside others, like a body under armour">Remove parts hidden inside others</button></div>
+          </div>
+          <div class="step">
+            <h2><span class="n">2</span>Hidden faces and thin sheets</h2>
+            <div class="field"><span>Hidden deeper than</span><span class="val"><input type="number" id="clean-depth" min="0" max="1000" step="0.5" value="3" /><span class="unit">mm</span></span></div>
+            <div class="row"><button type="button" id="clean-hidden-faces" title="Faces of the surface inside the model, further than this from the outside">Remove hidden faces</button></div>
+            <div class="field"><span>Sheets thinner than</span><span class="val"><input type="number" id="clean-thickness" min="0" max="50" step="0.1" value="0.5" /><span class="unit">mm</span></span></div>
+            <div class="row"><button type="button" id="clean-find-sheets" title="Open shells, two-sided cloth and thin layers, biggest first">Find thin sheets</button><button type="button" id="clean-open-sheets" title="Every open sheet, found again each time">Remove open sheets</button></div>
+            <ul id="clean-sheets" class="cut-list part-list"></ul>
+            <div class="row"><button type="button" id="clean-remove-sheets" disabled>Remove the ticked sheets</button></div>
+          </div>
+          <div class="step">
+            <h2><span class="n">3</span>Pick and remove</h2>
+            <p class="small muted">Click the model to pick the faces joined to the one clicked across edges bending less than the angle. Shift adds, Alt takes away.</p>
+            <div class="field"><span>Edges bending less than</span><span class="val"><input type="number" id="clean-angle" min="0" max="180" step="5" value="30" /><span class="unit">°</span></span></div>
+            <div class="row"><button type="button" id="clean-pick">Pick faces</button><button type="button" id="clean-pick-clear">Clear</button></div>
+            <p id="clean-picked" class="small muted"></p>
+            <div class="row"><button type="button" id="clean-remove-picked" disabled>Remove the picked faces</button></div>
+          </div>
+          <div class="step">
+            <h2><span class="n">4</span>Repair</h2>
+            <div class="field"><span>Holes up to</span><span class="val"><input type="number" id="clean-hole" min="0.01" max="1000" step="1" value="5" /><span class="unit">mm</span></span></div>
+            <div class="row"><button type="button" id="clean-fill">Fill small holes</button></div>
+            <div class="row"><button type="button" id="clean-dedupe">Drop duplicate faces</button><button type="button" id="clean-fix">Fix flipped faces</button></div>
+            <div class="field"><span>Vertices within</span><span class="val"><input type="number" id="clean-weld" min="0" max="100" step="0.01" value="0.01" /><span class="unit">mm</span></span></div>
+            <div class="row"><button type="button" id="clean-weld-run">Weld vertices</button></div>
+          </div>
+          <div class="step">
+            <h2><span class="n">5</span>Steps</h2>
+            <p class="small muted">Done in order on the model as imported and posed, again whenever one changes. Take one away with its ×.</p>
+            <ul id="clean-steps" class="cut-list"></ul>
+            <p id="clean-none" class="small muted">No steps yet.</p>
           </div>
         </section>
 
