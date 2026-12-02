@@ -118,6 +118,19 @@ dialog).
    texture as it will be painted, following the settings; drag to turn it,
    scroll to zoom. **Paint the model** paints every triangle.
 
+   **Colour mixing (CMYK + white)** in Prepare texture is for a printer that
+   mixes cyan, magenta, yellow, black and white layer by layer (Bambu Lab's
+   P3C): the textures are matched to 8 to 64 colours (32 to start), each a
+   mix of the five spools, chosen from the 290 mixes Bambu Studio has
+   measured so they stand closest to the texture over the model's surface
+   (CIEDE2000, by area, with Vivid colours and picked colours as above). Each
+   chip shows its recipe, such as C40-Y45-W15; the spools on their own can
+   be chosen too, and the five spool colours set to yours. **Load recipes…**
+   uses Bambu Studio's own `standard_color_recipes.json` or a calibrated
+   catalogue instead, remembered until **Built-in recipes**. Save it with
+   **Bambu mixing 3MF (P3C)**. The recipes and their colours are Bambu
+   Studio's.
+
    **Paint from a photo…** paints the model from photos of the real thing
    (or concept art) instead of its textures, so it needs no UVs. Add a
    photo and line it up with the model: it lies over the view, see-through;
@@ -279,7 +292,9 @@ dialog).
 9. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
    object's own filament), a 3MF split into one solid part per colour (for a
    closed model, such as the watertight one; **Colour depth** says how deep
-   each colour goes), an STL, or a **coloured GLB** for viewers and other 3D
+   each colour goes), a **Bambu mixing 3MF (P3C)** for a model painted in
+   colour mixes (a Bambu Studio project for the P3C at 0.16 or 0.20 mm: the
+   five spools as filaments 1 to 5, then a mixed filament per colour), an STL, or a **coloured GLB** for viewers and other 3D
    programs: the paint cut into triangles of their own, each one colour, as
    vertex colours, with a material per filament named after it; or, with
    **GLB: paint baked into a texture** ticked, the model's own triangles with
@@ -412,6 +427,9 @@ ported from Print Factory under MIT (`src/vendor/LICENSE-print-factory`). The
 emoji (`emoji/`) are Google's Noto: the colour artwork under the Apache
 License 2.0, its flags in the public domain, the one-colour outlines under
 the SIL Open Font License 1.1, with names and tags from emojibase (MIT).
+The colour mixing recipes (290 CMYKW mixes and their measured colours) are
+from Bambu Studio (AGPL-3.0), `resources/filament_mixing/standard_color_recipes.json`
+at v02.09.02.62, in `src/core/mixing/cmykw-290.ts`.
 The list of all filaments is from SpoolmanDB (MIT, `LICENSE-SpoolmanDB.txt`),
 compacted into `public/filament-catalogue.json` by
 `node scripts/refresh-filaments.mjs` (run it again to bring it up to date).

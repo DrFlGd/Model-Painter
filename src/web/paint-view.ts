@@ -17,13 +17,13 @@
 import * as THREE from 'three';
 import type { IndexedMesh } from '../core/mesh.ts';
 import { walkCode } from '../core/paint-tree.ts';
-import { PaintModel, MAX_COLOURS } from '../core/paint-model.ts';
+import { PaintModel, MAX_PAINT } from '../core/paint-model.ts';
 import type { RGB } from '../core/colour.ts';
 
 const VERTEX = /* glsl */ `
 attribute float paint;
-uniform vec3 palette[${MAX_COLOURS}];
-uniform float finish[${MAX_COLOURS}];
+uniform vec3 palette[${MAX_PAINT}];
+uniform float finish[${MAX_PAINT}];
 varying vec3 vColour;
 varying float vFinish;
 varying vec3 vView;
@@ -31,7 +31,7 @@ varying vec3 vWorld;
 varying vec3 vNormal;
 void main() {
   int i = int(paint + 0.5);
-  int k = i < ${MAX_COLOURS} ? i : 0;
+  int k = i < ${MAX_PAINT} ? i : 0;
   vColour = palette[k];
   vFinish = finish[k];
   vec4 world = modelMatrix * vec4(position, 1.0);
@@ -138,15 +138,15 @@ void main() {
 
 const BACKING_VERTEX = /* glsl */ `
 attribute float paint;
-uniform vec3 palette[${MAX_COLOURS}];
-uniform float finish[${MAX_COLOURS}];
+uniform vec3 palette[${MAX_PAINT}];
+uniform float finish[${MAX_PAINT}];
 varying vec3 vColour;
 varying float vFinish;
 varying vec3 vView;
 varying vec3 vWorld;
 void main() {
   int i = int(paint + 0.5);
-  int k = i < ${MAX_COLOURS} ? i : 0;
+  int k = i < ${MAX_PAINT} ? i : 0;
   vColour = palette[k];
   vFinish = finish[k];
   vec4 world = modelMatrix * vec4(position, 1.0);
@@ -181,7 +181,7 @@ export class PaintView extends PaintModel {
   private ranges: [number, number][] = [];
   private full = false;
   private paletteColours: THREE.Color[];
-  private finishes = new Array<number>(MAX_COLOURS).fill(0);
+  private finishes = new Array<number>(MAX_PAINT).fill(0);
   /** with smooth shading: each triangle corner's normal (the faces round its vertex within about 50° of its own, by area) */
   private cornerNormals: Float32Array | null = null;
   private smoothOn = false;
@@ -205,7 +205,7 @@ export class PaintView extends PaintModel {
 
   constructor(mesh: IndexedMesh, palette: RGB[], names: string[] = []) {
     super(mesh);
-    this.paletteColours = Array.from({ length: MAX_COLOURS }, () => new THREE.Color(0xdddddd));
+    this.paletteColours = Array.from({ length: MAX_PAINT }, () => new THREE.Color(0xdddddd));
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.DoubleSide,
       uniforms: {
@@ -243,7 +243,7 @@ export class PaintView extends PaintModel {
 
   protected override paletteChanged(): void {
     const palette = this.palette.colours;
-    for (let i = 0; i < MAX_COLOURS; i++) {
+    for (let i = 0; i < MAX_PAINT; i++) {
       const c = palette[i] ?? palette[0] ?? [220, 220, 220];
       this.paletteColours[i].setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
     }
@@ -251,7 +251,7 @@ export class PaintView extends PaintModel {
 
   /** The realistic preview's settings: smooth shading, each colour's look, layer lines. */
   setLook(look: PaintLook): void {
-    for (let i = 0; i < MAX_COLOURS; i++) this.finishes[i] = look.finishes[i] ?? 0;
+    for (let i = 0; i < MAX_PAINT; i++) this.finishes[i] = look.finishes[i] ?? 0;
     for (const m of [this.material, this.backingMaterial]) m.uniforms.layerHeight.value = Math.max(0, look.layerHeight);
     this.material.uniforms.smoothNormals.value = look.smooth ? 1 : 0;
     if (look.smooth !== this.smoothOn) {

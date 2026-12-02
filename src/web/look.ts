@@ -14,7 +14,7 @@
 
 import * as THREE from 'three';
 import type { PaintView, PaintLook } from './paint-view.ts';
-import { MAX_COLOURS } from '../core/paint-model.ts';
+import { MAX_PAINT } from '../core/paint-model.ts';
 import type { RGB } from '../core/colour.ts';
 import { h, hex } from './prepare-image.ts';
 import type { Stage } from './stage.ts';
@@ -87,7 +87,7 @@ export class LookPanel {
   constructor(private panel: HTMLElement, private button: HTMLButtonElement, private host: LookHost) {
     let saved: Partial<LookSettings> = {};
     try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { /* the defaults */ }
-    this.settings = { ...LOOK_DEFAULTS, ...saved, finishes: Array.isArray(saved.finishes) ? saved.finishes.slice(0, MAX_COLOURS) : [] };
+    this.settings = { ...LOOK_DEFAULTS, ...saved, finishes: Array.isArray(saved.finishes) ? saved.finishes.slice(0, MAX_PAINT) : [] };
     this.overlay = h('canvas', { class: 'thin-overlay', 'aria-hidden': 'true' });
     host.stage.renderer.domElement.after(this.overlay);
     const s = this.settings;

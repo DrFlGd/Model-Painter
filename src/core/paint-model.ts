@@ -19,6 +19,7 @@ import {
 } from './paint-tree.ts';
 import { faceAdjacency, faceNormals, spreads, type FillRule } from './paint-fill.ts';
 import type { RGB } from './colour.ts';
+import { MAX_SLOTS } from './mixing/recipes.ts';
 import { pointTriangle2, TriangleIndex, type RayHit } from './bvh.ts';
 
 /** A screen picture of what to paint: per pixel a palette index, or −1 for nothing; row 0 at the top. */
@@ -64,6 +65,8 @@ export interface StampOptions {
 export const MAX_DEPTH = 24;
 /** colours a slicer's paint can hold (OrcaSlicer reads 16 filaments) */
 export const MAX_COLOURS = 16;
+/** colours the paint can hold at most: a mixing printer's 5 spools and 64 mixes (mixing/) */
+export const MAX_PAINT = MAX_SLOTS;
 
 /** The colours the paint is in (colour n is filament n + 1) and their names ('' for one named from its colour). */
 export interface Palette { colours: RGB[]; names: string[] }
@@ -143,7 +146,7 @@ function changeBytes(c: Change | null): number {
 
 /** What the paint-info line shows, kept up to date a triangle at a time. */
 interface Stats { areas: Float64Array; leaves: number; painted: number }
-const STAT_STATES = 64;
+const STAT_STATES = MAX_SLOTS + 3;
 
 /**
  * A change made to the paint, as `PaintModel.observe` hears of it (a recipe
@@ -1022,7 +1025,7 @@ export class PaintModel {
   leafCount(): number { return this.stat().leaves; }
 
   /** The area each colour covers, in the mesh's units squared. */
-  colourAreas(colours = MAX_COLOURS): Float64Array {
+  colourAreas(colours = MAX_PAINT): Float64Array {
     const st = this.stat(), out = new Float64Array(colours);
     for (let i = 0; i < Math.min(colours, STAT_STATES); i++) out[i] = Math.max(0, st.areas[i]);
     return out;

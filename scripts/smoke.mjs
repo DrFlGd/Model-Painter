@@ -16,7 +16,8 @@
 // is posed on the Pose tab (an animation's frame, a bone turned, its paint
 // kept), and a body in a coat with a cape cleaned on the Clean tab. The
 // cube is painted from a photo of itself, and Generate a picture asks a
-// local generator the test answers (smoke-picture.mjs). Run with
+// local generator the test answers (smoke-picture.mjs). The cube is painted
+// in colour mixes and saved for the P3C (smoke-mixing.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -27,6 +28,7 @@ import { join, extname } from 'node:path';
 import { deflateSync, inflateRawSync } from 'node:zlib';
 import { smokeInfra } from './smoke-infra.mjs';
 import { smokePicture } from './smoke-picture.mjs';
+import { smokeMixing } from './smoke-mixing.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -1299,6 +1301,9 @@ await smokeInfra({ page, check, open, out, unzip });
 
 // picture colour: painting from a photo of the model rendered from itself, the camera solved from points, Generate a picture (smoke-picture.mjs)
 await smokePicture({ page, check, open, out });
+
+// colour mixing: Prepare texture choosing colour mixes, recipes loaded from a file, the Bambu mixing 3MF (P3C) and a project keeping them (smoke-mixing.mjs)
+await smokeMixing({ page, check, open, out, unzip });
 
 // printing: My filaments, the palette matched to the catalogue and undone, the shopping list, a palette suggested;
 // the Print tab's colour-change plan, bands by layer, checks and heatmap; turning by any angle, mirroring, least support

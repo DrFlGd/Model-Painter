@@ -18,6 +18,7 @@ import type { CutOutput, FinishOutput, Request } from './texture-jobs.ts';
 import { browserDecoder } from './decode.ts';
 import { paintFromPhotos, photoLayers, suggestFromPhotos } from '../core/photo/paint.ts';
 import type { PhotoLayer } from '../core/photo/project.ts';
+import { suggestMixes } from '../core/mixing/palette.ts';
 
 setBrowserDecoder(browserDecoder);
 
@@ -70,6 +71,10 @@ self.onmessage = async (e: MessageEvent<Request>) => {
       case 'suggest':
         if (!input) throw new Error('no model');
         post({ id: r.id, result: suggestPalette(input, r.settings, progress) });
+        break;
+      case 'mix-suggest':
+        if (!input) throw new Error('no model');
+        post({ id: r.id, result: suggestMixes(input, r.settings, r.recipes, r.options, progress) });
         break;
       case 'reduce': {
         if (!input) throw new Error('no model');
