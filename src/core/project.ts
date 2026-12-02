@@ -1,0 +1,469 @@
+// A Model Painter project (.mpaint): everything about the work open in the
+// app, so it can be closed and opened again as it was. It is a zip of plain
+// parts:
+//
+//   project.json        what the page keeps (see `ProjectFile`), with a version
+//   thumbnail.png       the view when it was saved
+//   original/…          the model as it was imported, and its paint
+//   finished/…          the watertight model made from it, and its paint (when made)
+//   pieces/<n>/…        the pieces it was cut into (when cut)
+//   textures/<n>-name   each texture file as it came, once however many models use it
+//   images/<name>.rgba  pictures the page keeps (the picture stamp as chosen)
+//
+// A model is its arrays as they are in memory, little-endian, one file each
+// (positions.f32, triangles.u32, uvs.f32, colours.u8, materials.u16,
+// groups.u32), so reading one back is a copy, not a parse. Its paint is a
+// byte per triangle (paint.u8) and the slicer codes of the triangles painted
+// in part (codes.bin, below): a model painted from its textures has millions
+// of those, so they are packed four bits a digit and written a piece at a
+// time, never as one string. Pure.
+
+import type { ImportedModel, ModelMaterial } from './model.ts';
+import type { FinishedModel } from './finish-map.ts';
+import type { CutFace, Joint, JointReport } from './cut.ts';
+import type { RGB } from './colour.ts';
+import { ZipWriter } from './zip-write.ts';
+import { unzip } from './zip-read.ts';
+
+export const PROJECT_FORMAT = 'model-painter-project';
+/** this format's version: a file of a later one is refused rather than half read */
+export const PROJECT_VERSION = 1;
+export const PROJECT_EXTENSION = '.mpaint';
+
+export type Use = 'texture' | 'colour' | 'vertex' | 'none';
+
+/** Paint on a model: each triangle's colour, and the slicer code (state = colour + 1) of those painted in part. */
+export interface ProjectPaint { faceMaterial: Uint8Array; codes: Map<number, string> }
+
+/** The original model or the watertight one, with everything the app keeps of it. */
+export interface ProjectModel {
+  /** the model; its mesh's positions are its vertices before `turn` and `scale` (as they came, for the original) */
+  model: ImportedModel;
+  /** 3 × 3, row-major: the quarter turns made */
+  turn: number[];
+  /** millimetres per unit of the file */
+  scale: number;
+  /** what each material is painted from */
+  use: Use[];
+  paint: ProjectPaint | null;
+  palette: RGB[];
+  /** shown in its textures or its paint */
+  look: 'original' | 'painted';
+}
+
+/** One piece of the model as cut. */
+export interface ProjectPiece {
+  name: string;
+  kind: 'piece' | 'dowel';
+  model: FinishedModel;
+  faces: CutFace[];
+  axis?: [number, number, number];
+  volume: number;
+}
+
+export interface ProjectCutPlane { normal: [number, number, number]; point: [number, number, number]; joint: Joint }
+
+/** The Cut tab: its planes, and the pieces when it was cut. */
+export interface ProjectCut {
+  cuts: ProjectCutPlane[];
+  selected: number;
+  showing: 'model' | 'pieces' | 'painted';
+  result: {
+    pieces: ProjectPiece[];
+    notes: string[];
+    joints: JointReport[];
+    volume: number;
+    /** the planes and joints it was cut with, as the tab compares them */
+    request: string;
+    painted: boolean;
+    watertight: boolean;
+    /** cut from the model before a change to its shape, or to its paint */
+    stale: { shape: boolean; paint: boolean };
+  } | null;
+}
+
+/** An RGBA picture. */
+export interface ProjectImage { width: number; height: number; data: Uint8Array | Uint8ClampedArray }
+
+export interface Project {
+  version: number;
+  name: string;
+  /** when it was saved, ms since 1970 */
+  saved: number;
+  /** the app that saved it */
+  app: string;
+  original: ProjectModel;
+  finished: ProjectModel | null;
+  shown: 'original' | 'finished';
+  cut: ProjectCut | null;
+  /** the rest of what the page keeps, as JSON: the tool settings, the texture plan, what finishing did, the stamp… */
+  page: Record<string, unknown>;
+  images: Record<string, ProjectImage>;
+  /** a PNG */
+  thumbnail: Uint8Array | null;
+}
+
+// ---------- project.json ----------
+
+interface ArrayNames { uvs: boolean; colours: boolean }
+interface MaterialEntry { name: string; colour?: RGB; tint?: RGB; note?: string; texture?: { name: string; path: string; file: string | null } }
+interface ModelEntry {
+  name: string; format: string; units: ImportedModel['units']; notes: string[];
+  materials: MaterialEntry[];
+  triangles: number; vertices: number; arrays: ArrayNames;
+  turn: number[]; scale: number; use: Use[]; palette: RGB[]; look: ProjectModel['look'];
+  paint: boolean;
+}
+interface PieceEntry { name: string; kind: ProjectPiece['kind']; faces: CutFace[]; axis?: [number, number, number]; volume: number; nearest: number; triangles: number; vertices: number; arrays: ArrayNames; paint: boolean }
+
+/** What project.json holds. */
+export interface ProjectFile {
+  format: typeof PROJECT_FORMAT;
+  version: number;
+  app: string;
+  name: string;
+  saved: number;
+  shown: Project['shown'];
+  models: { original: ModelEntry; finished: ModelEntry | null };
+  cut: (Omit<ProjectCut, 'result'> & { result: (Omit<NonNullable<ProjectCut['result']>, 'pieces'> & { pieces: PieceEntry[] }) | null }) | null;
+  images: Record<string, { width: number; height: number }>;
+  page: Record<string, unknown>;
+}
+
+// ---------- typed arrays ----------
+
+const LITTLE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+const CHUNK = 1 << 20;
+
+/** A typed array's bytes, a megabyte at a time. */
+function* bytesOf(a: ArrayBufferView): Generator<Uint8Array> {
+  if (!LITTLE) throw new Error('projects are written little-endian, and this machine is not');
+  const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  for (let i = 0; i < b.length; i += CHUNK) yield b.subarray(i, Math.min(b.length, i + CHUNK));
+}
+
+type ArrayKind = Float32Array | Uint32Array | Uint16Array | Uint8Array;
+function arrayFrom<T extends ArrayKind>(bytes: Uint8Array | undefined, Ctor: { new (b: ArrayBuffer, o: number, n: number): T; BYTES_PER_ELEMENT: number }, length: number, what: string): T {
+  if (!bytes) throw new Error(`the project has no ${what}`);
+  const size = Ctor.BYTES_PER_ELEMENT;
+  if (bytes.length !== length * size) throw new Error(`the project's ${what} is ${bytes.length} bytes, not ${length * size}`);
+  // a copy of its own, aligned, so it does not keep the whole file alive
+  const own = bytes.slice();
+  return new Ctor(own.buffer, 0, length);
+}
+
+// ---------- paint codes ----------
+
+const MAGIC = 0x3143504d; // 'MPC1'
+const HEX = '0123456789ABCDEF';
+/** a byte of text → the digit it is (0–15), or −1 when it is not an upper-case hex digit */
+const NIBBLE = (() => { const t = new Int8Array(256).fill(-1); for (let i = 0; i < 16; i++) t[HEX.charCodeAt(i)] = i; return t; })();
+const HEXC = Uint8Array.from(HEX, (c) => c.charCodeAt(0));
+
+/** A growing buffer handed out in pieces. */
+class Sink {
+  buf = new Uint8Array(1 << 16);
+  n = 0;
+  /** Makes room for `k` more bytes: the bytes so far when they must go out first. */
+  room(k: number): Uint8Array | null {
+    if (this.n + k <= this.buf.length) return null;
+    const out = this.buf.slice(0, this.n);
+    if (k > this.buf.length) this.buf = new Uint8Array(k);
+    this.n = 0;
+    return out;
+  }
+  varint(v: number) { while (v >= 0x80) { this.buf[this.n++] = (v & 0x7f) | 0x80; v = Math.floor(v / 128); } this.buf[this.n++] = v; }
+}
+
+/**
+ * The codes of the triangles painted in part, packed: 'MPC1', how many (u32),
+ * then for each, by triangle: the triangle (varint, after the last one), the
+ * code's length × 2 (varint) and its digits, two to a byte, the first in the
+ * high half. A code that is not upper-case hex (no slicer writes one, but a
+ * file could hold one) has its length × 2 + 1, then its UTF-8 length
+ * (varint) and bytes. Made a piece at a time.
+ */
+export function* encodeCodes(codes: Map<number, string>): Generator<Uint8Array> {
+  const faces = Int32Array.from(codes.keys()).sort();
+  const head = new Uint8Array(8);
+  const dv = new DataView(head.buffer);
+  dv.setUint32(0, MAGIC, true);
+  dv.setUint32(4, faces.length, true);
+  yield head;
+  const s = new Sink();
+  const text = new TextEncoder();
+  let scratch = new Uint8Array(1024);
+  let last = -1;
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i], code = codes.get(f)!;
+    if (scratch.length < code.length * 3) scratch = new Uint8Array(code.length * 6);
+    const written = text.encodeInto(code, scratch).written;
+    let hex = written === code.length;
+    for (let k = 0; k < written && hex; k++) hex = NIBBLE[scratch[k]] >= 0;
+    const full = s.room(20 + (hex ? (written + 1) >> 1 : written));
+    if (full?.length) yield full;
+    s.varint(f - last - 1);
+    last = f;
+    if (hex) {
+      s.varint(code.length * 2);
+      const buf = s.buf;
+      let at = s.n;
+      const even = written & ~1;
+      for (let k = 0; k < even; k += 2) buf[at++] = (NIBBLE[scratch[k]] << 4) | NIBBLE[scratch[k + 1]];
+      if (written & 1) buf[at++] = NIBBLE[scratch[written - 1]] << 4;
+      s.n = at;
+    } else {
+      s.varint(code.length * 2 + 1);
+      s.varint(written);
+      s.buf.set(scratch.subarray(0, written), s.n);
+      s.n += written;
+    }
+  }
+  if (s.n) yield s.buf.slice(0, s.n);
+}
+
+/** The codes `encodeCodes` packed. */
+export function decodeCodes(bytes: Uint8Array): Map<number, string> {
+  const out = new Map<number, string>();
+  if (bytes.length < 8) throw new Error('the paint codes are cut short');
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (dv.getUint32(0, true) !== MAGIC) throw new Error('the paint codes are not in a form this app reads');
+  const count = dv.getUint32(4, true);
+  let p = 8;
+  const varint = () => {
+    let v = 0, mul = 1, b: number;
+    do {
+      if (p >= bytes.length) throw new Error('the paint codes are cut short');
+      b = bytes[p++];
+      v += (b & 0x7f) * mul;
+      mul *= 128;
+    } while (b & 0x80);
+    return v;
+  };
+  const utf8 = new TextDecoder();
+  // the digits of many codes are written out together and made text at once, each code a slice of that
+  let chars = new Uint8Array(1 << 16);
+  let used = 0;
+  const batch: number[] = []; // face, start, end, …
+  const flush = () => {
+    if (!batch.length) return;
+    const all = utf8.decode(chars.subarray(0, used));
+    for (let k = 0; k < batch.length; k += 3) out.set(batch[k], all.slice(batch[k + 1], batch[k + 2]));
+    batch.length = 0;
+    used = 0;
+  };
+  let face = -1;
+  for (let i = 0; i < count; i++) {
+    face += varint() + 1;
+    const len2 = varint();
+    const len = Math.floor(len2 / 2);
+    if (len2 % 2) {
+      const n = varint();
+      if (p + n > bytes.length) throw new Error('the paint codes are cut short');
+      flush();
+      out.set(face, utf8.decode(bytes.subarray(p, p + n)));
+      p += n;
+      continue;
+    }
+    const body = (len + 1) >> 1;
+    if (p + body > bytes.length) throw new Error('the paint codes are cut short');
+    if (used + len > chars.length) { flush(); if (len > chars.length) chars = new Uint8Array(len); }
+    for (let k = 0; k < len; k++) {
+      const b = bytes[p + (k >> 1)];
+      chars[used + k] = HEXC[k & 1 ? b & 15 : b >> 4];
+    }
+    batch.push(face, used, used + len);
+    used += len;
+    p += body;
+  }
+  flush();
+  return out;
+}
+
+// ---------- writing ----------
+
+const enc = new TextEncoder();
+const STORED = /\.(png|jpe?g|webp|gif)$/i;
+
+/** A name safe as a file name in the zip. */
+const plainName = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+/, '').slice(0, 80) || 'file';
+
+/** The project as zip pieces, to save or join. */
+export async function writeProject(p: Project): Promise<Uint8Array[]> {
+  const zip = new ZipWriter();
+  const textures = new Map<Uint8Array, string>();
+  let textureCount = 0;
+
+  async function addArrays(prefix: string, mesh: { positions: Float32Array; triangles: Uint32Array }, rest: { uvs: Float32Array | null; vertexColours: Uint8Array | null; faceMaterial: Uint16Array; faceGroup: Uint32Array }): Promise<ArrayNames> {
+    await zip.add(`${prefix}/positions.f32`, bytesOf(mesh.positions));
+    await zip.add(`${prefix}/triangles.u32`, bytesOf(mesh.triangles));
+    await zip.add(`${prefix}/materials.u16`, bytesOf(rest.faceMaterial));
+    await zip.add(`${prefix}/groups.u32`, bytesOf(rest.faceGroup));
+    if (rest.uvs) await zip.add(`${prefix}/uvs.f32`, bytesOf(rest.uvs));
+    if (rest.vertexColours) await zip.add(`${prefix}/colours.u8`, bytesOf(rest.vertexColours));
+    return { uvs: !!rest.uvs, colours: !!rest.vertexColours };
+  }
+  async function addPaint(prefix: string, faceMaterial: Uint8Array, codes: Map<number, string>) {
+    await zip.add(`${prefix}/paint.u8`, bytesOf(faceMaterial));
+    await zip.add(`${prefix}/codes.bin`, encodeCodes(codes));
+  }
+  async function addMaterial(m: ModelMaterial): Promise<MaterialEntry> {
+    const e: MaterialEntry = { name: m.name };
+    if (m.colour) e.colour = [...m.colour] as RGB;
+    if (m.tint) e.tint = [...m.tint] as RGB;
+    if (m.note) e.note = m.note;
+    if (m.texture) {
+      let file: string | null = null;
+      const b = m.texture.bytes;
+      if (b) {
+        file = textures.get(b) ?? null;
+        if (!file) {
+          file = `textures/${textureCount++}-${plainName(m.texture.name.split(/[\\/]/).pop() ?? 'texture')}`;
+          textures.set(b, file);
+          await zip.add(file, [b], STORED.test(file));
+        }
+      }
+      e.texture = { name: m.texture.name, path: m.texture.path, file };
+    }
+    return e;
+  }
+  async function addModel(prefix: string, pm: ProjectModel): Promise<ModelEntry> {
+    const m = pm.model;
+    const n = m.mesh.triangles.length / 3;
+    if (pm.paint && pm.paint.faceMaterial.length !== n) throw new Error(`the paint has ${pm.paint.faceMaterial.length} triangles, the model ${n}`);
+    const arrays = await addArrays(prefix, m.mesh, m);
+    if (pm.paint) await addPaint(prefix, pm.paint.faceMaterial, pm.paint.codes);
+    const materials: MaterialEntry[] = [];
+    for (const mat of m.materials) materials.push(await addMaterial(mat));
+    return {
+      name: m.name, format: m.format, units: m.units, notes: m.notes, materials,
+      triangles: n, vertices: m.mesh.positions.length / 3, arrays,
+      turn: pm.turn.slice(), scale: pm.scale, use: pm.use.slice(), palette: pm.palette.map((c) => [...c] as RGB), look: pm.look,
+      paint: !!pm.paint,
+    };
+  }
+
+  const original = await addModel('original', p.original);
+  const finished = p.finished ? await addModel('finished', p.finished) : null;
+  let cut: ProjectFile['cut'] = null;
+  if (p.cut) {
+    const { result, ...rest } = p.cut;
+    cut = { ...rest, result: null };
+    if (result) {
+      const pieces: PieceEntry[] = [];
+      for (const [i, piece] of result.pieces.entries()) {
+        const m = piece.model;
+        const arrays = await addArrays(`pieces/${i}`, m.mesh, m);
+        if (m.paint) await addPaint(`pieces/${i}`, m.paint.colour, m.paint.codes);
+        pieces.push({
+          name: piece.name, kind: piece.kind, faces: piece.faces, axis: piece.axis, volume: piece.volume, nearest: m.nearest,
+          triangles: m.mesh.triangles.length / 3, vertices: m.mesh.positions.length / 3, arrays, paint: !!m.paint,
+        });
+      }
+      const { pieces: _pieces, ...info } = result;
+      cut.result = { ...info, pieces };
+    }
+  }
+  const images: ProjectFile['images'] = {};
+  for (const [name, img] of Object.entries(p.images)) {
+    const file = plainName(name);
+    images[file] = { width: img.width, height: img.height };
+    await zip.add(`images/${file}.rgba`, bytesOf(img.data));
+  }
+  if (p.thumbnail) await zip.add('thumbnail.png', [p.thumbnail], true);
+  const head: ProjectFile = {
+    format: PROJECT_FORMAT, version: PROJECT_VERSION, app: p.app, name: p.name, saved: p.saved, shown: p.finished ? p.shown : 'original',
+    models: { original, finished }, cut, images, page: p.page,
+  };
+  await zip.add('project.json', [enc.encode(JSON.stringify(head))]);
+  return zip.finish();
+}
+
+// ---------- reading ----------
+
+/** Whether a file is a project, by its name. */
+export function isProjectName(name: string): boolean {
+  return name.toLowerCase().endsWith(PROJECT_EXTENSION);
+}
+
+/** A project from its file. */
+export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Project> {
+  let files: Map<string, Uint8Array>;
+  try { files = await unzip(data); } catch { throw new Error('it is not a Model Painter project (not a zip)'); }
+  const json = files.get('project.json');
+  if (!json) throw new Error('it is not a Model Painter project (no project.json in it)');
+  const head = JSON.parse(new TextDecoder().decode(json)) as ProjectFile;
+  if (head.format !== PROJECT_FORMAT) throw new Error('it is not a Model Painter project');
+  if (!(head.version >= 1)) throw new Error('its version is missing');
+  if (head.version > PROJECT_VERSION) throw new Error(`it was saved by a newer Model Painter (project version ${head.version}; this one reads up to ${PROJECT_VERSION})`);
+
+  const read = (path: string) => files.get(path);
+  function arrays(prefix: string, e: { triangles: number; vertices: number; arrays: ArrayNames }) {
+    const n = e.triangles;
+    return {
+      mesh: { positions: arrayFrom(read(`${prefix}/positions.f32`), Float32Array, e.vertices * 3, `${prefix} positions`), triangles: arrayFrom(read(`${prefix}/triangles.u32`), Uint32Array, n * 3, `${prefix} triangles`) },
+      faceMaterial: arrayFrom(read(`${prefix}/materials.u16`), Uint16Array, n, `${prefix} materials`),
+      faceGroup: arrayFrom(read(`${prefix}/groups.u32`), Uint32Array, n, `${prefix} parts`),
+      uvs: e.arrays.uvs ? arrayFrom(read(`${prefix}/uvs.f32`), Float32Array, n * 6, `${prefix} UVs`) : null,
+      vertexColours: e.arrays.colours ? arrayFrom(read(`${prefix}/colours.u8`), Uint8Array, n * 9, `${prefix} vertex colours`) : null,
+    };
+  }
+  function paint(prefix: string, n: number): ProjectPaint {
+    const codes = read(`${prefix}/codes.bin`);
+    if (!codes) throw new Error(`the project has no ${prefix} paint codes`);
+    return { faceMaterial: arrayFrom(read(`${prefix}/paint.u8`), Uint8Array, n, `${prefix} paint`), codes: decodeCodes(codes) };
+  }
+  const textures = new Map<string, Uint8Array>();
+  function material(e: MaterialEntry): ModelMaterial {
+    const m: ModelMaterial = { name: e.name };
+    if (e.colour) m.colour = e.colour;
+    if (e.tint) m.tint = e.tint;
+    if (e.note) m.note = e.note;
+    if (e.texture) {
+      let bytes: Uint8Array | null = null;
+      if (e.texture.file) {
+        bytes = textures.get(e.texture.file) ?? read(e.texture.file) ?? null;
+        if (bytes) textures.set(e.texture.file, bytes);
+      }
+      m.texture = { name: e.texture.name, path: e.texture.path, bytes };
+    }
+    return m;
+  }
+  function model(prefix: string, e: ModelEntry): ProjectModel {
+    const a = arrays(prefix, e);
+    const imported: ImportedModel = {
+      name: e.name, format: e.format, units: e.units, notes: e.notes ?? [], materials: e.materials.map(material),
+      mesh: a.mesh, uvs: a.uvs, vertexColours: a.vertexColours, faceMaterial: a.faceMaterial, faceGroup: a.faceGroup,
+    };
+    return { model: imported, turn: e.turn, scale: e.scale, use: e.use, palette: e.palette, look: e.look, paint: e.paint ? paint(prefix, e.triangles) : null };
+  }
+
+  const original = model('original', head.models.original);
+  const finished = head.models.finished ? model('finished', head.models.finished) : null;
+  let cut: ProjectCut | null = null;
+  if (head.cut) {
+    const { result, ...rest } = head.cut;
+    cut = { ...rest, result: null };
+    if (result) {
+      const pieces = result.pieces.map((e, i): ProjectPiece => {
+        const a = arrays(`pieces/${i}`, e);
+        const p = e.paint ? paint(`pieces/${i}`, e.triangles) : null;
+        return {
+          name: e.name, kind: e.kind, faces: e.faces, axis: e.axis, volume: e.volume,
+          model: { ...a, paint: p ? { colour: p.faceMaterial, codes: p.codes } : null, nearest: e.nearest ?? 0 },
+        };
+      });
+      cut.result = { ...result, pieces };
+    }
+  }
+  const images: Project['images'] = {};
+  for (const [name, img] of Object.entries(head.images ?? {})) {
+    const data = read(`images/${name}.rgba`);
+    if (data && data.length === img.width * img.height * 4) images[name] = { width: img.width, height: img.height, data: data.slice() };
+  }
+  return {
+    version: head.version, name: head.name, saved: head.saved, app: head.app,
+    original, finished, shown: finished ? head.shown : 'original', cut, page: head.page ?? {}, images,
+    thumbnail: read('thumbnail.png') ?? null,
+  };
+}
