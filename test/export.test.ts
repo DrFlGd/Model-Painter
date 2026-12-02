@@ -251,3 +251,12 @@ test('a mixing 3MF: Bambu Studio project, paint renumbered to the filaments with
   const leaves = (m: PaintModel, map = (c: number) => c) => Array.from({ length: m.count }, (_, f) => { const t = m.treeOf(f) ?? { v: CORNERS, material: m.faceMaterial[f] }; const l: string[] = []; forEachLeaf(t, (x) => l.push(`${x.v.join('/')}:${map(x.material)}`)); return l.join(' '); });
   assert.deepEqual(leaves(again), leaves(model, (c) => slot[c] - 1));
 });
+
+test('a mixing 3MF refuses paint in a colour the palette no longer has, instead of printing it as colour 1', async () => {
+  const model = await paintedCube();
+  model.paintFaces([5, 6], 19); // colour 20, as a 20-mix palette paints it
+  await assert.rejects(
+    mixing3mf({ name: 'cube', mesh: model.mesh, codes: model.paintCodes(), faceMaterial: model.faceMaterial, palette: MIX_PALETTE, names: MIX_NAMES, spools: DEFAULT_SPOOLS, layer: '0.20' }),
+    /Colour 20 is painted on the model but the palette has only 4 colours/,
+  );
+});
