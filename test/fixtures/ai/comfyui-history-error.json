@@ -1,0 +1,19 @@
+{
+  "5c0b4e3a-2f7e-4a54-9d0e-4b1f1c9e7a11": {
+    "prompt": [],
+    "outputs": {},
+    "status": {
+      "status_str": "error",
+      "completed": false,
+      "messages": [
+        [
+          "execution_error",
+          {
+            "node_id": "4",
+            "exception_message": "Value not in list: ckpt_name: missing.safetensors not in []"
+          }
+        ]
+      ]
+    }
+  }
+}
