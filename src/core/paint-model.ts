@@ -29,7 +29,23 @@ export interface StampView {
   project(x: number, y: number, z: number): [number, number];
   /** whether mesh triangle `f` is what shows at that pixel (or one touching it, which is close enough at a pixel) */
   visible(f: number, x: number, y: number): boolean;
+  /**
+   * A point of triangle `f` (its corner weights) → its pixel, when the stamp
+   * is laid out over the surface rather than seen from a point (a stamp
+   * wrapped round the model knows where each triangle's corners fall in it).
+   * Used instead of `project` when given.
+   */
+  projectFace?(f: number, w: ArrayLike<number>): [number, number];
 }
+
+/** A triangle's paint: its colour and, painted in part, its slicer code. */
+export interface FaceState { m: number; code: string | undefined }
+
+/**
+ * More state that a step of undo keeps with the paint (the stamps placed on
+ * it): saved before the step changes it, and put back on undo and redo.
+ */
+export interface UndoState { save(): unknown; load(state: unknown): void }
 
 export interface StampOptions {
   /** stop splitting once a piece is this many pixels across (default 1.5) */
@@ -58,6 +74,8 @@ interface Change {
   faces: Map<number, { m: number; code: string | undefined }>;
   full?: { faceMaterial: Uint8Array; codes: Map<number, string> };
   palette?: Palette;
+  /** the extra state (`PaintModel.extra`) before the step, when it changed it */
+  extra?: { value: unknown };
 }
 
 const stateOf = (m: number) => m + 1;
@@ -84,6 +102,8 @@ export class PaintModel {
   private normals: Float32Array | null = null;
   /** trees decoded for the step under way */
   private open = new Map<number, PaintNode>();
+  /** more state kept in the undo steps that change it (the stamps) */
+  extra: UndoState | null = null;
 
   constructor(mesh: IndexedMesh) {
     this.mesh = mesh;
@@ -144,7 +164,7 @@ export class PaintModel {
   }
 
   private endStep() {
-    if (this.current && (this.current.faces.size || this.current.full || this.current.palette)) {
+    if (this.current && (this.current.faces.size || this.current.full || this.current.palette || this.current.extra)) {
       this.undoStack.push(this.current);
       if (this.undoStack.length > 100) this.undoStack.shift();
       this.redoStack = [];
@@ -159,6 +179,15 @@ export class PaintModel {
   }
 
   private swap(change: Change): Change {
+    const back = this.swapPaint(change);
+    if (change.extra && this.extra) {
+      back.extra = { value: this.extra.save() };
+      this.extra.load(change.extra.value);
+    }
+    return back;
+  }
+
+  private swapPaint(change: Change): Change {
     if (change.full) {
       const back: Change = { faces: new Map(), full: { faceMaterial: Uint8Array.from(this.faceMaterial), codes: this.codes } };
       this.faceMaterial.set(change.full.faceMaterial);
@@ -203,7 +232,14 @@ export class PaintModel {
     return true;
   }
 
-  get canUndo(): boolean { return this.undoStack.length > 0 || !!this.current?.faces.size || !!this.current?.full || !!this.current?.palette; }
+  get canUndo(): boolean { return this.undoStack.length > 0 || !!this.current?.faces.size || !!this.current?.full || !!this.current?.palette || !!this.current?.extra; }
+
+  /** Keeps the extra state as it is now in the step under way (once per step), before a change to it. */
+  rememberExtra(): void {
+    if (!this.extra) return;
+    if (!this.current) this.current = { faces: new Map() };
+    this.current.extra ??= { value: this.extra.save() };
+  }
 
   // ---------- the palette ----------
 
@@ -281,6 +317,27 @@ export class PaintModel {
       if (inside > best) { best = inside; found = state; }
     });
     return found < 0 ? this.faceMaterial[f] : colourOf(found);
+  }
+
+  /** Triangle `f`'s paint as it is now. */
+  faceState(f: number): FaceState { return { m: this.faceMaterial[f], code: this.codes.get(f) }; }
+
+  /**
+   * Puts paint back on triangles as given (as undo would): part of the step
+   * under way. Returns how many changed.
+   */
+  writeFaces(states: Iterable<[number, FaceState]>): number {
+    let n = 0;
+    for (const [f, s] of states) {
+      if (this.faceMaterial[f] === s.m && this.codes.get(f) === s.code) continue;
+      this.remember(f);
+      this.faceMaterial[f] = s.m;
+      if (s.code) this.codes.set(f, s.code); else this.codes.delete(f);
+      this.dirty.add(f);
+      n++;
+    }
+    if (n) this.changed();
+    return n;
   }
 
   // ---------- tools ----------
@@ -387,9 +444,12 @@ export class PaintModel {
     const clampY = (v: number) => Math.max(0, Math.min(H - 1, Math.floor(v)));
     const onImage = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H;
     const A = [0, 0, 0], B = [0, 0, 0], C = [0, 0, 0];
+    const onFace = view.projectFace?.bind(view);
     const visit = (f: number, n: PaintNode, depth: number): boolean => {
       this.point(f, n.v[0], A); this.point(f, n.v[1], B); this.point(f, n.v[2], C);
-      const a = view.project(A[0], A[1], A[2]), b = view.project(B[0], B[1], B[2]), c = view.project(C[0], C[1], C[2]);
+      const a = onFace ? onFace(f, n.v[0]) : view.project(A[0], A[1], A[2]);
+      const b = onFace ? onFace(f, n.v[1]) : view.project(B[0], B[1], B[2]);
+      const c = onFace ? onFace(f, n.v[2]) : view.project(C[0], C[1], C[2]);
       const minx = Math.min(a[0], b[0], c[0]), maxx = Math.max(a[0], b[0], c[0]);
       const miny = Math.min(a[1], b[1], c[1]), maxy = Math.max(a[1], b[1], c[1]);
       if (maxx < lx0 || minx >= lx1 + 1 || maxy < ly0 || miny >= ly1 + 1) return false; // nowhere near the stamp
