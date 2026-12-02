@@ -1,0 +1,16 @@
+/* the Paint tab's extra tools (paint-tools.ts) */
+.pt-more { margin-top: 6px; flex-wrap: wrap; }
+.pt-more button { flex: 1 0 auto; }
+.pt-field { margin-top: 8px; }
+.pt-field .field-label { display: block; margin-bottom: 4px; }
+.pt-brush { margin: 8px 0; }
+.pt-brush > * + * { margin-top: 8px; }
+.pt-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+.pt-chips .chip { font-size: 11px; }
+.pt-protect { margin-top: 10px; }
+.pt-bands { display: grid; gap: 6px; margin: 6px 0; }
+.pt-band { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.pt-band input.pt-from { width: 64px; }
+.pt-band select { flex: 1; min-width: 0; }
+.pt-band button.icon { min-height: 26px; padding: 0 8px; }
+.tool .row + .row, .tool .slider + .row, .tool .row + .slider { margin-top: 8px; }

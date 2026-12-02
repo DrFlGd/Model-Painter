@@ -653,6 +653,22 @@ export class PaintModel {
     return out;
   }
 
+  // ---------- for the tools kept apart from this class (core/paint-ops) ----------
+
+  /** The tree of triangle `f` to change (decoded from its code, or one leaf); hand it back with `editDone`. */
+  editFace(f: number): PaintNode { return this.editTree(f); }
+  /** After changing the tree from `editFace`: kept (merged, encoded, undoable) when `changed`, else dropped. */
+  editDone(f: number, changed: boolean): void { this.settle(f, changed); }
+  /** Colours a whole triangle (undoable). True if that changed it. */
+  paintFace(f: number, material: number): boolean { return this.setFace(f, material); }
+  /** After a tool from outside changed the paint: the viewer catches up. */
+  touched(): void { this.changed(); }
+  /** The triangles the step under way has changed so far (null when it changed all of them). */
+  get stepFaces(): Iterable<number> | null {
+    if (this.current?.full) return null;
+    return this.current ? this.current.faces.keys() : [];
+  }
+
   /** The paint as whole triangles (leaves made real, T-junctions closed): for a split by colour. */
   baked() {
     if (!this.codes.size) {
