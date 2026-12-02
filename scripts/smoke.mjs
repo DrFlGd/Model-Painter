@@ -15,7 +15,9 @@
 // printer's bed, joints placed by hand, a plate, and hollowing. A rigged GLB
 // is posed on the Pose tab (an animation's frame, a bone turned, its paint
 // kept), and a body in a coat with a cape cleaned on the Clean tab. Run with
-// `npm run smoke` (it builds first); it needs Playwright's Chromium.
+// `npm run smoke` (it builds first); it needs Playwright's Chromium. Last, the
+// Relief tab: colours raised and sunk (an inlay saved by Split by colour),
+// undone, knurling, simplifying, the walls measured, and a lithophane.
 
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
@@ -1469,6 +1471,90 @@ await smokeInfra({ page, check, open, out, unzip });
   check(/Hollowed with 3 mm walls/.test(hollowNotes) && /drain hole/.test(hollowNotes) && /Inside/.test(inside), `hollowed: ${hollowNotes} (${vol}; ${inside})`);
   await page.uncheck('#finish-hollow');
   await page.click('#finish-show button[data-show="original"]');
+}
+
+// ---------- the Relief tab: raised and sunk colours, texture, simplify, thickness, a lithophane ----------
+{
+  await open(['cube.obj', 'cube.mtl', 'quarters.png']);
+  await paintAndSave('relief-cube', 4);
+  await page.click('button[data-tab="relief"]');
+  check(await page.isVisible('#relief-need') && /Finish tab/.test(await page.textContent('#relief-need-text')), `the Relief tab asks for the watertight model first: ${await page.textContent('#relief-need-text')}`);
+  await page.click('button[data-tab="finish"]');
+  await page.click('#finish-base button[data-base="none"]');
+  await page.click('#finish-run');
+  await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  await page.click('button[data-tab="relief"]');
+  check(await page.isHidden('#relief-need') && (await page.locator('#relief-colours .relief-colour').count()) >= 4, 'the watertight model shown: a height for each colour');
+  const before = await page.evaluate(() => ({ n: window.modelPainter.loaded.model.mesh.triangles.length / 3, id: window.modelPainter.loaded.id }));
+  // the red sunk 1 mm as an inlay, the green raised 1.5 mm
+  const colours = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')));
+  const red = colours.findIndex((c) => { const [r, g, b] = c.split(',').map(Number); return r > 150 && g < 100 && b < 100; });
+  const green = colours.findIndex((c) => { const [r, g, b] = c.split(',').map(Number); return g > 120 && r < 100 && b < 120; });
+  await page.fill(`#relief-colour-${red}`, '-1');
+  await page.dispatchEvent(`#relief-colour-${red}`, 'change');
+  await page.check(`#relief-inlay-${red}`);
+  await page.fill(`#relief-colour-${green}`, '1.5');
+  await page.dispatchEvent(`#relief-colour-${green}`, 'change');
+  await page.click('#relief-colours-run');
+  await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const previewText = await page.textContent('#relief-preview-text');
+  check(/Raised and sunk colours: [\d,]+ triangles, 1 inlay/.test(previewText), `the colours raised and sunk, previewed: ${previewText}`);
+  await page.screenshot({ path: join(out, 'relief-preview.png') });
+  await page.click('#relief-apply');
+  const after = await page.evaluate(() => {
+    const mp = window.modelPainter, m = mp.loaded.model.mesh;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 2; i < m.positions.length; i += 3) { lo = Math.min(lo, m.positions[i]); hi = Math.max(hi, m.positions[i]); }
+    return { n: m.triangles.length / 3, id: mp.loaded.id, painted: mp.paint ? mp.paint.count : 0, height: hi - lo, history: document.getElementById('relief-history').textContent };
+  });
+  check(after.n > before.n && after.id !== before.id && after.painted === after.n && Math.abs(after.height - 41.5) < 0.05 && /Raised and sunk colours/.test(after.history), `applied in place of the watertight model, painted, 1.5 mm taller: ${JSON.stringify(after)}`);
+  // Split by colour has the inlay as a part of its own
+  const [split] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#export-split')]);
+  await split.saveAs(join(out, 'relief-split.3mf'));
+  const splitXml = unzip(readFileSync(join(out, 'relief-split.3mf'))).get('3D/3dmodel.model').toString();
+  check(/Inlay 1/.test(splitXml), `Split by colour saves the inlay: ${(splitXml.match(/name="[^"]*"/g) ?? []).join(' ')}`);
+  // undone: the watertight model as it was
+  await page.click('button[data-tab="relief"]');
+  await page.click('#relief-undo');
+  check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n, 'Undo puts the watertight model back');
+  // knurling all over, simplified
+  await page.selectOption('#relief-pattern', 'knurl');
+  await page.fill('#relief-scale', '4');
+  await page.fill('#relief-depth', '0.6');
+  await page.fill('#relief-vertices', '60');
+  await page.fill('#relief-texture-simplify', '40');
+  await page.click('#relief-texture-run');
+  await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout: 180000 });
+  const knurl = await page.textContent('#relief-preview-text');
+  check(/Texture relief: knurling, 4 mm, 0\.6 mm deep: [\d,]+ triangles/.test(knurl), `knurling previewed: ${knurl}`);
+  await page.screenshot({ path: join(out, 'relief-knurl.png') });
+  await page.click('#relief-apply');
+  const knurled = await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
+  check(knurled > before.n && knurled <= 40000, `knurled and simplified: ${knurled} triangles`);
+  // simplified further, then the walls measured
+  await page.fill('#relief-simplify-to', '10');
+  await page.click('#relief-simplify-run');
+  await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  check(/Simplified to [\d,]+ triangles/.test(await page.textContent('#relief-preview-text')), `simplified: ${await page.textContent('#relief-preview-text')}`);
+  await page.click('#relief-discard');
+  await page.click('#relief-thickness-run');
+  await page.waitForFunction(() => /thinnest/.test(document.getElementById('relief-thickness-info').textContent) || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const thick = await page.textContent('#relief-thickness-info');
+  const least = Number(/thinnest is ([\d.]+) mm/.exec(thick)?.[1]);
+  check(least > 30 && least < 45, `the walls measured: ${thick}`);
+  await page.click('#relief-thickness-run');
+  await page.click('#relief-restart');
+  check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n && (await page.locator('#relief-history li').count()) === 0, 'Back to the watertight model undoes every step');
+  // a lithophane of the quarters, opened as a model of its own
+  await page.setInputFiles('#relief-litho-file', join(out, 'quarters.png'));
+  await page.fill('#relief-litho-width', '40');
+  await page.fill('#relief-litho-step', '0.5');
+  await page.check('#relief-litho-colour');
+  await page.click('#relief-litho-run');
+  await page.waitForFunction(() => /lithophane/.test(document.getElementById('model-info').textContent) || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const litho = await page.textContent('#model-info');
+  check(/quarters lithophane, lithophane: [\d,]+ triangles, 2 materials, 1 of 1 texture found/.test(litho), `a lithophane opens as a model: ${litho}`);
+  check(/46\.0 × 46\.0 × 3\.0/.test(await page.textContent('#size-info')), `at its size: ${await page.textContent('#size-info')}`);
 }
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);

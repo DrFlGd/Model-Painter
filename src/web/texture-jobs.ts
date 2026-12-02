@@ -9,6 +9,26 @@ import type { FinishedModel } from '../core/finish-map.ts';
 import type { CutFace, CutPlane, CutSection, CutSettings, JointReport } from '../core/cut.ts';
 import type { SplitOptions, SplitResult } from '../core/split-colours.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
+import type { FinishSource } from '../core/finish-map.ts';
+import type { BakedRelief, ColourReliefModel, ReliefClass } from '../core/relief/colour-relief.ts';
+import type { DisplaceSettings, Displaced } from '../core/relief/displace.ts';
+import type { TextureSettings as PatternSettings, TextureRelief } from '../core/relief/texture-relief.ts';
+import type { Lithophane, LithophaneSettings } from '../core/relief/lithophane.ts';
+import type { Grid } from '../core/relief/maps.ts';
+
+/** A material's relief map as the file holds it, read in the worker (docs/INTERCHANGE.md §4.2–4.4). */
+export interface MapBytes {
+  material: number;
+  kind: 'normal' | 'height' | 'detailNormal';
+  name: string;
+  bytes: Uint8Array;
+  repeat?: [number, number];
+  offset?: [number, number];
+  scale?: number;
+  midLevel?: number;
+  depth?: number;
+  strength?: number;
+}
 
 /** The model made watertight: the model to show, and what finishing did. */
 export interface FinishOutput {
@@ -53,6 +73,12 @@ export type Request = { id: number } & (
   | { op: 'cut'; key: string; groups: Uint32Array; solid: boolean; sheet: number; settings: CutSettings; paint: FinishPaint | null; baseMaterial: number }
   | { op: 'split'; mesh: IndexedMesh; faceMaterial: Uint8Array; count: number; options: SplitOptions }
   | { op: 'section'; key: string; groups: Uint32Array; solid: boolean; sheet: number; plane: CutPlane; wall: number }
+  | { op: 'relief-colours'; source: FinishSource; baked: BakedRelief; classes: ReliefClass[]; clearance: number; straighten: number }
+  | { op: 'relief-displace'; source: FinishSource; maps: MapBytes[]; settings: Partial<DisplaceSettings> }
+  | { op: 'relief-texture'; source: FinishSource; pattern: Grid; area: Uint8Array | null; settings: Partial<PatternSettings> }
+  | { op: 'relief-simplify'; source: FinishSource; target: number }
+  | { op: 'relief-thickness'; mesh: IndexedMesh }
+  | { op: 'relief-lithophane'; picture: Picture; settings: Partial<LithophaneSettings> }
 );
 
 type Waiting = { resolve: (v: never) => void; reject: (e: Error) => void; progress?: Progress };
@@ -161,6 +187,37 @@ export class TextureJobs {
   async section(key: string, groups: Uint32Array, solid: boolean, sheet: number, plane: CutPlane, wall: number, progress?: Progress): Promise<CutSection> {
     await this.ready();
     return this.ask({ op: 'section', key, groups, solid, sheet, plane, wall }, progress);
+  }
+
+  // ---------- the Relief tab (core/relief/*): each request carries the model it works on ----------
+
+  /** The colours' (and stamps') heights made real: raised and sunk, inlays cut for the pockets. */
+  reliefColours(source: FinishSource, baked: BakedRelief, classes: ReliefClass[], clearance: number, straighten: number, progress?: Progress): Promise<ColourReliefModel> {
+    return this.ask({ op: 'relief-colours', source, baked, classes, clearance, straighten }, progress);
+  }
+
+  /** Mesh and Displace by the model's own maps. */
+  displace(source: FinishSource, maps: MapBytes[], settings: Partial<DisplaceSettings>, progress?: Progress): Promise<Displaced> {
+    return this.ask({ op: 'relief-displace', source, maps, settings }, progress);
+  }
+
+  /** A pattern made real over the model, or where `area` (per triangle) is 1. */
+  textureRelief(source: FinishSource, pattern: Grid, area: Uint8Array | null, settings: Partial<PatternSettings>, progress?: Progress): Promise<TextureRelief> {
+    return this.ask({ op: 'relief-texture', source, pattern, area, settings }, progress);
+  }
+
+  /** The model simplified to `target` triangles, its paint borders, UV seams and sharp edges kept. */
+  simplify(source: FinishSource, target: number, progress?: Progress): Promise<FinishedModel> {
+    return this.ask({ op: 'relief-simplify', source, target }, progress);
+  }
+
+  /** The wall thickness behind every vertex, mm. */
+  thickness(mesh: IndexedMesh, progress?: Progress): Promise<Float64Array> {
+    return this.ask({ op: 'relief-thickness', mesh: { positions: mesh.positions, triangles: mesh.triangles } }, progress);
+  }
+
+  lithophane(picture: Picture, settings: Partial<LithophaneSettings>, progress?: Progress): Promise<Lithophane> {
+    return this.ask({ op: 'relief-lithophane', picture, settings }, progress);
   }
 
   /** Stops whatever the worker is doing. */

@@ -89,11 +89,18 @@ export function renderStampsPanel(root: HTMLElement, tool: StampTool, host: Pane
       h('div', { class: 'field' }, h('span', null, 'Angle'), numberBox('stamp-edit-angle', r.angle, 5, -180, 180, '°', (v) => change({ ...r, angle: v }, `${r.name} turned to ${v}°`))),
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Laid on by' },
         ...(['projection', 'wrap'] as const).map((m) => h('button', { type: 'button', class: r.mode === m ? 'active' : '', 'data-mode': m, onclick: () => { if (r.mode !== m) change({ ...r, mode: m, ...(m === 'projection' && !r.look ? { look: [0, 0, -1] as [number, number, number] } : {}) }, `${r.name} ${m === 'wrap' ? 'wrapped' : 'projected'}`); } }, m === 'wrap' ? 'Wrap' : 'Projection'))),
-      ...r.layers.map((l, k) => h('div', { class: 'field' }, h('span', null, r.layers.length > 1 ? `Layer ${k + 1}` : 'Colour'),
-        colourSelect(palette, l.colour, `Colour of layer ${k + 1}`, (v) => change({ ...r, layers: r.layers.map((x, j) => (j === k ? { ...x, colour: v } : x)) }, `${r.name} recoloured`)))),
+      ...r.layers.flatMap((l, k) => [h('div', { class: 'field' }, h('span', null, r.layers.length > 1 ? `Layer ${k + 1}` : 'Colour'),
+        colourSelect(palette, l.colour, `Colour of layer ${k + 1}`, (v) => change({ ...r, layers: r.layers.map((x, j) => (j === k ? { ...x, colour: v } : x)) }, `${r.name} recoloured`))),
+        // raised (+) or sunk (−) when the Relief tab makes the relief
+        h('div', { class: 'field' }, h('span', { title: 'Raised (+) or sunk (−) by Make relief on the Relief tab; 0 takes its colour\'s height' }, r.layers.length > 1 ? `Layer ${k + 1} relief` : 'Relief'),
+          numberBox(`stamp-edit-relief-${k}`, r.relief?.[k] ?? 0, 0.1, -10, 10, 'mm', (v) => change({ ...r, relief: r.layers.map((_, j) => (j === k ? v : r.relief?.[j] ?? 0)) }, `${r.name}: ${r.layers.length > 1 ? `layer ${k + 1}` : 'relief'} ${v > 0 ? `raised ${v} mm` : v < 0 ? `sunk ${-v} mm` : 'flush'}`)))]),
       h('div', { class: 'field' }, h('span', null, 'Border'), numberBox('stamp-edit-border', r.border?.width ?? 0, 0.5, 0, 30, 'mm', async (v) => change(await withBorder(r, v, r.border?.round ?? 1, r.border?.colour ?? 0), v > 0 ? `${r.name} with a ${v} mm border` : `${r.name} without a border`))),
       r.border ? h('div', { class: 'field' }, h('span', null, 'Rounding'), numberBox('stamp-edit-round', r.border.round, 0.5, 0, 30, 'mm', async (v) => change(await withBorder(r, r.border!.width, v, r.border!.colour), `${r.name}'s border rounded ${v} mm`))) : null,
       r.border ? h('div', { class: 'field' }, h('span', null, 'Border colour'), colourSelect(palette, r.border.colour, 'Border colour', (v) => change({ ...r, border: { ...r.border!, colour: v } }, `${r.name}'s border recoloured`))) : null,
+      r.border ? h('div', { class: 'field' }, h('span', { title: 'The border raised (+) or sunk (−) as a patch by Make relief on the Relief tab' }, 'Border relief'),
+        numberBox('stamp-edit-border-relief', r.border.relief ?? 0, 0.1, -10, 10, 'mm', (v) => change({ ...r, border: { ...r.border!, relief: v } }, `${r.name}'s border ${v > 0 ? `raised ${v} mm` : v < 0 ? `sunk ${-v} mm` : 'flush'}`))) : null,
+      r.border ? h('label', { class: 'check', title: 'Its top (or floor) one flat plane square to the stamp, rather than following the surface' },
+        h('input', { type: 'checkbox', id: 'stamp-edit-border-flat', checked: !!r.border.flat, onchange: (e: Event) => change({ ...r, border: { ...r.border!, flat: (e.target as HTMLInputElement).checked || undefined } }, `${r.name}'s border ${(e.target as HTMLInputElement).checked ? 'laid flat' : 'following the surface'}`) }), ' Border relief flat') : null,
     );
     parts.push(edits);
   }
