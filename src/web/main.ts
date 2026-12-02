@@ -41,6 +41,9 @@ import { isProjectName, readProject, writeProject, PROJECT_EXTENSION, PROJECT_VE
 import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
 import { Library } from './library-view.ts';
 import { readInputs, writeInputs, type InputValues } from './inputs.ts';
+import { installPrintSmarts, type PrintSmarts } from './print-smarts.ts';
+import { mirror as mirrorOf, multiply, type Axis, type M3 } from '../core/orient.ts';
+import { mirrorModel } from '../core/mirror.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -122,6 +125,8 @@ let lastPaint: PaintResult | null = null;
 let models = 0;
 /** changes to any model's paint, so pieces cut before one show as out of date */
 let paintEdits = 0;
+/** turning, mirrors, the printer, the Print tab, filaments and plates (print-smarts.ts), once the page is set up */
+let smarts: PrintSmarts | null = null;
 
 $('model-kinds').textContent = [...new Set(modelExtensions().map((e) => e.slice(1).toUpperCase()))].join(', ');
 $<HTMLInputElement>('model-file').accept = modelExtensions().concat(PICTURE_EXTENSIONS, ['.mtl', '.bin', PROJECT_EXTENSION]).join(',');
@@ -295,6 +300,7 @@ function applyTransform(changed = true) {
   $<HTMLInputElement>('size-height').value = ht.toFixed(1);
   $<HTMLInputElement>('size-width').value = w.toFixed(1);
   $('size-info').textContent = `${w.toFixed(1)} × ${d.toFixed(1)} × ${ht.toFixed(1)} mm (width × depth × height).`;
+  smarts?.moved();
   const brushMax = Math.max(1, Math.min(50, Math.round(Math.max(w, d, ht) / 4)));
   $<HTMLInputElement>('brush').max = String(brushMax);
   $<HTMLInputElement>('brush-num').max = String(brushMax);
@@ -675,6 +681,9 @@ function finishSettings(): FinishSettings {
     base,
     baseHeight: n('finish-base-height', 0.4, 30, FINISH_DEFAULTS.baseHeight),
     baseMargin: Math.max(0, Math.min(50, Number($<HTMLInputElement>('finish-base-margin').value) || 0)),
+    hollow: $<HTMLInputElement>('finish-hollow').checked ? n('finish-hollow-wall', 0.4, 20, 2) : 0,
+    drainHoles: Math.round(Math.max(0, Math.min(8, Number($<HTMLInputElement>('finish-drain-holes').value) || 0))),
+    drainDiameter: n('finish-drain-d', 0.5, 20, FINISH_DEFAULTS.drainDiameter),
   };
 }
 
@@ -701,6 +710,7 @@ function showFinishRows() {
   $('finish-loose-row').classList.toggle('hidden', !$<HTMLInputElement>('finish-loose').checked);
   $('finish-flatten-row').classList.toggle('hidden', !$<HTMLInputElement>('finish-flatten').checked);
   $('finish-base-rows').classList.toggle('hidden', finishSettings().base === 'none');
+  $('finish-hollow-rows').classList.toggle('hidden', !$<HTMLInputElement>('finish-hollow').checked);
 }
 for (const el of $('tab-finish').querySelectorAll<HTMLInputElement>('input')) el.addEventListener('change', () => { showFinishRows(); saveFinishSettings(); renderFinish(); });
 for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => {
@@ -773,7 +783,7 @@ async function runFinish() {
     dropOther();
     const m = out.model;
     const materials = l.model.materials.slice(), pictures = l.pictures.slice(), use = l.use.slice();
-    if (settings.base !== 'none') { materials.push({ name: 'Base', colour: [205, 205, 205] }); pictures.push(null); use.push('none'); }
+    if (settings.base !== 'none' || settings.hollow > 0) { materials.push({ name: settings.base !== 'none' ? 'Base' : 'Inside', colour: [205, 205, 205] }); pictures.push(null); use.push('none'); }
     const model: ImportedModel = {
       name: l.model.name, format: `${l.model.format}, made watertight`, mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours,
       faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, materials, units: 'mm', notes: [],
@@ -1031,8 +1041,9 @@ window.addEventListener('blur', () => { if (spaceHeld) { spaceHeld = false; setM
 function setTab(name: string) {
   tab = name;
   for (const x of document.querySelectorAll<HTMLButtonElement>('.tabs button')) x.classList.toggle('active', x.dataset.tab === name);
-  for (const t of ['model', 'finish', 'cut', 'textures', 'paint']) $(`tab-${t}`).classList.toggle('hidden', t !== name);
+  for (const t of ['model', 'finish', 'cut', 'textures', 'paint', 'print']) $(`tab-${t}`).classList.toggle('hidden', t !== name);
   if (name === 'finish') renderFinish();
+  smarts?.setTab(name);
   cut.setActive(name === 'cut');
   if (name === 'paint' && loaded) { ensurePaint(); setLook('painted'); renderPalette(); updatePaintInfo(); }
   if (name !== 'paint') { paint?.showBrush(null, 0); clearCorners(); }
@@ -1757,6 +1768,17 @@ async function savePieces(format: PieceFormat): Promise<boolean> {
   return true;
 }
 
+/** The painted 3MF of the model shown, as the Save panel's choices say. */
+async function model3mf(name: string): Promise<{ parts: Uint8Array[]; baked: ReturnType<PaintView['baked']> | null }> {
+  if (!loaded) throw new Error('No model is open');
+  const bake = !!paint && !$<HTMLInputElement>('export-keep').checked;
+  const baked = bake ? paint!.baked() : null;
+  const model = baked
+    ? { mesh: baked.mesh, codes: [], faceMaterial: baked.faceMaterial }
+    : { mesh: loaded.model.mesh, codes: paint ? paint.paintCodes() : [], faceMaterial: paint?.faceMaterial };
+  return { parts: await painted3mf({ name, ...model, palette, names, thumbnail: await thumbnail() }), baked };
+}
+
 $('export-3mf').onclick = async () => {
   if (!loaded || await savePieces('3mf')) return;
   const name = exportName();
@@ -1764,12 +1786,7 @@ $('export-3mf').onclick = async () => {
   await frame();
   try {
     const used = paint ? [...paint.materialsUsed()].sort((a, b) => a - b) : [0];
-    const bake = !!paint && !$<HTMLInputElement>('export-keep').checked;
-    const baked = bake ? paint!.baked() : null;
-    const model = baked
-      ? { mesh: baked.mesh, codes: [], faceMaterial: baked.faceMaterial }
-      : { mesh: loaded.model.mesh, codes: paint ? paint.paintCodes() : [], faceMaterial: paint?.faceMaterial };
-    const parts = await painted3mf({ name, ...model, palette, names, thumbnail: await thumbnail() });
+    const { parts, baked } = await model3mf(name);
     progress(null);
     if (await save(`${name}.3mf`, parts)) {
       $('export-info').textContent = `${name}.3mf: ${plural(palette.length, 'filament')} in the palette, ${used.length} used (${used.map((u) => u + 1).join(', ')}). `
@@ -2140,7 +2157,7 @@ async function openProject(p: Project) {
   $('model-info').textContent = `${p.name}, a project of ${model.name} (${model.format}): ${plural(model.mesh.triangles.length / 3, 'triangle')}, ${plural(model.materials.length, 'material')}.`;
   $('model-notes').replaceChildren(...model.notes.map((n) => h('li', null, n)));
   for (const id of ['size-height', 'size-width', 'turn-x', 'turn-y', 'turn-z', 'turn-reset']) $<HTMLInputElement>(id).disabled = false;
-  setTab(page.tab && ['model', 'finish', 'cut', 'textures', 'paint'].includes(page.tab) ? page.tab : 'model');
+  setTab(page.tab && ['model', 'finish', 'cut', 'textures', 'paint', 'print'].includes(page.tab) ? page.tab : 'model');
   if (page.tool) setTool(page.tool);
   if (page.camera?.position?.length === 3 && page.camera.target?.length === 3) {
     stage.camera.position.fromArray(page.camera.position);
@@ -2187,6 +2204,90 @@ window.addEventListener('keydown', (e) => {
   else chooseToOpen();
 });
 
+// ---------- printing: turning, mirrors, the printer, the Print tab, filaments, plates, the slicer ----------
+/** Turns the model by R after its own turn. */
+function turnBy(R: M3, what: string) {
+  if (!loaded) return;
+  loaded.turn = multiply(R, loaded.turn);
+  applyTransform();
+  stage.frame(new THREE.Box3().setFromObject(stage.content), true);
+  if (what) status(what);
+}
+
+/** Mirrors the model shown across a plane of the view (its paint, UVs and colours mirrored with it). */
+function mirrorShown(axis: Axis) {
+  if (!loaded || jobs.busy) return;
+  const l = loaded, R = l.turn;
+  // the mirror in the model's own frame: Rᵀ M R
+  const Rt = [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]];
+  const m = mirrorModel({
+    original: l.original, triangles: l.model.mesh.triangles, uvs: l.model.uvs, vertexColours: l.model.vertexColours,
+    faceMaterial: l.model.faceMaterial, faceGroup: l.model.faceGroup, paint: paint ? { colour: paint.faceMaterial.slice(), codes: new Map(paint.codes) } : null,
+  }, multiply(Rt, multiply(mirrorOf(axis), R)));
+  l.original = m.original;
+  l.model = { ...l.model, mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours, faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, paint: undefined };
+  stage.content.remove(l.textured.object);
+  l.textured.dispose();
+  l.textured = new TexturedView(l.model, looks(l));
+  stage.content.add(l.textured.object);
+  if (paint) {
+    stage.content.remove(paint.object); paint.dispose(); paint = null;
+    picker?.dispose(); picker = null;
+    ensurePaint();
+    if (m.paint) paint!.restore(m.paint.colour, m.paint.codes);
+  }
+  l.check = undefined;
+  setLook(look);
+  applyTransform();
+  updatePaintInfo();
+  updateHistory();
+  status(`Mirrored ${axis === 'x' ? 'left to right' : axis === 'y' ? 'front to back' : 'top to bottom'}, its paint with it. Mirror again to undo it (the paint's undo starts afresh).`);
+}
+
+/** A new palette, and the paint's colours moved by `map` (null: as they are), undone in one step. */
+function usePalette(colours: RGB[], given: string[], map: number[] | null) {
+  if (paint) { paint.snapshot(); if (map) paint.remap(map); paint.usePalette(colours, given, true); }
+  palette = colours.map((c) => [c[0], c[1], c[2]] as RGB);
+  names = palette.map((_, i) => given[i] ?? '');
+  active = Math.min(active, palette.length - 1);
+  edited();
+  renderPalette();
+  updatePaintInfo();
+  updateHistory();
+  stage.render();
+}
+
+smarts = installPrintSmarts({
+  stage,
+  mesh: () => loaded?.model.mesh ?? null,
+  name: exportName,
+  pictures: () => loaded?.pictures ?? [],
+  paint: () => paint,
+  palette: () => palette,
+  names: () => names,
+  nameOf,
+  usePalette,
+  applyPaint: (fm, codes, what) => {
+    if (!loaded) return;
+    ensurePaint();
+    paint!.snapshot();
+    paint!.restore(fm, codes, true);
+    setLook('painted');
+    updatePaintInfo();
+    updateHistory();
+    status(`${what} Undo takes it off.`);
+  },
+  turnBy,
+  mirror: mirrorShown,
+  pieces: () => cut.pieces,
+  scaleOf: (m) => defaultScale(m).scale,
+  model3mf: async (name) => (await model3mf(name)).parts,
+  save,
+  setTab,
+  status,
+  progress,
+});
+
 // ---------- start ----------
 setTab('model');
 renderPalette();
@@ -2202,4 +2303,8 @@ renderProject();
   projectFile: () => projectBytes(null),
   openProject: (bytes: Uint8Array, name = 'project.mpaint') => openProjectBytes(bytes, name),
   autosave: () => autosave(true),
+  smarts,
+  turnBy,
+  mirror: mirrorShown,
+  usePalette,
 };

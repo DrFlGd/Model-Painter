@@ -6,8 +6,10 @@
 // tools on a cube, with text in a bundled font and an icon stamped on it,
 // the views, and the Save choices (baked paint, every piece in one file); the
 // work saved as a project file and to the library, and opened again as it
-// was, after a reload too. Run with `npm run smoke` (it builds first); it
-// needs Playwright's Chromium.
+// was, after a reload too; then the print tools: filaments, a palette
+// suggested, the colour-change plan and checks, turning and mirroring, the
+// printer's bed, joints placed by hand, a plate, and hollowing. Run with
+// `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
@@ -751,6 +753,183 @@ await page.dispatchEvent('#brush-num', 'change');
   await page.waitForFunction(() => /Deleted/.test(document.getElementById('status').textContent));
   check((await page.locator('#library .lib-card').count()) === 0, 'Delete removes it from the library');
   await page.keyboard.press('Escape');
+}
+
+// printing: My filaments, the palette matched to the catalogue and undone, the shopping list, a palette suggested;
+// the Print tab's colour-change plan, bands by layer, checks and heatmap; turning by any angle, mirroring, least support
+// and the printer's bed; joints placed by hand on a cut; a plate of the model and its pieces saved as one 3MF; Open in
+// slicer explained in a browser; and the model hollowed on the Finish tab
+{
+  const say = () => page.textContent('#status');
+  const pal = () => page.evaluate(() => JSON.stringify(window.modelPainter.palette));
+  await open(['cube.obj', 'cube.mtl', 'quarters.png']);
+  await paintAndSave('print-cube');
+  await page.click('button[data-tab="paint"]');
+  // My filaments: one typed in, kept in the browser
+  await page.click('#fil-open');
+  await page.waitForSelector('#filaments-dialog #fil-mine');
+  await page.click('#fil-add');
+  await page.fill('#fil-mine tbody tr:last-child input[aria-label="Brand"]', 'Smoke');
+  await page.dispatchEvent('#fil-mine tbody tr:last-child input[aria-label="Brand"]', 'change');
+  await page.fill('#fil-mine tbody tr:last-child input[aria-label="Name"]', 'Test red');
+  await page.dispatchEvent('#fil-mine tbody tr:last-child input[aria-label="Name"]', 'change');
+  await page.waitForTimeout(500);
+  const kept = await page.evaluate(() => localStorage.getItem('model-painter-filaments') ?? '');
+  check(/Smoke/.test(kept) && /Test red/.test(kept), `a filament typed into My filaments is kept: ${kept.slice(0, 120)}`);
+  // All filaments: the catalogue, searched
+  await page.click('#filaments-dialog button[data-tab="all"]');
+  await page.waitForSelector('#fil-all .fil-row', { timeout: 15000 });
+  const credit = await page.textContent('#filaments-dialog .fil-credit');
+  check(/from \d+ brands, from SpoolmanDB/.test(credit), `the catalogue of filaments reads: ${credit}`);
+  await page.fill('#fil-search', 'PETG black');
+  await page.waitForTimeout(100);
+  const found = await page.locator('#fil-all .fil-row').count();
+  check(found > 0, `searching it finds ${found} black PETG filaments`);
+  // Match: the palette snapped to catalogue filaments, their names kept, undone in one step
+  const before = await pal();
+  await page.click('#filaments-dialog button[data-tab="match"]');
+  await page.click('#filaments-dialog button[data-to="all"]');
+  await page.fill('#fil-reach', '30');
+  await page.dispatchEvent('#fil-reach', 'change');
+  await page.click('#fil-snap');
+  check(/colours snapped to catalogue filaments/.test(await say()), `Match snaps the palette: ${await say()}`);
+  const named = await page.evaluate(() => window.modelPainter.paint.palette.names.filter(Boolean).length);
+  check(named > 0 && (await pal()) !== before, `the colours take the filaments' names: ${named} named`);
+  // the shopping list, saved as CSV
+  await page.click('#filaments-dialog button[data-tab="shop"]');
+  await page.waitForSelector('#fil-shop');
+  const [csv] = await Promise.all([page.waitForEvent('download'), page.click('#fil-shop-save')]);
+  await csv.saveAs(join(out, 'shopping.csv'));
+  const csvText = readFileSync(join(out, 'shopping.csv'), 'utf8');
+  check(csv.suggestedFilename() === 'shopping list.csv' && csvText.split('\n').length > 1, `the shopping list saves as CSV: ${csvText.split('\n')[0]}`);
+  await page.keyboard.press('Escape');
+  await page.click('#undo');
+  check((await pal()) === before, 'one undo brings the palette back as it was before Match');
+  // Suggest a palette: options shown on the model, one used, undone
+  await page.click('#pal-open');
+  await page.waitForSelector('#palette-dialog .pal-option');
+  const options = await page.locator('#palette-dialog .pal-option').count();
+  check(options >= 2, `palettes are suggested: ${await page.textContent('#palette-dialog .pal-options')}`);
+  await page.click('#palette-dialog .pal-option[data-key="contrast"]');
+  await page.click('#pal-use');
+  const suggested = await page.evaluate(() => window.modelPainter.palette.length);
+  check(/The palette is now/.test(await say()) && suggested >= 4 && suggested <= 8, `a suggested palette is used: ${await say()}`);
+  await page.click('#undo');
+  check((await pal()) === before, 'and undone in one step');
+
+  // the Print tab
+  await page.click('button[data-tab="print"]');
+  await page.click('#plan-run');
+  await page.waitForSelector('#plan-stats');
+  const plan = await page.textContent('#plan-stats');
+  check(/Layers200 of 0\.2 mm/.test(plan) && /Colour changes\d+/.test(plan) && /Filament purged/.test(plan), `the colour changes are planned: ${plan}`);
+  await page.click('#bands-run');
+  await page.waitForSelector('#bands-list li');
+  const bands = await page.locator('#bands-list li').count();
+  const pauses = await page.textContent('#bands-text');
+  check(bands >= 2 && /M600/.test(pauses), `by layer: ${bands} bands, ${pauses.split('\n').slice(0, 3).join(' / ')}`);
+  const painted0 = await paintState();
+  await page.click('#bands-paint');
+  check(/painted in bands by layer/.test(await say()) && JSON.stringify(await paintState()) !== JSON.stringify(painted0), `the bands painted on it: ${await say()}`);
+  await page.click('#undo');
+  check(JSON.stringify(await paintState()) === JSON.stringify(painted0), 'undo takes the bands off');
+  await page.click('#check-walls');
+  await page.waitForSelector('#walls-result');
+  check(/No wall is thinner/.test(await page.textContent('#walls-result')), `a 40 mm cube has no thin walls: ${await page.textContent('#walls-result')}`);
+  await page.click('#check-details');
+  await page.waitForSelector('#details-result');
+  check(/painted detail/.test(await page.textContent('#details-result')), `painted details measured: ${await page.textContent('#details-result')}`);
+  await page.click('#check-overhangs');
+  await page.waitForSelector('#overhang-result');
+  const overlay = await page.evaluate(() => { let n = 0; window.modelPainter.stage.extras.traverse((o) => { if (o.name === 'print-check-overlay') n++; }); return n; });
+  check(overlay === 1 && /cm²|no support/.test(await page.textContent('#overhang-result')), `the overhang heatmap shows: ${await page.textContent('#overhang-result')}`);
+  await page.screenshot({ path: join(out, 'print-tab.png') });
+  await page.click('#check-clear');
+
+  // the Model tab: any angle, mirror, least support, the bed
+  await page.click('button[data-tab="model"]');
+  await page.fill('#turn-angle', '45');
+  await page.click('#turn-any-z');
+  const turned = await page.textContent('#size-info');
+  check(/^56\.6 × 56\.6 × 40\.0/.test(turned), `turned 45° round Z: ${turned}`);
+  await page.click('#turn-reset');
+  const areas0 = await page.evaluate(() => Array.from(window.modelPainter.paint.colourAreas()).map((a) => a.toFixed(1)).join(','));
+  await page.click('#mirror-x');
+  const areas1 = await page.evaluate(() => Array.from(window.modelPainter.paint.colourAreas()).map((a) => a.toFixed(1)).join(','));
+  check(/Mirrored left to right/.test(await say()) && areas1 === areas0, `mirrored with its paint: ${areas1}`);
+  await page.click('#turn-auto');
+  check(/support/.test(await page.textContent('#orient-info')), `least support: ${await page.textContent('#orient-info')}`);
+  await page.selectOption('#bed', 'bambu-a1-mini');
+  check(/It fits on the Bambu Lab A1 mini/.test(await page.textContent('#bed-fit')), `the bed: ${await page.textContent('#bed-fit')}`);
+  const outline = await page.evaluate(() => { let n = 0; window.modelPainter.stage.extras.traverse((o) => { if (o.name === 'bed-outline') n++; }); return n; });
+  check(outline === 1, 'the bed is drawn round it');
+  await page.screenshot({ path: join(out, 'model-tab.png') });
+  await page.selectOption('#bed', 'custom');
+  await page.fill('#bed-custom-0', '30');
+  await page.dispatchEvent('#bed-custom-0', 'change');
+  check(/Too big for/.test(await page.textContent('#bed-fit')), `on a 30 mm bed it doesn't fit: ${await page.textContent('#bed-fit')}`);
+  await page.selectOption('#bed', 'bambu-a1');
+  await page.click('#turn-reset');
+
+  // joints placed by hand: a cut across Z, two dowels put where they are clicked
+  await page.click('button[data-tab="cut"]');
+  await page.click('#cut-add button[data-axis="z"]');
+  await page.click('#cut-joint button[data-joint="dowels"]');
+  await page.click('#cut-hand');
+  await page.waitForSelector('#cut-view .feature', { timeout: 60000 });
+  check(/placed for you/.test(await page.textContent('#cut-view-count')), `the cut laid flat: ${await page.textContent('#cut-view-count')}`);
+  while (await page.locator('#cut-view .feature').count()) await page.locator('#cut-view .feature').first().click({ force: true });
+  for (const [u, v] of [[10, -10], [-10, 10]]) {
+    const [x, y] = await page.evaluate(([a, b]) => document.getElementById('cut-view').screenOf(a, b), [u, v]);
+    await page.mouse.click(x, y);
+  }
+  check(/2 dowels, placed by hand/.test(await page.textContent('#cut-view-count')), `two dowels placed by hand: ${await page.textContent('#cut-view-count')}`);
+  await page.screenshot({ path: join(out, 'cut-flat.png') });
+  await page.click('#cut-view-use');
+  check(/2 placed by hand/.test(await page.textContent('#cut-hand-note')), `the cut keeps them: ${await page.textContent('#cut-hand-note')}`);
+  await page.click('#cut-run');
+  await page.waitForFunction(() => /Cut into|couldn't|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const handDowels = await page.evaluate(() => window.modelPainter.cut.pieces.filter((p) => p.kind === 'dowel').length);
+  check(/^Cut into 2 pieces and 2 dowels/.test(await say()) && handDowels === 2, `cut with the dowels where they were put: ${await say()}`);
+
+  // a plate: the model and its pieces on one bed, saved as one 3MF
+  await page.click('button[data-tab="print"]');
+  await page.click('#plate-open');
+  await page.waitForSelector('#plate-dialog');
+  await page.click('#plate-add-model');
+  await page.click('#plate-add-pieces');
+  const onPlate = await page.locator('#plate-list li').count();
+  check(onPlate === 5 && /5 objects on the 256 × 256 mm bed/.test(await page.textContent('#plate-info')), `the model and its 4 pieces on the plate: ${await page.textContent('#plate-info')}`);
+  await page.screenshot({ path: join(out, 'plate.png') });
+  const [plate] = await Promise.all([page.waitForEvent('download'), page.click('#plate-save')]);
+  await plate.saveAs(join(out, 'plate.3mf'));
+  {
+    const xml = unzip(readFileSync(join(out, 'plate.3mf'))).get('3D/3dmodel.model').toString();
+    const items = [...xml.matchAll(/<item objectid="\d+" transform="([^"]+)"/g)].map((m) => m[1].split(' ').slice(9).map(Number));
+    const onBed = items.every(([x, y]) => x > 0 && x < 256 && y > 0 && y < 256);
+    check(plate.suggestedFilename() === 'cube_plate.3mf' && items.length === 5 && onBed && (xml.match(/paint_color="/g) ?? []).length > 0,
+      `the plate saves as one painted 3MF, every object on the bed: ${JSON.stringify(items)}`);
+  }
+  await page.keyboard.press('Escape');
+  // Open in slicer, in a browser: what to do instead
+  await page.click('#export-slicer');
+  check(/can't start another program/.test(await page.textContent('#slicer-dialog')), 'Open in slicer explains itself in a browser');
+  await page.keyboard.press('Escape');
+
+  // hollowed on the Finish tab: walls and a drain hole, its paint on the outside
+  await page.click('#check-hollow');
+  check(await page.isChecked('#finish-hollow') && await page.isVisible('#finish-hollow-rows'), 'Hollow it goes to the Finish tab, hollowing on');
+  await page.fill('#finish-hollow-wall', '3');
+  await page.dispatchEvent('#finish-hollow-wall', 'change');
+  await page.click('#finish-base button[data-base="none"]');
+  await page.click('#finish-run');
+  await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const hollowNotes = await page.textContent('#finish-notes');
+  const vol = await page.textContent('#finish-stats');
+  const inside = await page.evaluate(() => window.modelPainter.loaded.model.materials.map((m) => m.name).join(', '));
+  check(/Hollowed with 3 mm walls/.test(hollowNotes) && /drain hole/.test(hollowNotes) && /Inside/.test(inside), `hollowed: ${hollowNotes} (${vol}; ${inside})`);
+  await page.uncheck('#finish-hollow');
+  await page.click('#finish-show button[data-show="original"]');
 }
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
