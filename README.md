@@ -21,9 +21,11 @@ dialog).
    time; it always stands on the plate.
 2. **Finish** (optional): make it watertight for printing, as Dark STL's
    Finish tab does. Game models are parts pushed into each other and open
-   sheets; each part is made solid (closed as it is, small openings closed
-   flat, open sheets such as capes thickened, broken parts rebuilt from
-   voxels) and they are joined into one solid with only the outside left.
+   sheets; each part is made solid (closed as it is, openings facing down
+   such as the open undersides of game buildings capped flat along their
+   outline, small openings closed flat, open sheets such as capes thickened,
+   broken parts rebuilt from voxels) and they are joined into one solid with
+   only the outside left.
    Hollows sealed inside it are filled; narrow gaps (a sleeve round an arm)
    can be bridged under the surface, and loose bits removed. The bottom can
    be cut flat and a round or square base added under the feet. The paint,

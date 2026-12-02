@@ -5,9 +5,11 @@
 // surfaces (capes, single-sided cloth); a slicer given them as they are prints
 // walls where parts cross, or fails on the open edges. Here:
 //
-// 1. Each connected part is made solid: a closed one as it is, small openings
-//    (a neck, a sleeve end) closed with a fan, an open surface (a cape)
-//    thickened into a shell, and whatever is still broken rebuilt from voxels.
+// 1. Each connected part is made solid: a closed one as it is, openings that
+//    face down (the open bottoms of buildings and props, which games never
+//    show) capped flat along their outline, other small openings (a neck, a
+//    sleeve end) closed with a fan, an open surface (a cape) thickened into a
+//    shell, and whatever is still broken rebuilt from voxels.
 //    The parts are united, so where they cross only the outside stays, exactly
 //    as it was.
 // 2. Hollows sealed inside the model (between a body and a closed coat over
@@ -26,7 +28,7 @@
 
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { manifold } from './solid.ts';
-import { weld, type IndexedMesh } from './mesh.ts';
+import { weld, type IndexedMesh, type V3 } from './mesh.ts';
 import { blobs, blur, dilateBall, erodeBall, fieldSdf, fillHoles, grid, stepCross, type Grid } from './voxels.ts';
 
 export interface FinishSettings {
@@ -34,6 +36,8 @@ export interface FinishSettings {
   sheet: number;
   /** fill space sealed inside the model */
   fillHollows: boolean;
+  /** cap openings that face down flat, at any size (the open bottoms of game buildings) */
+  capBottoms: boolean;
   /** bridge gaps up to this wide, mm (0: off) */
   closeGaps: number;
   /** remove loose bits smaller than this % of the biggest piece's volume (0: keep all) */
@@ -48,7 +52,7 @@ export interface FinishSettings {
   baseMargin: number;
 }
 
-export const FINISH_DEFAULTS: FinishSettings = { sheet: 1.2, fillHollows: true, closeGaps: 0, loose: 0, flatten: 0, base: 'none', baseHeight: 3, baseMargin: 3 };
+export const FINISH_DEFAULTS: FinishSettings = { sheet: 1.2, fillHollows: true, capBottoms: true, closeGaps: 0, loose: 0, flatten: 0, base: 'none', baseHeight: 3, baseMargin: 3 };
 
 /** `Finished.source` for a triangle of the base */
 export const BASE = -2;
@@ -431,9 +435,116 @@ function voxelSolid(o: Origins, p: Part, sheet: number): Manifold | null {
 
 type How = 'closed' | 'filled' | 'thickened';
 
+/** The cap's side of an opening: its outline taken the other way round, as the cap's triangles run. */
+function capNormal(P: ArrayLike<number>, loop: number[]): V3 {
+  // Newell's method: twice the cap's area along each axis
+  const n: V3 = [0, 0, 0];
+  for (let i = 0; i < loop.length; i++) {
+    const a = loop[(i + 1) % loop.length] * 3, b = loop[i] * 3; // reversed
+    n[0] += (P[a + 1] - P[b + 1]) * (P[a + 2] + P[b + 2]);
+    n[1] += (P[a + 2] - P[b + 2]) * (P[a] + P[b]);
+    n[2] += (P[a] - P[b]) * (P[a + 1] + P[b + 1]);
+  }
+  return n;
+}
+
+/** cos of the steepest an opening's cap may lean and still face down (45°) */
+const DOWN = Math.SQRT1_2;
+
+/**
+ * Whether an opening faces down (its cap, wound as the surface around it is,
+ * points within 45° of straight down) and is a rim rather than the ragged
+ * edge of a sheet: its outline keeps within a fifth of its size of one plane.
+ */
+export function facesDown(P: ArrayLike<number>, loop: number[]): boolean {
+  if (loop.length < 3) return false;
+  const n = capNormal(P, loop);
+  const l = Math.hypot(n[0], n[1], n[2]);
+  if (!(l > 0) || n[2] > -DOWN * l) return false;
+  const c = [0, 0, 0];
+  for (const v of loop) for (let d = 0; d < 3; d++) c[d] += P[v * 3 + d] / loop.length;
+  const size = Math.sqrt(l / 2);
+  let off = 0;
+  for (const v of loop) off = Math.max(off, Math.abs(((P[v * 3] - c[0]) * n[0] + (P[v * 3 + 1] - c[1]) * n[1] + (P[v * 3 + 2] - c[2]) * n[2]) / l));
+  return off <= 0.2 * size;
+}
+
+/**
+ * A cap for an opening that follows its outline: the outline seen along the
+ * cap's side, cut into triangles by clipping ears, so a flat ring gets a flat
+ * cap with no point in the middle (a fan to the middle would leave spikes on a
+ * big or uneven one). Its triangles as corners of the outline, running the way
+ * the cap faces; null when the outline crosses itself seen that way.
+ */
+export function capTriangles(P: ArrayLike<number>, loop: number[]): number[] | null {
+  const n = capNormal(P, loop);
+  const l = Math.hypot(n[0], n[1], n[2]);
+  if (!(l > 0) || loop.length > 20_000) return null;
+  const w = [n[0] / l, n[1] / l, n[2] / l];
+  const ref = Math.abs(w[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const e1 = [ref[1] * w[2] - ref[2] * w[1], ref[2] * w[0] - ref[0] * w[2], ref[0] * w[1] - ref[1] * w[0]];
+  const l1 = Math.hypot(e1[0], e1[1], e1[2]);
+  for (let d = 0; d < 3; d++) e1[d] /= l1;
+  const e2 = [w[1] * e1[2] - w[2] * e1[1], w[2] * e1[0] - w[0] * e1[2], w[0] * e1[1] - w[1] * e1[0]];
+  // the cap's corners, counter-clockwise seen from the side it faces
+  const ring = loop.slice().reverse();
+  const x = ring.map((v) => P[v * 3] * e1[0] + P[v * 3 + 1] * e1[1] + P[v * 3 + 2] * e1[2]);
+  const y = ring.map((v) => P[v * 3] * e2[0] + P[v * 3 + 1] * e2[1] + P[v * 3 + 2] * e2[2]);
+  const cross = (a: number, b: number, c: number) => (x[b] - x[a]) * (y[c] - y[a]) - (y[b] - y[a]) * (x[c] - x[a]);
+  const idx = ring.map((_v, i) => i);
+  const out: number[] = [];
+  let guard = idx.length * idx.length + 16;
+  let i = 0;
+  while (idx.length > 3) {
+    if (guard-- <= 0) return null;
+    const m = idx.length;
+    const a = idx[(i + m - 1) % m], b = idx[i % m], c = idx[(i + 1) % m];
+    let ear = cross(a, b, c) > 1e-12;
+    if (ear) {
+      for (const q of idx) {
+        if (q === a || q === b || q === c) continue;
+        // a corner of the outline inside (or on) the ear spoils it
+        if (cross(a, b, q) >= 0 && cross(b, c, q) >= 0 && cross(c, a, q) >= 0) { ear = false; break; }
+      }
+    }
+    if (ear) {
+      out.push(ring[a], ring[b], ring[c]);
+      idx.splice(i % m, 1);
+      i = Math.max(0, (i % m) - 1);
+      guard = idx.length * idx.length + 16;
+    } else i = (i + 1) % m;
+  }
+  if (cross(idx[0], idx[1], idx[2]) <= 0) return null;
+  out.push(ring[idx[0]], ring[idx[1]], ring[idx[2]]);
+  return out;
+}
+
+/** The part with the openings that face down capped flat, how many were, and the caps' area. */
+function capBottoms(p: Part, loops: number[][]): { part: Part; capped: number; area: number } {
+  const down = loops.filter((l) => facesDown(p.P, l));
+  if (!down.length) return { part: p, capped: 0, area: 0 };
+  const out: Part = { P: p.P.slice(), T: p.T.slice(), src: p.src.slice() };
+  for (const loop of down) {
+    const tris = capTriangles(p.P, loop);
+    if (tris) {
+      for (let t = 0; t < tris.length; t += 3) { out.T.push(tris[t], tris[t + 1], tris[t + 2]); out.src.push(-1); }
+      continue;
+    }
+    // an outline that crosses itself seen from below: a fan to its middle, as other openings get
+    const c = [0, 0, 0];
+    for (const v of loop) for (let d = 0; d < 3; d++) c[d] += p.P[v * 3 + d] / loop.length;
+    const centre = out.P.length / 3;
+    out.P.push(c[0], c[1], c[2]);
+    for (let i = 0; i < loop.length; i++) { out.T.push(loop[(i + 1) % loop.length], loop[i], centre); out.src.push(-1); }
+  }
+  let added = 0;
+  for (let t = p.T.length; t < out.T.length; t += 3) added += triArea(out.P, out.T[t], out.T[t + 1], out.T[t + 2]);
+  return { part: out, capped: down.length, area: added };
+}
+
 /** One connected part as a solid, and how; null when it is not a clean surface (left to the voxels). */
-function partSolid(o: Origins, p: Part, sheet: number): { how: How; solid: Manifold } | null {
-  const { same, reverse } = sideCounts(p.T);
+function partSolid(o: Origins, p: Part, sheet: number, capDown = false): { how: How; solid: Manifold; capped: number } | null {
+  let { same, reverse } = sideCounts(p.T);
   for (let s = 0; s < same.length; s++) if (same[s] !== 1 || reverse[s] > 1) return null;
   let open = false;
   for (let s = 0; s < reverse.length; s++) if (!reverse[s]) { open = true; break; }
@@ -441,9 +552,32 @@ function partSolid(o: Origins, p: Part, sheet: number): { how: How; solid: Manif
     let T = p.T;
     if (signedVolume(p.P, T) < 0) T = flip(T);
     const solid = o.solid(p.P, T, p.src);
-    return solid ? { how: 'closed', solid } : null;
+    return solid ? { how: 'closed', solid, capped: 0 } : null;
   }
-  const loops = openLoops(p.T, reverse);
+  let loops = openLoops(p.T, reverse);
+  let capped = 0;
+  if (loops && capDown) {
+    const c = capBottoms(p, loops);
+    // a cap that shuts in next to nothing is on a flat sheet lying face up (a cloth on a table), not a rim
+    // (any other openings closed for the measure, so the volume means something)
+    const rest = c.capped ? loops.filter((l) => !facesDown(p.P, l)) : [];
+    const shut = c.capped ? (rest.length ? fillLoops(c.part, rest).part : c.part) : c.part;
+    if (c.capped && Math.abs(signedVolume(shut.P, shut.T)) > c.area * sheet * 0.5) {
+      ({ same, reverse } = sideCounts(c.part.T));
+      let clean = true;
+      for (let s = 0; s < same.length; s++) if (same[s] !== 1 || reverse[s] > 1) { clean = false; break; }
+      if (clean) {
+        p = c.part;
+        capped = c.capped;
+        loops = openLoops(p.T, reverse);
+        if (loops && !loops.length) {
+          const vol = signedVolume(p.P, p.T);
+          const solid = o.solid(p.P, vol < 0 ? flip(p.T) : p.T, p.src);
+          if (solid) return { how: 'closed', solid, capped };
+        }
+      } else ({ same, reverse } = sideCounts(p.T));
+    }
+  }
   const whole = area(p.P, p.T);
   if (loops) {
     const { part: q, area: fillArea } = fillLoops(p, loops);
@@ -451,12 +585,12 @@ function partSolid(o: Origins, p: Part, sheet: number): { how: How; solid: Manif
     // small openings are closed; a big one means an open surface (a cape), thickened instead
     if (fillArea < 0.3 * whole && Math.abs(vol) > fillArea * sheet * 0.5) {
       const solid = o.solid(q.P, vol < 0 ? flip(q.T) : q.T, q.src);
-      if (solid) return { how: 'filled', solid };
+      if (solid) return { how: 'filled', solid, capped };
     }
   }
   const t = thicken(p, reverse, sheet);
   const solid = o.solid(t.P, t.T, t.src);
-  return solid ? { how: 'thickened', solid } : null;
+  return solid ? { how: 'thickened', solid, capped } : null;
 }
 
 const flip = (T: number[]) => { const out = T.slice(); for (let f = 0; f < out.length; f += 3) { const x = out[f]; out[f] = out[f + 2]; out[f + 2] = x; } return out; };
@@ -466,7 +600,7 @@ const flip = (T: number[]) => { const out = T.slice(); for (let f = 0; f < out.l
  * number per triangle, the model's sub-mesh or material) splits a part whose
  * pieces only touch at a few welded points, so each can stay as it is.
  */
-async function makeSolid(o: Origins, mesh: IndexedMesh, groups: ArrayLike<number> | null, sheet: number, progress?: Progress): Promise<{ solid: Manifold; notes: string[]; parts: number }> {
+async function makeSolid(o: Origins, mesh: IndexedMesh, groups: ArrayLike<number> | null, sheet: number, capDown: boolean, progress?: Progress): Promise<{ solid: Manifold; notes: string[]; parts: number }> {
   if (!mesh.triangles.length) throw new Error('There is nothing to finish: the model has no triangles.');
   const { mesh: w, kept } = weld(mesh, 1e-4);
   const P = w.positions, T0 = w.triangles;
@@ -486,13 +620,13 @@ async function makeSolid(o: Origins, mesh: IndexedMesh, groups: ArrayLike<number
   const byPart = new Map<number, number[]>();
   for (let i = 0; i < faces.length; i++) { let g = byPart.get(labels[i]); if (!g) byPart.set(labels[i], (g = [])); g.push(faces[i]); }
   const solids: Manifold[] = [];
-  const count = { closed: 0, filled: 0, thickened: 0, rebuilt: 0, dropped: 0 };
+  const count = { closed: 0, filled: 0, thickened: 0, rebuilt: 0, dropped: 0, capped: 0, cappedParts: 0 };
   const parts = [...byPart.values()];
   for (let pi = 0; pi < parts.length; pi++) {
     if (progress && pi % 16 === 0) progress(pi / parts.length, `Making the model solid: part ${pi + 1} of ${parts.length}`);
     const sel = parts[pi];
-    const made: { how: How | 'rebuilt'; solid: Manifold }[] = [];
-    const first = partSolid(o, partOf(P, T0, sel, src), sheet);
+    const made: { how: How | 'rebuilt'; solid: Manifold; capped?: number }[] = [];
+    const first = partSolid(o, partOf(P, T0, sel, src), sheet, capDown);
     if (first) made.push(first);
     else {
       const kinds = groups ? new Set(sel.map((f) => groups[src[f]])) : new Set([0]);
@@ -501,7 +635,7 @@ async function makeSolid(o: Origins, mesh: IndexedMesh, groups: ArrayLike<number
         // tangled part; each on its own is often clean, and keeps its detail
         for (const k of kinds) {
           for (const q of partsOf(P, T0, sel.filter((f) => groups![src[f]] === k), src)) {
-            const r = partSolid(o, q, sheet);
+            const r = partSolid(o, q, sheet, capDown);
             if (r) { made.push(r); continue; }
             const v = voxelSolid(o, q, sheet);
             if (v) made.push({ how: 'rebuilt', solid: v }); else count.dropped++;
@@ -513,7 +647,7 @@ async function makeSolid(o: Origins, mesh: IndexedMesh, groups: ArrayLike<number
         // own may be a clean solid
         const split = pairedParts(P, T0, sel, src);
         if (split.length > 1) {
-          const tries = split.map((q) => partSolid(o, q, sheet));
+          const tries = split.map((q) => partSolid(o, q, sheet, capDown));
           if (tries.every((r) => r && r.how !== 'thickened')) for (const r of tries) made.push(r!);
           else for (const r of tries) r?.solid.delete();
         }
@@ -523,7 +657,11 @@ async function makeSolid(o: Origins, mesh: IndexedMesh, groups: ArrayLike<number
         if (v) made.push({ how: 'rebuilt', solid: v }); else count.dropped++;
       }
     }
-    for (const m of made) { count[m.how]++; solids.push(m.solid); }
+    for (const m of made) {
+      count[m.how]++;
+      if (m.capped) { count.capped += m.capped; count.cappedParts++; }
+      solids.push(m.solid);
+    }
     if (pi % 16 === 15) await idle();
   }
   if (!solids.length) throw new Error("None of the model's parts could be made solid.");
@@ -531,6 +669,7 @@ async function makeSolid(o: Origins, mesh: IndexedMesh, groups: ArrayLike<number
   const solid = solids.length > 1 ? o.m.Manifold.union(solids) : solids[0];
   if (solids.length > 1) for (const s of solids) s.delete();
   const notes: string[] = [];
+  if (count.capped) notes.push(`${plural(count.capped, 'opening')} facing down closed flat${count.cappedParts > 1 ? ` on ${plural(count.cappedParts, 'part')}` : ''}.`);
   if (count.filled) notes.push(`${plural(count.filled, 'part')} had openings, closed flat.`);
   if (count.thickened) notes.push(`${plural(count.thickened, 'open surface')} thickened to ${sheet} mm.`);
   if (count.rebuilt) notes.push(`${plural(count.rebuilt, 'broken part')} rebuilt from voxels, with less detail.`);
@@ -734,7 +873,7 @@ export async function makeWatertight(mesh: IndexedMesh, groups: ArrayLike<number
   const o = new Origins(m);
   const gaps = s.closeGaps > 0;
   const sub = (lo: number, hi: number): Progress | undefined => (progress ? (f, t) => progress(lo + (hi - lo) * f, t) : undefined);
-  const made = await makeSolid(o, mesh, groups, s.sheet, sub(0, gaps ? 0.55 : 0.85));
+  const made = await makeSolid(o, mesh, groups, s.sheet, s.capBottoms, sub(0, gaps ? 0.55 : 0.85));
   let solid = made.solid;
   const notes = made.notes.slice();
   if (made.parts > 1) notes.push(`${made.parts} parts joined into one; the surfaces inside one another removed.`);
