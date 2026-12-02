@@ -36,6 +36,8 @@ export interface ModelPaint {
   faceMaterial: Uint8Array;
   codes: Map<number, string>;
   palette: RGB[];
+  /** the filaments' names where the file gives them ('' for one named from its colour) */
+  names?: string[];
 }
 
 export interface ImportedModel {
