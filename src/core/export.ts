@@ -392,7 +392,11 @@ export async function mixing3mf(m: MixingModel): Promise<Uint8Array[]> {
   const { slots, mixes } = mixSlots(m.palette, m.names);
   const settings = mixProjectSettings(m.spools, mixes, m.layer);
   const name = m.name || 'model';
-  const slotOf = (colour: number) => slots[colour] ?? slots[0] ?? 1;
+  const slotOf = (colour: number) => {
+    const slot = slots[colour];
+    if (slot === undefined) throw new Error(`Colour ${colour + 1} is painted on the model but the palette has only ${slots.length} colours: add it back (or paint it in a mix) to save for colour mixing.`);
+    return slot;
+  };
   const state = (s: number) => slotOf(Math.max(0, s - 1));
   const P = m.mesh.positions, T = m.mesh.triangles;
   // standing on the plate, in its middle

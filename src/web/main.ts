@@ -322,10 +322,11 @@ async function openModel(model: ImportedModel, fileName: string) {
   loaded = l;
   // paint the file already had
   if (model.paint) {
-    let colours = model.paint.palette.slice(0, MAX_COLOURS);
+    // all its colours: a colour-mixing palette holds more than a slicer's 16
+    let colours = model.paint.palette.slice(0, MAX_PAINT);
     let most = 0;
     for (const m of model.paint.faceMaterial) most = Math.max(most, m);
-    while (colours.length <= most && colours.length < MAX_COLOURS) colours.push(SPARE[colours.length]);
+    while (colours.length <= most && colours.length < MAX_PAINT) colours.push(SPARE[colours.length] ?? [150, 150, 150]);
     if (!colours.length) colours = DEFAULT_PALETTE.slice(0, 4);
     palette = colours;
     names = colours.map((_, i) => model.paint!.names?.[i] ?? '');
@@ -2535,7 +2536,8 @@ async function slotOf(pm: ProjectModel, at: number, span: number): Promise<Slot>
   place(l);
   l.textured = new TexturedView(l.model, looks(l));
   let p: PaintView | null = null, pick: Picker | null = null;
-  const colours = pm.palette.slice(0, MAX_COLOURS);
+  // all its colours: a colour-mixing palette holds more than a slicer's 16
+  const colours = pm.palette.slice(0, MAX_PAINT);
   const named = colours.map((_, i) => pm.names?.[i] ?? '');
   if (pm.paint) {
     p = new PaintView(l.model.mesh, colours, named);

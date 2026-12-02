@@ -86,6 +86,19 @@ export async function smokeMixing({ page, check, open, out, unzip }) {
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   const after = await page.evaluate(() => JSON.stringify({ names: window.modelPainter.names, palette: window.modelPainter.palette, mixing: window.modelPainter.plan?.mixing }));
   check(after === before && !(await page.isDisabled('#export-mixing')), `a project opened again keeps its mixes and their recipes${after === before ? '' : `: ${before} / ${after}`}`);
+  // more mixes than a slicer's 16 colours come back too (they were cut to 16, and the P3C printed the rest as colour 1)
+  const many = await page.evaluate(async () => {
+    const mp = window.modelPainter;
+    const ids = ['C100', 'M100', 'Y100', 'K100', 'W100', 'C50-W50', 'M50-W50', 'Y50-W50', 'C50-M50', 'C50-Y50', 'M50-Y50', 'K50-W50', 'C25-W75', 'M25-W75', 'Y25-W75', 'K25-W75', 'C75-W25', 'M75-W25', 'Y75-W25', 'K75-W25'];
+    mp.usePalette(ids.map((_, i) => [(i * 37) % 255, (i * 91) % 255, (i * 53) % 255]), ids, null);
+    for (let f = 0; f < mp.paint.count; f++) mp.paint.paintFaces([f], 8 + f);
+    return Array.from(await mp.projectFile());
+  });
+  await open(['cube.ply']);
+  await page.evaluate(async (b) => { await window.modelPainter.openProject(Uint8Array.from(b), 'many.mpaint'); }, many);
+  await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
+  const reopened = await page.evaluate(() => ({ palette: window.modelPainter.palette.length, most: Math.max(...window.modelPainter.paint.faceMaterial) }));
+  check(reopened.palette === 20 && reopened.most === 19 && !(await page.isDisabled('#export-mixing')), `a project with 20 mixes opens again with all 20: ${JSON.stringify(reopened)}`);
   await page.click('button[data-tab="textures"]');
   await page.click('#prepare-texture');
   await page.waitForSelector('dialog#prepare-texture #tex-mode button.active');
