@@ -6,7 +6,9 @@
 // tools on a cube, with text in a bundled font and an icon stamped on it,
 // the views, and the Save choices (baked paint, every piece in one file); the
 // work saved as a project file and to the library, and opened again as it
-// was, after a reload too. Run with `npm run smoke` (it builds first); it
+// was, after a reload too. A rigged GLB is posed on the Pose tab (an
+// animation's frame, a bone turned, its paint kept), and a body in a coat
+// with a cape cleaned on the Clean tab. Run with `npm run smoke` (it builds first); it
 // needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -177,6 +179,76 @@ const ply = ['ply', 'format ascii 1.0', 'element vertex 8', 'property float x', 
   ...C.map((p) => `${p.map((v) => v * s).join(' ')} ${p[2] > 0 ? '220 30 30' : '30 60 220'}`),
   ...tris.map((t) => `3 ${t[0]} ${t[1]} ${t[2]}`)].join('\n');
 writeFileSync(join(out, 'cube.ply'), ply);
+
+// for the Pose tab: a GLB of a column 100 mm tall on two bones (the spine half way up holds the top half), with an
+// animation bending the spine a quarter turn, as Dark STL's Export for Model Painter writes them (TRS joints,
+// inverse bind matrices of the pose shown, LINEAR tracks in seconds, extras.fps)
+function glbOf(json, arrays) {
+  const views = [], accessors = [], parts = [];
+  let length = 0;
+  for (const a of arrays) {
+    const bytes = Buffer.from(a.data.buffer, a.data.byteOffset, a.data.byteLength);
+    const pad = (4 - (bytes.length % 4)) % 4;
+    views.push({ buffer: 0, byteOffset: length, byteLength: bytes.length });
+    const acc = { bufferView: views.length - 1, componentType: a.data instanceof Float32Array ? 5126 : a.data instanceof Uint16Array ? 5123 : 5121, count: a.count, type: a.type };
+    if (a.min) Object.assign(acc, { min: a.min, max: a.max });
+    accessors.push(acc);
+    parts.push(bytes, Buffer.alloc(pad));
+    length += bytes.length + pad;
+  }
+  let text = Buffer.from(JSON.stringify({ asset: { version: '2.0' }, ...json, buffers: [{ byteLength: length }], bufferViews: views, accessors }));
+  text = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4, 0x20)]);
+  const bin = Buffer.concat(parts);
+  const head = Buffer.alloc(12); head.writeUInt32LE(0x46546c67, 0); head.writeUInt32LE(2, 4); head.writeUInt32LE(12 + 8 + text.length + 8 + bin.length, 8);
+  const ch = (len, kind) => { const b = Buffer.alloc(8); b.writeUInt32LE(len, 0); b.writeUInt32LE(kind, 4); return b; };
+  return Buffer.concat([head, ch(text.length, 0x4e4f534a), text, ch(bin.length, 0x004e4942), bin]);
+}
+{
+  // Y up, metres: a 20 × 100 × 20 mm column in 10 rings
+  const pos = [], idx = [], joints = [], weights = [];
+  const ring = [[-0.01, -0.01], [0.01, -0.01], [0.01, 0.01], [-0.01, 0.01]];
+  for (let r = 0; r <= 10; r++) for (const [x, z] of ring) { const y = r * 0.01; pos.push(x, y, z); joints.push(y > 0.05 ? 1 : 0, 0, 0, 0); weights.push(1, 0, 0, 0); }
+  for (let r = 0; r < 10; r++) for (let k = 0; k < 4; k++) {
+    const a = r * 4 + k, b = r * 4 + ((k + 1) % 4), c = a + 4, d = b + 4;
+    idx.push(a, b, d, a, d, c);
+  }
+  idx.push(0, 2, 1, 0, 3, 2, 40, 41, 42, 40, 42, 43);
+  const ibm = new Float32Array(32); [0, 5, 10, 15, 16, 21, 26, 31].forEach((i) => { ibm[i] = 1; }); ibm[16 + 13] = -0.05;
+  const s = Math.SQRT1_2;
+  const gltf = {
+    scene: 0, scenes: [{ nodes: [0, 1] }],
+    nodes: [{ mesh: 0, skin: 0, name: 'column' }, { name: 'Hips', children: [2], translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, { name: 'Spine', translation: [0, 0.05, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, JOINTS_0: 1, WEIGHTS_0: 2 }, indices: 3 }] }],
+    skins: [{ joints: [1, 2], inverseBindMatrices: 4 }],
+    animations: [{ name: 'Bend', extras: { fps: 30 }, samplers: [{ input: 5, output: 6, interpolation: 'LINEAR' }, { input: 7, output: 8, interpolation: 'LINEAR' }], channels: [{ sampler: 0, target: { node: 2, path: 'rotation' } }, { sampler: 1, target: { node: 1, path: 'translation' } }] }],
+  };
+  writeFileSync(join(out, 'rigged.glb'), glbOf(gltf, [
+    { data: Float32Array.from(pos), type: 'VEC3', count: pos.length / 3, min: [-0.01, 0, -0.01], max: [0.01, 0.1, 0.01] },
+    { data: Uint8Array.from(joints), type: 'VEC4', count: joints.length / 4 },
+    { data: Float32Array.from(weights), type: 'VEC4', count: weights.length / 4 },
+    { data: Uint16Array.from(idx), type: 'SCALAR', count: idx.length },
+    { data: ibm, type: 'MAT4', count: 2 },
+    { data: Float32Array.from([0, 1]), type: 'SCALAR', count: 2, min: [0], max: [1] },
+    { data: Float32Array.from([0, 0, 0, 1, 0, 0, s, s]), type: 'VEC4', count: 2 },
+    { data: Float32Array.from([0]), type: 'SCALAR', count: 1, min: [0], max: [0] },
+    { data: Float32Array.from([0, 0, 0]), type: 'VEC3', count: 1 },
+  ]));
+}
+// for the Clean tab: a body inside a coat (each closed) with a cape hanging behind, in millimetres
+{
+  const lines = [];
+  let base = 0;
+  const boxOf = (name, lo, hi) => {
+    lines.push(`o ${name}`, ...C.map((p) => `v ${p.map((v, d) => (v < 0 ? lo[d] : hi[d])).join(' ')}`), ...QUADS.map((q) => `f ${q.map((v) => v + base + 1).join(' ')}`));
+    base += 8;
+  };
+  boxOf('body', [-10, -8, 10], [10, 8, 50]);
+  boxOf('coat', [-15, -12, 5], [15, 12, 55]);
+  lines.push('o cape');
+  for (let r = 0; r <= 4; r++) for (let c = 0; c <= 4; c++) lines.push(`v ${-15 + c * 7.5} 20 ${10 + r * 10}`);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) { const a = base + r * 5 + c + 1; lines.push(`f ${a} ${a + 1} ${a + 6}`, `f ${a} ${a + 6} ${a + 5}`); }
+  writeFileSync(join(out, 'coat.obj'), lines.join('\n'));
+}
 
 // ---------- a static server for dist ----------
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
@@ -443,6 +515,143 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const original = await page.evaluate(() => ({ n: window.modelPainter.paint.count, codes: window.modelPainter.paint.codes.size }));
   check(original.n === 26 && original.codes > 0, `and the original, with its own paint: ${JSON.stringify(original)}`);
   await page.click('#finish-show button[data-show="finished"]');
+}
+
+// the Pose tab: a rigged GLB posed by an animation's frame and a bone turned, its paint kept on the same faces;
+// a pose saved; the project keeps the pose and the model as imported
+{
+  const info = await open(['rigged.glb']);
+  check(/84 triangles/.test(info), `the rigged GLB opens: ${info}`);
+  const extent = () => page.evaluate(() => {
+    const P = window.modelPainter.loaded.model.mesh.positions;
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < P.length; i += 3) for (let d = 0; d < 3; d++) { lo[d] = Math.min(lo[d], P[i + d]); hi[d] = Math.max(hi[d], P[i + d]); }
+    return hi.map((v, d) => Math.round(v - lo[d]));
+  });
+  check(JSON.stringify(await extent()) === '[20,20,100]', `it stands 100 mm tall: ${await extent()}`);
+  // the top half painted colour 2
+  await page.click('button[data-tab="paint"]');
+  const paint0 = await page.evaluate(() => {
+    const l = window.modelPainter.loaded, p = window.modelPainter.paint;
+    const P = l.model.mesh.positions, T = l.model.mesh.triangles, top = [];
+    for (let f = 0; f < T.length / 3; f++) if ([0, 1, 2].every((k) => P[T[f * 3 + k] * 3 + 2] > 50)) top.push(f);
+    p.paintFaces(top, 2);
+    return Array.from(p.faceMaterial).join('');
+  });
+  await page.click('button[data-tab="pose"]');
+  const what = await page.textContent('#pose-what');
+  check(/2 bones, 1 animation/.test(what), `the Pose tab reads its skeleton and animation: ${what}`);
+  check(await page.isVisible('#pose-bones'), 'and lists its bones');
+  const before = await page.evaluate(() => window.modelPainter.loaded.version);
+  // the animation's last frame: the spine bent a quarter turn
+  await page.selectOption('#pose-animation', 'Bend');
+  await page.waitForFunction(() => !document.getElementById('pose-frame-row').classList.contains('hidden'));
+  await page.evaluate(() => { const r = document.getElementById('pose-frame'); r.value = '30'; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => window.modelPainter.sources.host.session()?.state.pose.animation?.frame === 30, null, { timeout: 20000 });
+  const bent = await extent();
+  check(bent[2] < 70 && bent[0] > 50, `frame 30 of Bend bends it over: ${bent} mm`);
+  const paint1 = await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''));
+  check(paint1 === paint0, 'its paint stays on the same faces');
+  check((await page.evaluate(() => window.modelPainter.loaded.version)) > before, 'and what was made from it before is out of date');
+  // a bone turned on top, picked from the tree, with the rings on it
+  await page.click('#pose-bones li[data-bone="1"]');
+  check(await page.evaluate(() => window.modelPainter.poseTab.gizmo.object === window.modelPainter.poseTab.handle), 'the rings sit on the bone picked');
+  await page.selectOption('#pose-animation', '');
+  await page.waitForFunction(() => !window.modelPainter.sources.host.session()?.state.pose.animation, null, { timeout: 20000 });
+  check(JSON.stringify(await extent()) === '[20,20,100]', `None stands it in its bind pose again: ${await extent()}`);
+  await page.evaluate(() => { const r = document.getElementById('pose-x'); r.value = '90'; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => window.modelPainter.sources.host.session()?.state.pose.bones.Spine?.[0] === 90, null, { timeout: 20000 });
+  const turned = await extent();
+  check(turned[2] < 70 && turned[1] > 50, `Spine turned 90° round X leans it over: ${turned} mm`);
+  check((await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''))) === paint0, 'with its paint still on the same faces');
+  // saved by name for the skeleton
+  await page.fill('#pose-name', 'Leaning');
+  await page.click('#pose-save');
+  check(/Leaning/.test(await page.textContent('#pose-saved')), `the pose is saved: ${await page.textContent('#pose-saved')}`);
+  // the project keeps the model as imported, its skeleton and the pose
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#project-file')]);
+  const file = join(out, 'posed.mpaint');
+  await download.saveAs(file);
+  const files = unzip(readFileSync(file));
+  const head = JSON.parse(files.get('project.json').toString());
+  check(!!head.models.original.source?.base.rig && head.models.original.source.pose.bones.Spine?.[0] === 90 && files.has('original/source/rig/animation-0.f32'),
+    `the project keeps the skeleton, the animation and the pose: ${JSON.stringify(head.models.original.source?.pose)}`);
+  await open(['cube.ply']);
+  await page.evaluate(() => { document.getElementById('status').textContent = ''; });
+  await page.setInputFiles('#model-file', file);
+  await page.waitForFunction(() => /as it was saved|couldn't|:/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
+  await page.click('button[data-tab="pose"]');
+  const back = await page.evaluate(() => window.modelPainter.sources.host.session()?.state.pose.bones.Spine);
+  check(JSON.stringify(back) === '[90,0,0]' && JSON.stringify(await extent()) === JSON.stringify(turned), `the project opens posed: ${back}, ${await extent()} mm`);
+  check((await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''))) === paint0, 'with its paint');
+  await page.click('#pose-reset');
+  await page.waitForFunction(() => Object.keys(window.modelPainter.sources.host.session()?.state.pose.bones ?? { x: 1 }).length === 0, null, { timeout: 20000 });
+  check(JSON.stringify(await extent()) === '[20,20,100]', `and can be posed again: Reset every bone stands it up: ${await extent()}`);
+  // the rings turned a twelfth of a turn round the bone's own X: the bone turns so
+  await page.click('#pose-bones li[data-bone="1"]');
+  const ringTurn = await page.evaluate(async () => {
+    const t = window.modelPainter.poseTab;
+    t.startDrag();
+    t.handle.rotateX(Math.PI / 6);
+    t.handle.updateMatrixWorld(true);
+    t.dragged();
+    await t.endDrag();
+    return window.modelPainter.sources.host.session().state.pose.bones.Spine;
+  });
+  check(JSON.stringify(ringTurn) === '[30,0,0]', `turning the rings turns the bone about its own axes: ${JSON.stringify(ringTurn)}, ${await extent()} mm`);
+  // a model attached to the spine: a part of the model with its own paint, moving with the bone
+  const n0 = await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
+  await page.setInputFiles('#attach-file', join(out, 'cube.ply'));
+  await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n + 12, n0, { timeout: 20000 });
+  check(/cube/.test(await page.textContent('#attach-list')), `a model is attached to the bone: ${await page.textContent('#attach-list')}`);
+  const cubeAt = () => page.evaluate(() => {
+    // a corner of it (its middle is on the bone's point, which the bone turns about)
+    const l = window.modelPainter.loaded, P = l.original, T = l.model.mesh.triangles, v = T[T.length - 36];
+    return [0, 1, 2].map((d) => Math.round(P[v * 3 + d] * 1000));
+  });
+  const held = await cubeAt();
+  await page.evaluate(() => { const r = document.getElementById('pose-x'); r.value = '-60'; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => window.modelPainter.sources.host.session()?.state.pose.bones.Spine?.[0] === -60, null, { timeout: 20000 });
+  const moved = await cubeAt();
+  check(JSON.stringify(held) !== JSON.stringify(moved) && (await page.evaluate(() => window.modelPainter.paint.faceMaterial.length)) === n0 + 12, `it moves with its bone (${held} → ${moved} mm) and is painted with the rest`);
+}
+
+// the Clean tab: a body inside a coat, with a cape: the hidden body and the open cape removed, the paint kept,
+// and a step taken away brings its faces back with their paint
+{
+  const info = await open(['coat.obj']);
+  check(/56 triangles/.test(info), `the body in a coat opens: ${info}`);
+  await page.click('button[data-tab="paint"]');
+  await page.evaluate(() => { const p = window.modelPainter.paint; p.paintFaces(Array.from({ length: 12 }, (_, i) => i), 1); p.paintFaces(Array.from({ length: 12 }, (_, i) => 12 + i), 3); });
+  await page.click('button[data-tab="clean"]');
+  check((await page.locator('#clean-parts li').count()) === 3, `the Clean tab lists its 3 parts: ${await page.textContent('#clean-parts')}`);
+  const faces = () => page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
+  const colours = () => page.evaluate(() => { const c = {}; for (const m of window.modelPainter.paint.faceMaterial) c[m] = (c[m] ?? 0) + 1; return c; });
+  await page.click('#clean-hidden-parts');
+  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 1, null, { timeout: 30000 });
+  const row1 = await page.textContent('#clean-steps');
+  check(/removed 1 part, 12 faces/.test(row1) && (await faces()) === 44, `the body hidden in the coat is removed: ${row1} (${await faces()} faces)`);
+  check(JSON.stringify(await colours()) === '{"0":32,"3":12}', `the coat keeps its paint: ${JSON.stringify(await colours())}`);
+  await page.click('#clean-find-sheets');
+  await page.waitForFunction(() => document.querySelectorAll('#clean-sheets li').length > 0, null, { timeout: 30000 });
+  const sheets = await page.textContent('#clean-sheets');
+  check(/Open sheet/.test(sheets) && /32 faces/.test(sheets), `the cape is found as an open sheet: ${sheets}`);
+  await page.locator('#clean-sheets li input').first().check();
+  await page.click('#clean-remove-sheets');
+  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 2, null, { timeout: 30000 });
+  check((await faces()) === 12 && JSON.stringify(await colours()) === '{"3":12}', `the ticked sheet is removed: ${await faces()} faces, ${JSON.stringify(await colours())}`);
+  // the first step taken away: the body is back, painted as it was
+  await page.locator('#clean-steps li button').first().click();
+  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 1, null, { timeout: 30000 });
+  check((await faces()) === 24 && JSON.stringify(await colours()) === '{"1":12,"3":12}', `taking the first step away brings the body back with its paint: ${await faces()} faces, ${JSON.stringify(await colours())}`);
+  const steps = await page.evaluate(() => JSON.stringify(window.modelPainter.sources.host.session().state.clean.steps.map((s) => [s.op, s.kind])));
+  check(steps === '[["remove","sheets"]]', `the list keeps the other step: ${steps}`);
+  await page.click('button[data-tab="finish"]');
+  await page.click('#finish-run');
+  await page.waitForFunction(() => !document.getElementById('finish-result').classList.contains('hidden') || /couldn't|failed/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
+  check(await page.isVisible('#finish-result'), `the cleaned model is made watertight: ${await page.textContent('#status')}`);
+  await page.click('button[data-tab="clean"]');
+  check(/watertight model is shown/.test(await page.textContent('#clean-what')), `the Clean tab works on the original only: ${await page.textContent('#clean-what')}`);
 }
 
 // the hand tools on the cube
