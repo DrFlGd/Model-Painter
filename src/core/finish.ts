@@ -694,6 +694,9 @@ async function makeSolid(o: Origins, mesh: IndexedMesh, groups: ArrayLike<number
 
 const idle = () => new Promise((r) => setTimeout(r, 0));
 
+/** A shell with less volume than this (mm³: a cube 0.2 mm across) is a sliver, not something to print. */
+const SPECK = 0.01;
+
 /** The solid with every hollow sealed inside it filled: the solid, how many, and their volume. */
 function fillHollows(o: Origins, s: Manifold): { solid: Manifold; hollows: number; volume: number } {
   const { mesh, source } = o.read(s);
@@ -1151,8 +1154,17 @@ export async function makeWatertight(mesh: IndexedMesh, groups: ArrayLike<number
     await idle();
     solid = hollowOut(o, solid, s, notes);
   }
-  const pieces = solid.decompose();
-  const shells = pieces.length;
+  let pieces = solid.decompose();
+  // slivers with next to no volume, left where many parts' surfaces met when they were joined
+  const kept = pieces.filter((p) => Math.abs(p.volume()) >= SPECK);
+  if (kept.length && kept.length < pieces.length) {
+    notes.push(`${plural(pieces.length - kept.length, 'sliver')} with no volume, left where parts met, removed.`);
+    solid.delete();
+    solid = o.m.Manifold.compose(kept);
+    for (const p of pieces) p.delete();
+    pieces = kept.length > 1 ? solid.decompose() : [];
+  }
+  const shells = Math.max(1, pieces.length);
   for (const p of pieces) p.delete();
   if (shells > 1) notes.push(`${shells} separate pieces don't touch the rest; each is watertight.`);
   progress?.(0.98, 'Done');

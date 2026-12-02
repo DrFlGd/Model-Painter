@@ -1843,7 +1843,7 @@ dependencies = [
 
 [[package]]
 name = "model-workshop"
-version = "0.15.0"
+version = "0.15.2"
 dependencies = [
  "reqwest",
  "serde",
