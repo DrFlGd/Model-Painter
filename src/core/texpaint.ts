@@ -40,7 +40,11 @@ export const MANY_LEAVES = 3_000_000;
 const FLAT_DISTANCE = 0.04; // Oklab distance under which neighbouring texels count as one flat colour
 const VIVID_FLATTEN = 0.5; // at vivid 1 the areas count as area^0.5
 const VIVID_CHROMA = 6; // at vivid 1 a colour of Oklab chroma 0.1 counts 1.6 times as much
-const VIVID_HUE = 3; // at vivid 1 differences of hue and colourfulness count 4 times as much as light and dark
+const VIVID_HUE = 3; // at vivid 1 differences of hue and colourfulness count 4 times as much (at middle lightness)
+const VIVID_LIGHT = 0.5; // and light and dark half as much
+const VIVID_SHADE = 1; // darker colours' hue counts for more, as (VIVID_MID / L) ^ (this × vivid)
+const VIVID_MID = 0.6;
+const VIVID_FLOOR = 0.2;
 const VIVID_BRIGHT = 0.3; // the brightest share of a colour's area that its filament moves toward, by vivid
 const FLAT_SHARE = 0.25; // the palette is learned from flat texels when they cover at least this share of the surface
 const LATTICE = [1, 2, 3, 4, 6, 8, 11, 16]; // sample lattices per piece: n * n points
@@ -166,11 +170,37 @@ function adjustedCube(s: TextureSettings): { rgb: Float32Array; lab: Float32Arra
 const exCache = new Map<string, { rgb: Float32Array; lab: Float32Array }>();
 
 /** The nearest palette colour of every cube cell, after the settings' adjustments. */
+/**
+ * Moves the Oklab colour at `out[at * 3]` into the space colours are compared
+ * in at `vivid` (0 leaves it as it is): light and dark count for less, hue
+ * and colourfulness for more, and the more so the darker the colour, so a
+ * purple in shadow stays nearer the same purple in the light than a brown of
+ * the same darkness. Shading painted into a texture then counts for less than
+ * what the surface is coloured.
+ */
+function vividSpace(out: Float32Array, at: number, vivid: number) {
+  const v = Math.min(Math.max(vivid || 0, 0), 1);
+  if (!(v > 0)) return;
+  const L = out[at * 3];
+  const k = (1 + VIVID_HUE * v) * (VIVID_MID / Math.max(L, VIVID_FLOOR)) ** (VIVID_SHADE * v);
+  out[at * 3] = L * (1 - VIVID_LIGHT * v);
+  out[at * 3 + 1] *= k;
+  out[at * 3 + 2] *= k;
+}
+
+/** The Oklab colours of the cube (or a palette) in the space they are compared in at `vivid`. */
+function inVividSpace(lab: Float32Array, vivid: number): Float32Array {
+  if (!(vivid > 0)) return lab;
+  const out = lab.slice();
+  for (let i = 0; i < out.length / 3; i++) vividSpace(out, i, vivid);
+  return out;
+}
+
 function lutFor(palette: RGB[], s: TextureSettings): Uint8Array {
-  const { lab } = adjustedCube(s);
+  const lab = inVividSpace(adjustedCube(s).lab, s.vivid);
   const k = palette.length;
   const plab = new Float32Array(k * 3);
-  palette.forEach((c, i) => oklab(c[0] / 255, c[1] / 255, c[2] / 255, plab, i * 3));
+  palette.forEach((c, i) => { oklab(c[0] / 255, c[1] / 255, c[2] / 255, plab, i * 3); vividSpace(plab, i, s.vivid); });
   const lut = new Uint8Array(CUBE_CELLS);
   for (let c = 0; c < CUBE_CELLS; c++) {
     const L = lab[c * 3], A = lab[c * 3 + 1], B = lab[c * 3 + 2];
@@ -488,26 +518,25 @@ function surfaceHistogram(input: PaintInput, s: TextureSettings, progress?: Prog
 }
 
 /**
- * Makes small and colourful areas count for more (and returns how much the
- * colours' a and b were stretched, for colours compared with them): the weights (areas) are
+ * Makes small and colourful areas count for more, and moves the colours into
+ * the space they are compared in (vividSpace): the weights (areas) are
  * flattened (a power under 1) so a big area no longer swamps the rest, and
  * each is raised by its colour's chroma, so the green eyes or a purple
  * stalk on a mostly brown model get a colour of their own instead of being
  * averaged into a muddy brown. 0 leaves the areas as they are.
  */
-function vividWeights(pts: Float32Array, wts: Float64Array, vivid: number): number {
+function vividWeights(pts: Float32Array, wts: Float64Array, vivid: number) {
   const v = Math.min(Math.max(vivid, 0), 1);
-  if (!(v > 0)) return 1;
+  if (!(v > 0)) return;
   let total = 0;
   for (let i = 0; i < wts.length; i++) total += wts[i];
-  if (!(total > 0)) return 1;
-  const power = 1 - VIVID_FLATTEN * v, stretch = 1 + VIVID_HUE * v;
+  if (!(total > 0)) return;
+  const power = 1 - VIVID_FLATTEN * v;
   for (let i = 0; i < wts.length; i++) {
     const chroma = Math.hypot(pts[i * 3 + 1], pts[i * 3 + 2]);
     wts[i] = (wts[i] / total) ** power * (1 + VIVID_CHROMA * v * chroma);
-    pts[i * 3 + 1] *= stretch; pts[i * 3 + 2] *= stretch;
+    vividSpace(pts, i, v);
   }
-  return stretch;
 }
 
 /**
@@ -572,9 +601,9 @@ export function suggestPalette(input: PaintInput, settings: Partial<TextureSetti
   for (let c = 0; c < CUBE_CELLS; c++) if (learn[c] > 0) used.push(c);
   const pts = new Float32Array(used.length * 3), wts = new Float64Array(used.length);
   used.forEach((c, i) => { pts.set(lab.subarray(c * 3, c * 3 + 3), i * 3); wts[i] = learn[c]; });
-  const stretch = vividWeights(pts, wts, s.vivid);
+  vividWeights(pts, wts, s.vivid);
   const fixed = new Float32Array(keep.length * 3);
-  keep.forEach((c, i) => { oklab(c[0] / 255, c[1] / 255, c[2] / 255, fixed, i * 3); fixed[i * 3 + 1] *= stretch; fixed[i * 3 + 2] *= stretch; });
+  keep.forEach((c, i) => { oklab(c[0] / 255, c[1] / 255, c[2] / 255, fixed, i * 3); vividSpace(fixed, i, s.vivid); });
   progress?.(0.2, 'Choosing the colours');
   let centres = kmeans(pts, wts, colours, fixed);
   if (s.tolerance > 0 && centres.length > 3) centres = mergeClose(pts, wts, centres, s.tolerance / 100, keep.length);
@@ -591,17 +620,18 @@ export function suggestPalette(input: PaintInput, settings: Partial<TextureSetti
   }
   palette = palette.filter((c, i) => palette.findIndex((d) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2]) === i);
   const isKept = (c: RGB) => keep.some((d) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2]);
-  // the share of the surface each colour takes counts every texel, flat or not
+  // the share of the surface each colour takes counts every texel, flat or not, compared as the textures are reduced (lutFor)
+  const vlab = inVividSpace(lab, s.vivid);
   const shares = (pal: RGB[]) => {
     const cov = new Float64Array(pal.length);
     const plab = new Float32Array(pal.length * 3);
-    pal.forEach((c, i) => oklab(c[0] / 255, c[1] / 255, c[2] / 255, plab, i * 3));
+    pal.forEach((c, i) => { oklab(c[0] / 255, c[1] / 255, c[2] / 255, plab, i * 3); vividSpace(plab, i, s.vivid); });
     let sum = 0;
     for (let c = 0; c < CUBE_CELLS; c++) {
       if (!(hist[c] > 0)) continue;
       let best = 0, bd = Infinity;
       for (let i = 0; i < pal.length; i++) {
-        const d = (lab[c * 3] - plab[i * 3]) ** 2 + (lab[c * 3 + 1] - plab[i * 3 + 1]) ** 2 + (lab[c * 3 + 2] - plab[i * 3 + 2]) ** 2;
+        const d = (vlab[c * 3] - plab[i * 3]) ** 2 + (vlab[c * 3 + 1] - plab[i * 3 + 1]) ** 2 + (vlab[c * 3 + 2] - plab[i * 3 + 2]) ** 2;
         if (d < bd) { bd = d; best = i; }
       }
       cov[best] += hist[c]; sum += hist[c];
