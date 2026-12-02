@@ -134,6 +134,52 @@ Parity with Gus Gus Goose and Print Factory:
   a project of its own, and the last 20 of those are kept.
 - Not kept in a project: the undo history.
 
+## 0.5 (in progress)
+
+Paint tools (feat/paint-tools):
+- One engine for tools that paint by place (core/paint-ops/field.ts): a field
+  gives each point of the surface a colour or leaves it; `paintField` paints
+  it like the brush, splitting triangles only where the field's edge crosses
+  them (fields that know their distance to their edge answer for whole
+  pieces at once). It never paints over a protected colour and can be held
+  to a set of triangles. PaintModel gained `editFace`/`editDone`,
+  `paintFace`, `touched` and `stepFaces` for tools outside it.
+- B1 Symmetry (symmetry.ts): mirrors across X, Y, Z and N-fold turns about
+  an axis, through the model's middle or a picked point; a field becomes the
+  union of its copies. Fill seeds its copies at the nearest surface point of
+  each mirrored click (within 3 % of the model's size); screen stamps
+  (corners, text, pictures) paint each copy through its mirrored place
+  (labels.ts, a copy of paintLabels: a copy shows where the stamp's pixel
+  shows a surface within a hair of it). Wrap stamps (feat/stamps) would
+  need the same hook.
+- B2 Height and slope (height.ts): bands of height, each a colour; faces up
+  or down within an angle; soft edges by 8 × 8 ordered dithering in the
+  plane the surface faces most. Preview is a real undo step undone again.
+- B3 Lines, shapes, bands (geodesic.ts, shapes.ts): a path over the surface
+  by A* over corners and edge middles, painted as a tube; shapes as prisms
+  over the surface (outlines from Print Factory); bands as slabs.
+- B4 Tips: round, square to the screen, soft (dithered falloff), sponge
+  (noise); the eraser paints colour 1; pen pressure scales the radius.
+- B5 Protect and "paint only on" for every tool here, the fill and the
+  screen stamps.
+- B6 Pattern fill (pattern.ts): stripes, checks, hexagons, dots (2D,
+  triplanar with a dithered blend), camouflage and cells (3D); a fill region
+  is found by the bucket in a stand-in colour, then patterned.
+- B7 Clean-up (cleanup.ts): grow and shrink measure from the colour's
+  border segments (sub-triangle); smoothing (Gus Gus Goose's smoothBorders
+  and modeFilter on the leaves made real, border triangles split finer near
+  the borders first) and speck removal. Auto-segment (segment.ts) cuts at
+  inward folds (and optionally sharp ridges), merging small pieces.
+- D2 Smart parts: a minimax flood from the click (each triangle gets the
+  weakest "strongest fold crossed" to reach it); where the flood breaks
+  through a fold the area before it is a part, nested small to big. About
+  0.2 s on half a million triangles; stops at 60 % of the model.
+- B8 Replace, swap, merge and sort by use, each one undo step with the
+  palette (palette-ops.ts).
+- Not yet: the brush's own BVH (feat/infra) is not used by these tools; the
+  symmetric fill finds mirrored clicks by a linear search; the selection is
+  whole triangles.
+
 ## Next
 
 - Dark STL retires its Finish, Cut and Paint tabs now that Model Painter has
