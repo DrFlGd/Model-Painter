@@ -17,6 +17,7 @@
         <button data-tab="cut" id="cut-tab-button">Cut</button>
         <button data-tab="textures" id="textures-tab-button">Textures</button>
         <button data-tab="paint" id="paint-tab-button">Paint</button>
+        <button data-tab="print" id="print-tab-button" title="Colour changes, print checks and plates">Print</button>
       </nav>
       <div class="top-actions">
         <button id="library" title="Saved projects and autosaves" aria-label="Library">Library</button>
@@ -72,6 +73,12 @@
             <label class="check"><input type="checkbox" id="finish-loose" /><span>Remove loose bits<small class="block muted">Separate pieces too small to print on their own.</small></span></label>
             <div class="field sub" id="finish-loose-row"><span>Smaller than</span><span class="val"><input type="number" id="finish-loose-pct" min="0.1" max="100" step="0.5" value="1" /><span class="unit">% of it</span></span></div>
             <div class="field"><span>Open surfaces made</span><span class="val"><input type="number" id="finish-sheet" min="0.2" max="20" step="0.2" value="1.2" /><span class="unit">mm thick</span></span></div>
+            <label class="check"><input type="checkbox" id="finish-hollow" /><span>Hollow it out<small class="block muted">Less filament and time for a big model: the outside and its paint stay as they are, the inside is empty.</small></span></label>
+            <div id="finish-hollow-rows" class="hidden">
+              <div class="field sub" title="How thick the shell is left all round"><span>Walls</span><span class="val"><input type="number" id="finish-hollow-wall" min="0.4" max="20" step="0.2" value="2" /><span class="unit">mm</span></span></div>
+              <div class="field sub" title="Holes up through the bottom into each hollow, to let resin or air out; 0 for none"><span>Drain holes</span><span class="val"><input type="number" id="finish-drain-holes" min="0" max="8" step="1" value="1" /><span class="unit">each</span></span></div>
+              <div class="field sub"><span>Hole diameter</span><span class="val"><input type="number" id="finish-drain-d" min="0.5" max="20" step="0.5" value="3" /><span class="unit">mm</span></span></div>
+            </div>
           </div>
           <div class="step">
             <h2><span class="n">2</span>Stand it on the plate</h2>
@@ -160,6 +167,7 @@
             <div class="field" id="cut-count-row" title="How many on each separate area of the cut face. Automatic puts two where they fit (so the pieces can't turn), else one."><span>How many</span>
               <select id="cut-count"><option value="0">Automatic</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
             </div>
+            <div class="row" id="cut-hand-row" title="Lay the cut flat and put each one where you want it"><button type="button" id="cut-hand">Place them by hand…</button><small class="muted" id="cut-hand-note"></small></div>
             <label class="check" id="cut-flip-row"><input type="checkbox" id="cut-flip" /><span><span id="cut-flip-label">Pegs on the other side</span><small class="block muted">Normally on the side the round handle points to.</small></span></label>
             <label class="check" id="cut-print-dowels-row"><input type="checkbox" id="cut-print-dowels" checked /><span>Make the dowels as pieces too<small class="block muted">Off: holes only, for bought pins or filament of that diameter.</small></span></label>
             <div class="row hidden" id="cut-joint-all-row"><button type="button" id="cut-joint-all" title="Every cut gets this joint and its sizes">Use this joint for every cut</button></div>
@@ -382,6 +390,9 @@
             <p id="history-info" class="small muted"></p>
           </div>
         </section>
+
+        <!-- ============ Print (print-tab.ts) ============ -->
+        <section id="tab-print" class="tab hidden"></section>
       </aside>
 
       <div id="stage" class="stage">

@@ -11,6 +11,7 @@ import type { Stage } from './stage.ts';
 import { Cancelled, type CutOutput, type CutPieceOut, type TextureJobs } from './texture-jobs.ts';
 import { CutPlanes, type PlaneAt, type V3 } from './cut-planes.ts';
 import { PiecesView, pieceColour } from './pieces-view.ts';
+import { placeByHand } from './cut-view.ts';
 import { PaintView } from './paint-view.ts';
 import { TexturedView, type MaterialLook } from './textured.ts';
 import { h, hex } from './prepare-image.ts';
@@ -181,7 +182,10 @@ export class CutTab {
     const b = this.bounds();
     const centre = b?.centre ?? [0, 0, 0];
     const l = Math.hypot(n[0], n[1], n[2]) || 1;
+    const was = c.normal;
     c.normal = n.map((v) => round(v / l, 1e6)) as V3;
+    // sites placed by hand are across the plane: turned, it is another cut
+    if (c.joint.sites && c.normal.some((v, i) => Math.abs(v - was[i]) > 1e-6)) c.joint = { ...c.joint, sites: undefined };
     c.point = centre.map((v, i) => round(v + c.normal[i] * off, 1e4)) as V3;
   }
   private recentre(c: Cut) { this.put(c, c.normal, this.offsetOf(c)); }
@@ -233,13 +237,14 @@ export class CutTab {
     number('cut-magnet-d', 'magnetDiameter', 0.5, 50);
     number('cut-magnet-h', 'magnetHeight', 0.2, 50);
     number('cut-depth', 'depth', 0.5, 100);
-    $('cut-count').addEventListener('change', () => this.setJoint({ count: Number($<HTMLSelectElement>('cut-count').value) || 0 }));
+    $('cut-count').addEventListener('change', () => this.setJoint({ count: Number($<HTMLSelectElement>('cut-count').value) || 0, sites: undefined }));
+    $('cut-hand').onclick = () => void this.placeByHand();
     $('cut-flip').addEventListener('change', () => this.setJoint({ flip: $<HTMLInputElement>('cut-flip').checked }));
     $('cut-print-dowels').addEventListener('change', () => this.setJoint({ printDowels: $<HTMLInputElement>('cut-print-dowels').checked }));
     $('cut-joint-all').onclick = () => {
       const c = this.sel();
       if (!c) return;
-      for (const x of this.cuts) x.joint = { ...c.joint };
+      for (const x of this.cuts) x.joint = { ...c.joint, sites: x === c || x.normal.every((v, i) => v === c.normal[i]) ? c.joint.sites : undefined };
       this.render();
       this.host.changed();
       this.host.status(`Every cut has ${JOINT_NAME[c.joint.kind].toLowerCase()} joints now.`);
@@ -284,8 +289,8 @@ export class CutTab {
     const c = this.sel();
     if (!c) return;
     c.joint = { ...c.joint, ...patch };
-    // new cuts take the joint set last
-    this.saved.joint = { ...c.joint };
+    // new cuts take the joint set last (not where it was placed by hand)
+    this.saved.joint = { ...c.joint, sites: undefined };
     this.remember();
     this.render();
     this.host.changed();
@@ -410,6 +415,10 @@ export class CutTab {
     show('cut-magnet-h-row', j.kind === 'magnets');
     show('cut-depth-row', round || j.kind === 'key');
     show('cut-count-row', round || j.kind === 'magnets');
+    show('cut-hand-row', round || j.kind === 'magnets');
+    $('cut-hand-note').textContent = j.sites ? `${j.sites.length} placed by hand` : '';
+    $<HTMLButtonElement>('cut-hand').disabled = !this.host.source() || this.host.jobs.busy;
+    $<HTMLSelectElement>('cut-count').disabled = !!j.sites;
     show('cut-flip-row', j.kind === 'pegs' || j.kind === 'key');
     show('cut-print-dowels-row', j.kind === 'dowels');
     show('cut-joint-all-row', this.cuts.length > 1);
@@ -422,6 +431,33 @@ export class CutTab {
     $<HTMLSelectElement>('cut-count').value = String(j.count);
     $<HTMLInputElement>('cut-flip').checked = j.flip;
     $<HTMLInputElement>('cut-print-dowels').checked = j.printDowels;
+  }
+
+  /** The selected cut laid flat, its pegs, dowels or magnets placed by hand there. */
+  async placeByHand(): Promise<void> {
+    const s = this.host.source(), c = this.sel(), i = this.selected;
+    if (!s || !c || this.host.jobs.busy) return;
+    const j = c.joint;
+    const what = j.kind === 'magnets' ? 'magnet' : j.kind === 'dowels' ? 'dowel' : 'peg';
+    this.host.progress(s.watertight ? 'Laying the cut flat…' : 'Making it solid to cut…', 0.01, () => this.host.jobs.cancel());
+    this.host.changed();
+    let section;
+    try {
+      section = await this.host.jobs.section(`${s.key}:${s.watertight ? 'solid' : s.sheet}`, s.model.faceGroup, s.watertight, s.sheet, { normal: c.normal, point: c.point, joint: { ...j, sites: undefined } }, this.wall(), (f, m) => this.host.progress(m, f));
+    } catch (e) {
+      this.host.status(e instanceof Cancelled ? 'Stopped.' : `The cut couldn't be laid flat: ${errorText(e)}`);
+      return;
+    } finally {
+      this.host.progress(null);
+      this.host.changed();
+    }
+    if (!section.outline.length) { this.host.status(`Cut ${i + 1} doesn't go through the model.`); return; }
+    const sites = await placeByHand({ title: `Cut ${i + 1}, laid flat`, section, sites: j.sites ?? null, what, diameter: j.kind === 'magnets' ? j.magnetDiameter : j.diameter });
+    if (sites === undefined || this.cuts[i] !== c) return;
+    c.joint = { ...c.joint, sites: sites ?? undefined };
+    this.render();
+    this.host.changed();
+    this.host.status(sites ? `Cut ${i + 1} has ${plural(sites.length, what)} placed by hand: cut again to make them.` : `Cut ${i + 1}'s ${what}s are placed for you again.`);
   }
 
   private request(): CutSettings {

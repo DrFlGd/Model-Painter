@@ -47,6 +47,13 @@ export interface Joint {
   flip: boolean;
   /** dowels: the dowels made as pieces too */
   printDowels: boolean;
+  /**
+   * Centres placed by hand, in the plane's own frame (planeFrame: u, v across
+   * it), in place of placeFeatures: each still made shorter, or left out,
+   * where it would break through. An island of the cut face with none is
+   * left flat. Pegs, dowels and magnets only.
+   */
+  sites?: [number, number][];
 }
 
 export const JOINT_DEFAULTS: Joint = { kind: 'pegs', clearance: 0.2, count: 0, diameter: 5, depth: 6, magnetDiameter: 6, magnetHeight: 3, flip: false, printDowels: true };
@@ -89,6 +96,18 @@ export interface Piece {
   volume: number;
 }
 
+/** A cut through the solid laid flat (Cutter.section): loops of [u, v] in mm, holes wound the other way. */
+export interface CutSection {
+  outline: Vec2[][];
+  /** where a feature's middle can go */
+  room: Vec2[][];
+  /** where they go when placed for you */
+  auto: Vec2[];
+  /** the feature's radius (the peg, dowel or magnet), and its hole's, mm */
+  radius: number;
+  hole: number;
+}
+
 export interface JointReport { cut: number; crossed: number; placed: number; skipped: number; kind: JointKind }
 
 export interface CutResult {
@@ -122,6 +141,11 @@ function frame(n: Vec3): [Vec3, Vec3] {
   axis[k] = 1;
   const e1 = unit(cross(n, axis));
   return [e1, cross(n, e1)];
+}
+
+/** The plane's own frame: two unit vectors across it, the u and v of a hand-placed site. */
+export function planeFrame(normal: ArrayLike<number>): [Vec3, Vec3] {
+  return frame(unit(normal));
 }
 
 /** Model millimetres to the plane's frame (u, v across it, w along the normal, 0 on it), column-major. */
@@ -321,16 +345,30 @@ function jointFeatures(m: ManifoldToplevel, n: Vec3, offset: number, j: Joint, p
         }
         const [r, depth] = j.kind === 'magnets' ? [j.magnetDiameter / 2, j.magnetHeight] : [j.diameter / 2, j.depth];
         const hr = r + clr;
-        const centres = placeFeatures(island, hr, wall, j.count, 2 * hr + wall);
+        const byHand = !!j.sites?.length;
+        let centres: Vec2[];
+        if (byHand) {
+          // the sites on this island, each where it has its wall round it
+          const outline = island.toPolygons();
+          const mine = j.sites!.filter(([x, y]) => inside(x, y, outline));
+          if (!mine.length) continue;
+          const room = island.offset(-(hr + wall * 0.999), 'Round');
+          const polys = room.isEmpty() ? [] : room.toPolygons();
+          room.delete();
+          centres = mine.filter(([x, y]) => inside(x, y, polys));
+          out.skipped += mine.length - centres.length;
+          if (!centres.length) continue;
+        } else centres = placeFeatures(island, hr, wall, j.count, 2 * hr + wall);
         if (!centres.length) { out.skipped++; continue; }
         let made = centres.map((c) => roundFeature(m, j, c, r, hr, depth, clr, wall, male, local));
-        if (!made.some(Boolean) && centres.length > 1) {
+        if (!byHand && !made.some(Boolean) && centres.length > 1) {
           // spread out they break through: one in the middle may not
           const deepest = placeFeatures(island, hr, wall, 1, 0);
           made = deepest.length ? [roundFeature(m, j, deepest[0], r, hr, depth, clr, wall, male, local)] : [];
         }
         const fits = made.filter((f): f is Shape[] => f !== null);
-        if (!fits.length) { out.skipped++; continue; }
+        if (byHand) out.skipped += made.length - fits.length;
+        if (!fits.length) { if (!byHand) out.skipped++; continue; }
         for (const f of fits) for (const x of f) {
           if (x.kind === 'add') out.add[si(x.side as Side)].push(x.shape);
           else if (x.kind === 'sub') out.sub[si(x.side as Side)].push(x.shape);
@@ -392,6 +430,36 @@ export class Cutter {
 
   /** mm³ */
   get volume(): number { return this.solid.volume(); }
+
+  /**
+   * The solid where a cut goes through it, flat in the plane's frame
+   * (planeFrame): its outline, where the middle of a peg, dowel or magnet of
+   * the joint has its wall round it, and where they go when placed for you.
+   */
+  section(plane: CutPlane, wall: number): CutSection {
+    const n = unit(plane.normal);
+    const j: Joint = { ...JOINT_DEFAULTS, ...plane.joint };
+    const offset = dot(n, plane.point) + NUDGE;
+    const local = this.solid.transform(toPlane(n, offset));
+    const cs = local.slice(0);
+    local.delete();
+    try {
+      const r = (j.kind === 'magnets' ? j.magnetDiameter / 2 : j.diameter / 2) + Math.max(j.clearance, 0);
+      const w = Math.max(wall, 0.4);
+      const room = cs.offset(-(r + w), 'Round');
+      const auto: Vec2[] = [];
+      const islands = cs.decompose();
+      for (const island of islands) {
+        if (island.area() > 0.5) auto.push(...placeFeatures(island, r, w, j.count, 2 * r + w));
+        island.delete();
+      }
+      const out: CutSection = { outline: cs.toPolygons(), room: room.toPolygons(), auto, radius: r - Math.max(j.clearance, 0), hole: r };
+      room.delete();
+      return out;
+    } finally {
+      cs.delete();
+    }
+  }
 
   /** The solid split along every plane in turn, each cut's joint added, into watertight pieces: the top first, then the dowels. */
   cut(settings: CutSettings, progress?: Progress): CutResult {

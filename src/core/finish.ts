@@ -16,6 +16,8 @@
 //    sleeve and the arm in it): the model as voxels, closed, and the bridges
 //    kept under the real surface where there is no gap.
 // 4. Optionally, loose bits smaller than a share of the model are removed.
+// 5. Optionally, it is hollowed with walls of a thickness and drain holes
+//    (hollow.ts); the inside surfaces are colour 1, like a base.
 //
 // Every triangle of the result says where it came from: the model's triangle
 // it is a piece of (lying in its plane, or behind it on the back of a
@@ -28,6 +30,7 @@ import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { manifold } from './solid.ts';
 import { weld, type IndexedMesh } from './mesh.ts';
 import { blobs, blur, dilateBall, erodeBall, fieldSdf, fillHoles, grid, stepCross, type Grid } from './voxels.ts';
+import { hollowOf } from './hollow.ts';
 
 export interface FinishSettings {
   /** open surfaces are thickened to this, mm */
@@ -46,9 +49,15 @@ export interface FinishSettings {
   baseHeight: number;
   /** how far the base reaches past the model's foot, mm */
   baseMargin: number;
+  /** hollow it with walls this thick, mm (0: solid) */
+  hollow: number;
+  /** drain holes in each hollow (0 to 2) */
+  drainHoles: number;
+  /** mm */
+  drainDiameter: number;
 }
 
-export const FINISH_DEFAULTS: FinishSettings = { sheet: 1.2, fillHollows: true, closeGaps: 0, loose: 0, flatten: 0, base: 'none', baseHeight: 3, baseMargin: 3 };
+export const FINISH_DEFAULTS: FinishSettings = { sheet: 1.2, fillHollows: true, closeGaps: 0, loose: 0, flatten: 0, base: 'none', baseHeight: 3, baseMargin: 3, hollow: 0, drainHoles: 1, drainDiameter: 3 };
 
 /** `Finished.source` for a triangle of the base */
 export const BASE = -2;
@@ -725,6 +734,30 @@ function addBase(o: Origins, s: Manifold, settings: FinishSettings): { solid: Ma
   return { solid: out, note };
 }
 
+/** The solid hollowed (hollow.ts), the hollow's surface and the drain holes made BASE so they take colour 1; the one given is used up. */
+function hollowOut(o: Origins, solid: Manifold, s: FinishSettings, notes: string[]): Manifold {
+  const before = solid.volume();
+  const h = hollowOf(o.m, solid, { wall: s.hollow, holes: s.drainHoles, holeDiameter: s.drainDiameter });
+  notes.push(...h.notes);
+  if (!h.cavity) { for (const x of h.holes) x.delete(); return solid; }
+  const own = (x: Manifold): Manifold | null => {
+    const g = x.getMesh();
+    x.delete();
+    return o.solid(g.vertProperties.length === g.numVert * 3 ? g.vertProperties : positionsOf(g), g.triVerts, BASE, true);
+  };
+  const away = [h.cavity, ...h.holes].map(own).filter((x): x is Manifold => !!x);
+  if (!away.length) return solid;
+  const all = away.length > 1 ? o.m.Manifold.union(away) : away[0];
+  const out = solid.subtract(all);
+  if (away.length > 1) for (const x of away) x.delete();
+  all.delete();
+  if (out.isEmpty() || out.status() !== 'NoError') { out.delete(); notes.push('Hollowing failed: it is left solid.'); return solid; }
+  solid.delete();
+  const saved = before - out.volume();
+  notes.push(`Hollowed with ${s.hollow} mm walls (${plural(h.count, 'hollow')}${h.holes.length ? `, ${plural(h.holes.length, 'drain hole')} ${s.drainDiameter} mm wide in the bottom` : ', no drain holes'}): ${cm3(saved)} cm³ less to print.`);
+  return out;
+}
+
 const cm3 = (mm3: number) => { const c = mm3 / 1000; return c >= 100 ? Math.round(c).toLocaleString('en') : c.toPrecision(3).replace(/\.?0+$/, ''); };
 
 /** The model as one watertight solid with nothing inside it. See the notes at the top. */
@@ -781,6 +814,11 @@ export async function makeWatertight(mesh: IndexedMesh, groups: ArrayLike<number
     const r = addBase(o, solid, s);
     solid = r.solid;
     notes.push(r.note);
+  }
+  if (s.hollow > 0) {
+    progress?.(0.9, 'Hollowing it');
+    await idle();
+    solid = hollowOut(o, solid, s, notes);
   }
   const pieces = solid.decompose();
   const shells = pieces.length;
