@@ -62,6 +62,22 @@ dialog).
    a whole part; corners, text, picture stamps (any picture goes through
    **Prepare image**: background removal, colours, cleanup), and pick a
    colour from the model. Undo and redo with Ctrl+Z and Ctrl+Y.
+
+   **Text** is set in one of 64 fonts that come with the app (Print
+   Factory's: sans, rounded, condensed, display, serif, stencil, pixel,
+   script, handwriting and more), or a TTF, OTF or WOFF file of your own.
+   **Font** opens a picker that shows every font with your text, by style,
+   with a search and a filter for fonts that print well small. Letter height
+   is the height of a capital letter. The text can have several lines (left,
+   centred or right), letter and line spacing, and can **arch** up or down
+   round a circle of the radius you set. An **outline** in a second colour
+   goes round each letter or, as a **bubble**, round the whole text with its
+   gaps and holes filled; set its width and colour. Characters the font lacks
+   come from Noto Sans.
+
+   **Icon…** beside Choose picture opens about 1,000 one-colour icons
+   (Tabler's filled icons and Phosphor's hands), searchable by name; an icon
+   is stamped like a picture, in the highlighted colour.
 6. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
    object's own filament), a 3MF split into one solid part per colour (for a
    closed model, such as the watertight one), or an STL. **Each piece** saves
@@ -81,6 +97,14 @@ painted 3MF from this app, Dark STL, Bambu Studio, OrcaSlicer or PrusaSlicer
 comes back with its paint). Textures: DDS (BC1 to BC7 and plain), PNG, TGA,
 JPEG, WebP, BMP and GIF.
 
+## Licences
+
+The fonts, icons and code that come from elsewhere are listed in
+`public/NOTICE.txt` (`NOTICE.txt` in the app), with their licence texts beside
+it: the fonts are under the SIL Open Font License 1.1 or the Apache License
+2.0 (`fonts/licenses/`), the icons and opentype.js under MIT, and the code
+ported from Print Factory under MIT (`src/vendor/LICENSE-print-factory`).
+
 ## Desktop app
 
 Windows releases carry an installer (`ModelPainter_<version>_x64-setup.exe`)
@@ -92,7 +116,7 @@ anywhere and run `Model Painter.exe`. Nothing else is needed.
 ```sh
 npm install
 npm run dev          # the page at http://localhost:5174
-npm test             # the core: painting, textures, finishing, pictures, importers, 3MF
+npm test             # the core: painting, textures, finishing, text, pictures, importers, 3MF
 npm run typecheck
 npm run smoke        # builds, then opens every kind of model in Chromium and paints it
 npm run desktop      # the desktop app (needs Rust)

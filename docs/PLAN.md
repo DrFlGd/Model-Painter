@@ -62,6 +62,21 @@
   rebuilt from voxels, where Dark STL itself gives that part 941 or 1035 mm³
   depending on its random seed (here 1035).
 
+## 0.4 (in progress)
+
+- Text and icons from Print Factory. Its 64 bundled fonts (OFL-1.1 and
+  Apache-2.0, in public/fonts with their licences, fetched when first used)
+  and its text layout (vendor/text.ts: opentype.js 1.3.4, letter height as
+  cap height, letter spacing, lines, alignment, Noto Sans for missing
+  characters, fonts of the person's own); the font picker with previews in
+  the person's text. The letters are outlines drawn into the stamp canvas,
+  so they paint as before; on an arch round a circle (laser-studio's
+  arcText, each line on its own circle); with an outline or bubble in a
+  second colour grown with manifold-3d's CrossSection offset, as the name
+  keychain grows its plate (core/text-stamp.ts). Icons: Tabler's filled set
+  and Phosphor's hands (MIT) in a searchable picker, stamped as one-colour
+  pictures. NOTICE.txt lists what is bundled.
+
 ## Next
 
 - Dark STL retires its Finish, Cut and Paint tabs now that Model Painter has
