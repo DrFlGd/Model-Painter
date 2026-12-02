@@ -123,3 +123,23 @@ test('a glTF material\'s normal, height and detail normal maps are read with the
   // a map on the second UV set isn't read
   assert.equal(model.materials[1].maps, undefined);
 });
+
+test('paint split inside a triangle (a slicer code) carries by where each new triangle lies', async () => {
+  const { PaintModel } = await import('../src/core/paint-model.ts');
+  const { carry, engineMesh, evenOut } = await import('../src/core/relief/displace.ts');
+  // one big square of two triangles, its left half brushed colour 2
+  const mesh = { positions: Float32Array.from([0, 0, 0, 20, 0, 0, 20, 20, 0, 0, 20, 0]), triangles: Uint32Array.from([0, 1, 2, 0, 2, 3]) };
+  const paint = new PaintModel(mesh);
+  for (let y = 1; y < 20; y += 2) paint.brush({ x: 4, y, z: 0 }, 4.5, 2);
+  assert.ok(paint.codes.size > 0, 'painted in part');
+  const src: FinishSource = { mesh, uvs: null, vertexColours: null, faceMaterial: new Uint16Array(2), faceGroup: new Uint32Array(2), paint: { colour: paint.faceMaterial.slice(), codes: new Map(paint.codes) } };
+  const even = evenOut(engineMesh(src), 3000, 0);
+  const out = carry(src, even.mesh);
+  const P = out.mesh.positions, T = out.mesh.triangles;
+  let right = 0, wrong = 0;
+  for (let f = 0; f < T.length / 3; f++) {
+    const cx = (P[T[f * 3] * 3] + P[T[f * 3 + 1] * 3] + P[T[f * 3 + 2] * 3]) / 3;
+    if (cx < 2 || (cx > 10 && cx < 18)) { const want = cx < 2 ? 2 : 0; if (out.paint!.colour[f] === want) right++; else wrong++; }
+  }
+  assert.ok(wrong === 0 && right > 100, `${right} right, ${wrong} wrong`);
+});

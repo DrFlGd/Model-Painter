@@ -21,6 +21,26 @@ import { integrateOnMesh, type SlopeLayer } from './integrate.ts';
 import { seamConsistentHeights } from './seams.ts';
 import { keepThinParts, type ThinInfo } from './room.ts';
 import { decimate, decimatedUvs } from './decimate.ts';
+import { decodePaint, type Bary, type PaintNode } from '../paint-tree.ts';
+
+/** The colour of a paint tree's leaf holding the point `p` (corner weights of its triangle). */
+export function leafAt(n: PaintNode, p: Bary): number {
+  for (;;) {
+    if (!n.children?.length) return n.material;
+    let best = n.children[0], bestIn = -Infinity;
+    for (const c of n.children) {
+      // p's weights in the child's corners (in the parent's weight plane: the first two weights are coordinates)
+      const [a, b, d] = c.v;
+      const x1 = b[0] - a[0], y1 = b[1] - a[1], x2 = d[0] - a[0], y2 = d[1] - a[1], px = p[0] - a[0], py = p[1] - a[1];
+      const det = x1 * y2 - x2 * y1;
+      if (!det) continue;
+      const u = (px * y2 - x2 * py) / det, v = (x1 * py - px * y1) / det;
+      const inside = Math.min(u, v, 1 - u - v);
+      if (inside > bestIn) { bestIn = inside; best = c; }
+    }
+    n = best;
+  }
+}
 
 /** A material's maps, decoded. */
 export interface DecodedMaps {
@@ -220,7 +240,21 @@ export function displaceModel(src: FinishSource, maps: Map<number, DecodedMaps>,
 export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Progress, sharp = 0): FinishedModel {
   const nf = m.triangles.length / 3;
   const parent = m.parent!, bary = m.bary!;
-  const paintOf = (f: number) => (src.paint ? src.paint.colour[parent[f]] ?? 0 : 0);
+  // a triangle's colour: its parent's, or where the parent is painted in part, the colour at its middle
+  const trees = new Map<number, PaintNode | null>();
+  const codes = src.paint?.codes;
+  const paintOf = (f: number) => {
+    if (!src.paint) return 0;
+    const g = parent[f];
+    const code = codes?.get(g);
+    if (!code) return src.paint.colour[g] ?? 0;
+    let tree = trees.get(g);
+    if (tree === undefined) { tree = decodePaint(code, (st) => Math.max(0, st - 1)); trees.set(g, tree); }
+    if (!tree) return src.paint.colour[g] ?? 0;
+    const b: Bary = [0, 0, 0];
+    for (let k = 0; k < 3; k++) for (let j = 0; j < 3; j++) b[j] += bary[f * 9 + k * 3 + j] / 3;
+    return leafAt(tree, b);
+  };
   let mesh: IndexedMesh = { positions: Float32Array.from(m.positions), triangles: Uint32Array.from(m.triangles) };
   // per corner of `m`: its colour from the parent's corners
   let colours: Uint8Array | null = null;
