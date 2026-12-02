@@ -4,7 +4,8 @@
 // (core/finish.ts, with its paint carried over by core/finish-map.ts), and
 // cutting it into pieces (core/cut.ts). It keeps the model it was last given,
 // so the dialog's many small requests send only their settings, and the
-// model made solid for cutting, so moving a cut only cuts again.
+// model made solid for cutting, so moving a cut only cuts again, and a cut laid flat
+// for placing its joints by hand comes quickly.
 
 import { decodePicture, setBrowserDecoder } from '../core/images/index.ts';
 import { MAX_TEXTURE, paintModel, reduce, shrink, suggestPalette, type PaintInput, type Picture } from '../core/texpaint.ts';
@@ -29,6 +30,18 @@ function buffers(model: FinishedModel): ArrayBuffer[] {
   if (model.vertexColours) out.push(model.vertexColours.buffer);
   if (model.paint) out.push(model.paint.colour.buffer);
   return [...new Set(out)] as ArrayBuffer[];
+}
+
+/** The model made solid to cut, made again only when `key` changes. */
+async function cutterFor(mesh: PaintInput['mesh'], r: { key: string; solid: boolean; groups: Uint32Array; sheet: number }, progress: (f: number, m: string) => void): Promise<Cutter> {
+  if (!cutter || cutterKey !== r.key) {
+    cutter?.dispose();
+    cutter = null;
+    progress(0.01, r.solid ? 'Reading the solid' : 'Making it solid to cut');
+    cutter = await Cutter.of(mesh, { solid: r.solid, groups: r.groups, sheet: r.sheet, progress });
+    cutterKey = r.key;
+  }
+  return cutter;
 }
 
 const post = (msg: unknown, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(msg, transfer);
@@ -77,15 +90,15 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         post({ id: r.id, result }, buffers(model));
         break;
       }
+      case 'section': {
+        if (!input) throw new Error('no model');
+        const c = await cutterFor(input.mesh, r, (f, m) => progress(f * 0.95, m));
+        post({ id: r.id, result: c.section(r.plane, r.wall) });
+        break;
+      }
       case 'cut': {
         if (!input) throw new Error('no model');
-        if (!cutter || cutterKey !== r.key) {
-          cutter?.dispose();
-          cutter = null;
-          progress(0.01, r.solid ? 'Reading the solid' : 'Making it solid to cut');
-          cutter = await Cutter.of(input.mesh, { solid: r.solid, groups: r.groups, sheet: r.sheet, progress: (f, m) => progress(f * 0.6, m) });
-          cutterKey = r.key;
-        }
+        const cutter = await cutterFor(input.mesh, r, (f, m) => progress(f * 0.6, m));
         const cut = cutter.cut(r.settings, (f, m) => progress(0.6 + f * 0.25, m));
         const src = {
           mesh: input.mesh, uvs: input.uvs, vertexColours: input.vertexColours ?? null, faceMaterial: input.faceMaterial, faceGroup: r.groups,
