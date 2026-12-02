@@ -115,6 +115,41 @@ dialog).
    and the smallest feature kept. Under them the model itself shows the
    texture as it will be painted, following the settings; drag to turn it,
    scroll to zoom. **Paint the model** paints every triangle.
+
+   **Paint from a photo…** paints the model from photos of the real thing
+   (or concept art) instead of its textures, so it needs no UVs. Add a
+   photo and line it up with the model: it lies over the view, see-through;
+   turn and zoom the view, and move, size and turn the photo (sliders, or
+   **Drag the photo**: drag to move it, Shift-drag to turn it, scroll to size
+   it) until they agree, then **Use this line-up**. Or **Match points**:
+   click a point on the photo, then the same point on the model, at least 3
+   times (6 or more, spread about, find the camera outright; with fewer the
+   photo needs to be roughly lined up first), and **Solve the camera**: the
+   view goes to where the photo was taken from, and each point says how far
+   it lands from where you clicked. Add photos from other sides the same
+   way. **Paint from the photos** paints every part of the model a photo
+   sees (not what is hidden behind something nearer, nor faces turned away),
+   splitting triangles where the colours change as painting from textures
+   does; where two photos see the same part, the one facing it more squarely
+   wins. The colours are suggested from the photos (with the number of
+   colours, **Vivid colours** and colours you pick from the photo to keep,
+   as in Prepare texture), joined to the colours the model is painted in
+   already, or are the model's own colours. One undo takes it off. A photo
+   with a see-through background (a PNG) paints only where it has the
+   model; with a plain one, line it up closely, as what is round the model
+   in the photo paints its edges. The photos are not kept in the project.
+
+   **Generate a texture…** makes a picture from words with a picture
+   generator you set up in its **Settings**: OpenAI or Stability AI with your
+   own API key (each picture is paid from your account with them), or Stable
+   Diffusion on your own computer or network (Automatic1111 started with
+   `--api`, or ComfyUI). Make a texture to repeat over the model's UVs (it
+   becomes a material's texture and opens in Prepare texture), or a front or
+   side view of the model to project as a photo. The key is kept on your
+   computer only (the desktop app keeps it in its data folder; a browser in
+   its storage for this page) and sent only to the generator you chose; the
+   desktop app sends the requests itself, and only to those providers or a
+   generator on your computer or network.
 7. **Paint**: up to 16 colours (click one to paint with it, its arrow to
    change it; keys 1 to 9 pick colours 1 to 9, 0 picks colour 10, and Shift
    with 1 to 6 colours 11 to 16). Each colour has a name, its colour in words
