@@ -216,8 +216,8 @@ export function displaceModel(src: FinishSource, maps: Map<number, DecodedMaps>,
   return { model, vertices: carrier.positions.length / 3, most, thin, notes };
 }
 
-/** The model's UVs, colours, materials, parts and paint on a mesh made from it (`m.parent`, `m.bary`), simplified to `simplifyTo` triangles if above it. */
-export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Progress): FinishedModel {
+/** The model's UVs, colours, materials, parts and paint on a mesh made from it (`m.parent`, `m.bary`), simplified to `simplifyTo` triangles if above it (creases sharper than `sharp` degrees kept). */
+export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Progress, sharp = 0): FinishedModel {
   const nf = m.triangles.length / 3;
   const parent = m.parent!, bary = m.bary!;
   const paintOf = (f: number) => (src.paint ? src.paint.colour[parent[f]] ?? 0 : 0);
@@ -237,7 +237,7 @@ export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Pr
   let from: ArrayLike<number> = Int32Array.from({ length: nf }, (_, f) => f);
   if (simplifyTo > 0 && nf > simplifyTo) {
     const label = Int32Array.from({ length: nf }, (_, f) => m.material[f] * 256 + paintOf(f));
-    const d = decimate({ positions: m.positions, triangles: m.triangles, label, uvs: m.uvs ?? undefined }, { target: simplifyTo, progress });
+    const d = decimate({ positions: m.positions, triangles: m.triangles, label, uvs: m.uvs ?? undefined }, { target: simplifyTo, sharp, progress });
     if (m.uvs) uvs = decimatedUvs({ positions: m.positions, triangles: m.triangles, uvs: m.uvs }, d);
     if (colours) colours = nearestCornerColours(m.positions, m.triangles, colours, d.positions, d.triangles, d.source);
     mesh = { positions: Float32Array.from(d.positions), triangles: Uint32Array.from(d.triangles) };

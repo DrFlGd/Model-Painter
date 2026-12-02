@@ -145,7 +145,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
       }
       case 'relief-simplify': {
         const m = fromIndexed(r.source.mesh, { uvs: r.source.uvs, material: r.source.faceMaterial, group: r.source.faceGroup });
-        const out = carry(r.source, m, r.target, progress);
+        const out = carry(r.source, m, r.target, progress, 45);
         post({ id: r.id, result: out }, buffers(out));
         break;
       }

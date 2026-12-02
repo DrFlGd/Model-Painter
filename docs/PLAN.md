@@ -442,9 +442,42 @@ imported.
   vertices, unchecked against a real file; no undo for posing or cleaning
   (the steps' × and Reset do it).
 
+## Relief (in progress)
+
+A Relief tab after Paint, working on the watertight model (`src/core/relief/`,
+the heavy steps in the texture worker; `src/web/relief-tab.ts`).
+
+- Raised and sunk colours (A2): a height per palette colour; each stamp's
+  layers and sticker border with heights of their own over them (A3), the
+  border following the surface or laid flat. Slabs along the surface's
+  normal (mitred at creases) joined on or taken out with manifold-3d, the
+  walls in the raised colour, UVs and materials carried (finish-map.ts).
+  Colour borders straightened first.
+- Inlays (A5): a sunk colour's pocket as a part of its own, shrunk by the
+  clearance, saved by 3MF split by colour.
+- Texture relief (C1): twelve patterns drawn in code (no pictures shipped:
+  the CC0 and CC BY sources could not be fetched here, and copies in other
+  projects carry those projects' licences), or a picture; triplanar, planar,
+  cylinder, sphere and UV projections, the UV seams made to agree; the
+  relief fades in at the edge of a colour, material or part.
+- Mesh and Displace from the model's own maps, ported from Dark STL
+  (subdivide, integrate, seams, room; compared with Dark STL's own output in
+  `test/relief-darkstl.test.ts`). glTF normal maps, `modelWorkshop.height`,
+  `modelWorkshop.detailNormal` and `KHR_texture_transform` are read and kept
+  in projects. Dark STL's isotropic remeshing (pyacvd) and its upscaling and
+  edge clean-up of normal maps are not ported.
+- QEM simplification keeping paint borders, UV seams and sharp edges (C6).
+- Thickness view; lithophanes, flat or curved, framed (C2).
+- Each step previewed, then applied in place of the watertight model; Undo
+  and Back to the watertight model; the settings kept in projects.
+
+Still to do: a selection to texture (painted areas stand in for it today),
+colour lithophanes printed in CMY layers, relief made again automatically
+when the paint changes.
+
 ## Next
 
-- Stamps: raised and sunk stamps from each layer's relief; symmetry and
+- Stamps: symmetry and
   protected colours for stamps kept as stamps (today they apply to the brush,
   fill, corners, line, shape, band and pattern).
 
