@@ -25,7 +25,7 @@
 
 import type { Contour } from '../vendor/contour.ts';
 import { bounds, signedArea } from '../vendor/contour.ts';
-import { PaintModel, MAX_DEPTH, type FaceState, type LabelImage, type StampView, type UndoState } from './paint-model.ts';
+import { PaintModel, MAX_DEPTH, MAX_PAINT, type FaceState, type LabelImage, type StampView, type UndoState } from './paint-model.ts';
 import { surfaceMap, stampFrame, mapPoint, faceNormal, vertexFaces, MapLocator, type Vec3, type VertexFaces, type SurfaceMap } from './surface-map.ts';
 import { decodePaint, encodePaint, collapse, majority, splitLong, setLeaf, CORNERS, type PaintNode, type Bary } from './paint-tree.ts';
 import { manifold } from './solid.ts';
@@ -698,12 +698,12 @@ export function readStamp(x: unknown, faces: number): StampRecord | null {
   if (!r || typeof r !== 'object' || !Array.isArray(r.layers) || !r.at || !(r.at.face >= 0 && r.at.face < faces)) return null;
   if (!Array.isArray(r.at.weights) || r.at.weights.length !== 3 || !Array.isArray(r.up) || r.up.length !== 3) return null;
   if (!(r.width > 0) || (r.mode !== 'projection' && r.mode !== 'wrap')) return null;
-  const layers = r.layers.filter((l) => l && Array.isArray(l.contours)).map((l) => ({ contours: l.contours, rule: (l.rule === 'evenodd' ? 'evenodd' : 'nonzero') as StampRule, colour: Math.max(0, Math.min(15, l.colour | 0)) }));
+  const layers = r.layers.filter((l) => l && Array.isArray(l.contours)).map((l) => ({ contours: l.contours, rule: (l.rule === 'evenodd' ? 'evenodd' : 'nonzero') as StampRule, colour: Math.max(0, Math.min(MAX_PAINT - 1, l.colour | 0)) }));
   if (!layers.length) return null;
   return {
     id: String(r.id || newStampId()), name: String(r.name ?? 'Stamp'), kind: (['picture', 'icon', 'emoji', 'text'] as const).includes(r.kind) ? r.kind : 'picture',
     layers, ...(Array.isArray(r.relief) ? { relief: r.relief.map(Number) } : {}),
-    border: r.border && Array.isArray(r.border.contours) ? { width: Number(r.border.width) || 0, round: Number(r.border.round) || 0, colour: Math.max(0, Math.min(15, r.border.colour | 0)), contours: r.border.contours, ...(r.border.relief !== undefined ? { relief: Number(r.border.relief) } : {}), ...(r.border.flat ? { flat: true } : {}) } : null,
+    border: r.border && Array.isArray(r.border.contours) ? { width: Number(r.border.width) || 0, round: Number(r.border.round) || 0, colour: Math.max(0, Math.min(MAX_PAINT - 1, r.border.colour | 0)), contours: r.border.contours, ...(r.border.relief !== undefined ? { relief: Number(r.border.relief) } : {}), ...(r.border.flat ? { flat: true } : {}) } : null,
     box: r.box ?? layersBox(layers), width: r.width, angle: Number(r.angle) || 0, mode: r.mode,
     at: { face: r.at.face, weights: [Number(r.at.weights[0]), Number(r.at.weights[1]), Number(r.at.weights[2])] },
     up: [Number(r.up[0]), Number(r.up[1]), Number(r.up[2])],
