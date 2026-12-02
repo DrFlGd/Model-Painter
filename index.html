@@ -19,6 +19,8 @@
         <button data-tab="paint" id="paint-tab-button">Paint</button>
       </nav>
       <div class="top-actions">
+        <button id="library" title="Saved projects and autosaves" aria-label="Library">Library</button>
+        <span class="sep"></span>
         <button id="undo" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M5.5 3 2.5 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H7"/></svg></button>
         <button id="redo" class="icon" title="Redo (Ctrl+Y)" aria-label="Redo" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M10.5 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H9"/></svg></button>
         <span class="sep"></span>
@@ -368,7 +370,7 @@
         <div id="empty" class="empty">
           <div>
             <h2>Drop a model here</h2>
-            <p class="muted">or its folder, so its textures come with it.<br />Then paint it from its textures, or by hand, and save a painted 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer.</p>
+            <p class="muted">or its folder, so its textures come with it, or a project (.mpaint).<br />Then paint it from its textures, or by hand, and save a painted 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer.</p>
           </div>
         </div>
         <div id="view-hint" class="view-hint small muted" aria-hidden="true"></div>
@@ -380,7 +382,20 @@
       </div>
 
       <aside class="side right" aria-label="Export">
-        <div class="group-static">
+        <div class="group-static" id="project-panel">
+          <h3 class="panel-title">Project</h3>
+          <div class="export">
+            <button class="export-btn" id="project-save" disabled title="Ctrl+S">Save to library<small>Everything as it is, to open again: the model and its textures, the watertight model, the cuts, the paint and the settings (Ctrl+S)</small></button>
+          </div>
+          <div class="row project-row">
+            <button id="project-save-as" disabled title="Save to the library as a new project (Ctrl+Shift+S)">Save as…</button>
+            <button id="project-file" disabled title="Save the project as a .mpaint file, to keep or pass on; open it again like a model (Ctrl+O)">Save file…</button>
+            <button id="library-open" title="Saved projects and autosaves">Library…</button>
+          </div>
+          <label class="check"><input type="checkbox" id="autosave" checked /><span>Autosave to the library<small class="block muted">When you pause, so the work is not lost if the app or the page closes.</small></span></label>
+          <p id="project-info" class="small muted">Open a model, or a project from the library.</p>
+        </div>
+        <div class="group-static" id="export-panel">
           <h3 class="panel-title">Save</h3>
           <div class="field stack"><span>Name</span><input type="text" id="export-name" value="model" /></div>
           <div class="segmented export-what" id="export-what" role="group" aria-label="What to save">

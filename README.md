@@ -67,7 +67,7 @@ dialog).
    colour from the model.
    Undo and redo with Ctrl+Z and Ctrl+Y; undo also takes back what a step did
    to the colours (a colour removed, the colours of Paint the model, the new
-   colours a picture stamp added).
+   colours a picture stamp added). The undo steps are not kept in a project.
 
    **Text** is set in one of 64 fonts that come with the app (Print
    Factory's: sans, rounded, condensed, display, serif, stencil, pixel,
@@ -106,6 +106,34 @@ colours, and Bambu Studio asks which of your filaments prints each one.
 OrcaSlicer and PrusaSlicer read only slicer paint, so leave it ticked for
 them.
 
+### Projects and the library
+
+**Save to library** (Ctrl+S) keeps the work as it is, to open again later:
+the model as it came with its textures, its size and turn, the watertight
+model, the cuts with their joints and the pieces, the paint and palette of
+each model, the Prepare texture colours, the picture stamp and the settings of
+every tab and tool. The first time it asks for a name, tags and notes;
+after that Ctrl+S saves over it, and the save before is kept with it (the
+last 20). **Save as** (Ctrl+Shift+S) saves it as a new project.
+
+**Library** (at the top) shows the projects saved, newest first, each with a
+picture of it, a search over names, tags, notes and model names, and the
+project picked: open it, rename it, change its tags and notes, save its file,
+delete it, or open one of its earlier saves instead.
+
+**Autosave** keeps the work in the library by itself when you pause (at
+least every two minutes while you work), so it is not lost if the app or
+the page closes: work never saved has a project of its own, marked
+Autosave in the library (the last 20 such are kept), and a project saved
+before is saved over. Turn it off in the Project group on the right.
+
+**Save file** writes the project as a `.mpaint` file to keep or pass on.
+Open it like a model: choose it (Ctrl+O), drop it on the window, or open it
+with the desktop app. The desktop app keeps its library as files, a folder
+per project, in a `Model Painter Library` folder beside the app (in the
+app's data folder when it can't write there); in a browser the library is
+kept in the browser, and clearing the site's data clears it.
+
 Moving round the model: the right button turns it while painting (the left
 elsewhere), the middle button, Shift with the turning button, Space with the
 left button, or the Move button (H) slides it, and the wheel zooms towards the
@@ -138,7 +166,7 @@ anywhere and run `Model Painter.exe`. Nothing else is needed.
 ```sh
 npm install
 npm run dev          # the page at http://localhost:5174
-npm test             # the core: painting, textures, finishing, text, pictures, importers, 3MF
+npm test             # the core: painting, textures, finishing, text, pictures, importers, 3MF, projects
 npm run typecheck
 npm run smoke        # builds, then opens every kind of model in Chromium and paints it
 npm run desktop      # the desktop app (needs Rust)
@@ -146,7 +174,8 @@ npx tauri build      # the Windows installer
 ```
 
 The code: `src/core` is the app without a page (painting, texture painting,
-finishing, picture readers, importers, 3MF and STL writing), tested under
+finishing, picture readers, importers, 3MF and STL writing, the project file
+and the library's bookkeeping), tested under
 Node; `src/web` is the page (the 3D view, the paint view, picking, the
 worker for textures and finishing, the dialogs); `src-tauri` is the desktop shell. Releases are made by
 the workflow when a new version reaches `main` (see `docs/RELEASING.md`).

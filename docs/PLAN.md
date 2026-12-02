@@ -62,9 +62,9 @@
   rebuilt from voxels, where Dark STL itself gives that part 941 or 1035 mm³
   depending on its random seed (here 1035).
 
-## 0.4 (in progress)
+## 0.4 (built)
 
-Parity with Gus Gus Goose and Print Factory, export and view:
+Parity with Gus Gus Goose and Print Factory:
 - Views: Iso, Front, Back, Left, Right and Top buttons over the view and on
   the number pad (1, 3, 7, Ctrl for the opposite side, 0), framing the model
   or the pieces from that side (`Stage.frame` takes a direction, as Gus Gus
@@ -108,6 +108,31 @@ Parity with Gus Gus Goose and Print Factory, export and view:
   keychain grows its plate (core/text-stamp.ts). Icons: Tabler's filled set
   and Phosphor's hands (MIT) in a searchable picker, stamped as one-colour
   pictures. NOTICE.txt lists what is bundled.
+- Projects (core/project.ts): a `.mpaint` file is a zip of the whole work.
+  project.json (format, version 1, the page's settings, the cut planes and
+  joints, what finishing did) and a thumbnail; each model as its arrays
+  (positions as they came before turn and size, triangles, UVs, vertex
+  colours, materials, parts) in little-endian files; its paint as a byte per
+  triangle and its slicer codes packed two digits a byte, written a piece at
+  a time; the textures as they came, once each; the cut pieces with their
+  paint; the picture stamp as RGBA. Opening one makes nothing again: the
+  watertight model and the pieces are read back as they were. A later
+  version is refused. Tested: paint codes, palettes and cuts come back
+  exactly.
+- Library (core/library.ts, web/library-store.ts, web/library-view.ts), after
+  Gus Gus Goose's: a folder per project (meta.json, project.mpaint,
+  thumb.png, history/<when>/project.mpaint), in IndexedDB in a browser and
+  as files beside the app on the desktop (Rust commands in library.rs, app
+  data when the app's folder can't be written). Cards with thumbnails, a
+  search, rename, tags, notes, delete, save file, the last 20 earlier saves.
+- Save to library (Ctrl+S), Save as (Ctrl+Shift+S), Save file, Open (Ctrl+O,
+  models and projects); drag and drop and the desktop's Open with take a
+  project too.
+- Autosave to the library after a pause in the changes (at most two
+  minutes apart, and when the page is hidden): over its own last autosave,
+  so a project's history holds what was saved by hand; work never saved gets
+  a project of its own, and the last 20 of those are kept.
+- Not kept in a project: the undo history.
 
 ## Next
 
@@ -116,5 +141,6 @@ Parity with Gus Gus Goose and Print Factory, export and view:
 
 - Smooth (non-faceted) shading in the paint view for organic models.
 - Show the reduced textures on the model inside Prepare texture.
-- Save and reopen a painting session (paint, palette, size) without a 3MF.
+- Library: move the library folder (Gus Gus Goose's Settings), duplicate a
+  project, a file association for `.mpaint` in the installer.
 - Skeletal poses for game models (Dark STL has them).
