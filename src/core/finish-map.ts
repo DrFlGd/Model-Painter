@@ -240,7 +240,7 @@ function inside(v: [Bary, Bary, Bary], w: Bary): number {
  * the paint under it changes colour, down to MIN_EDGE. `B` holds the piece's
  * corners as weights of the painted triangle's (3 × 3), `xyz` their places.
  */
-function paintPiece(tree: PaintNode, B: ArrayLike<number>, xyz: ArrayLike<number>): PaintNode {
+export function paintPiece(tree: PaintNode, B: ArrayLike<number>, xyz: ArrayLike<number>): PaintNode {
   // the painted triangle's leaves, as 2D triangles (their corners' first two weights)
   const xy: number[] = [], mat: number[] = [];
   forEachLeaf(tree, (l) => { for (const c of l.v) xy.push(c[0], c[1]); mat.push(l.material); });

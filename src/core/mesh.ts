@@ -81,9 +81,10 @@ export function swapCorners<T extends Float32Array | Uint8Array>(data: T, width:
  * Joins vertices that lie in the same place (within `tolerance`, default a
  * millionth of the model's size), so a model split along its UV seams becomes
  * one surface again; triangles whose corners merge are dropped. Returns the
- * welded mesh and, for each triangle kept, the triangle it was.
+ * welded mesh, for each triangle kept the triangle it was, and for each
+ * vertex given the vertex it became.
  */
-export function weld(mesh: IndexedMesh, tolerance?: number): { mesh: IndexedMesh; kept: Uint32Array } {
+export function weld(mesh: IndexedMesh, tolerance?: number): { mesh: IndexedMesh; kept: Uint32Array; remap: Uint32Array } {
   const P = mesh.positions, T = mesh.triangles, nv = P.length / 3;
   let lo = Infinity, hi = -Infinity;
   for (let i = 0; i < P.length; i++) { const x = P[i]; if (x < lo) lo = x; if (x > hi) hi = x; }
@@ -123,7 +124,7 @@ export function weld(mesh: IndexedMesh, tolerance?: number): { mesh: IndexedMesh
     tris[nt * 3] = a; tris[nt * 3 + 1] = b; tris[nt * 3 + 2] = c;
     kept[nt++] = f;
   }
-  return { mesh: { positions: Float32Array.from(out), triangles: tris.slice(0, nt * 3) }, kept: kept.slice(0, nt) };
+  return { mesh: { positions: Float32Array.from(out), triangles: tris.slice(0, nt * 3) }, kept: kept.slice(0, nt), remap };
 }
 
 /** Picks the entries of per-triangle data (`width` values per triangle) for the triangles kept. */
