@@ -4,7 +4,9 @@
 // that cover little; a chip per colour with the share of the model it
 // covers, to keep or drop it or change it to the filament you have; the
 // cleanup (smoothing and specks) and the exposure, contrast and saturation;
-// and the smallest feature painting keeps. The colours come from every
+// and the smallest feature painting keeps. Vivid colours lets small,
+// colourful areas count for more than their size; clicking the texture picks
+// a colour that has to stay, the rest chosen round it. The colours come from every
 // texture of the model, weighted by how much of its surface each texel
 // covers, so the preview of one texture shows the palette the whole model
 // gets. Paint the model hands back the settings, the palette made explicit.
@@ -24,6 +26,8 @@ export interface ColourEntry {
   keep: boolean;
   /** what the person changed it to */
   edited: RGB | null;
+  /** a colour the person picked from a texture, kept in every suggestion */
+  picked?: boolean;
 }
 
 /** What the dialog settled on: the settings to paint with (the palette given) and the colours as the dialog showed them. */
@@ -62,7 +66,7 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
     let onModel: ModelPreview | null = null;
     const d = dialog('Prepare texture', true, () => { generation++; onModel?.dispose(); onModel = null; resolve(answer); });
     d.element.id = 'prepare-texture';
-    const original = h('canvas', { class: 'prep-canvas' });
+    const original = h('canvas', { class: 'prep-canvas pick', id: 'tex-original', title: 'Click to pick a colour that has to stay' });
     const result = h('canvas', { class: 'prep-canvas', id: 'tex-result' });
     const chips = h('div', { class: 'prep-colors tex-chips', id: 'tex-chips' });
     const status = h('p', { class: 'muted small', id: 'tex-status' });
@@ -104,9 +108,11 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
       slider('tex-colours', 'Colours', 1, MAX_COLOURS, 1, () => s.colours, (v) => (s = { ...s, colours: v }), recount),
       slider('tex-tolerance', 'Merge similar colours', 0, 30, 1, () => s.tolerance, (v) => (s = { ...s, tolerance: v }), recount, (v) => (v ? String(v) : 'off')),
       slider('tex-share', 'Leave out colours under', 0, 10, 0.5, () => s.minShare, (v) => (s = { ...s, minShare: v }), recount, (v) => (v ? `${v} %` : 'off')),
+      slider('tex-vivid', 'Vivid colours', 0, 1, 0.05, () => s.vivid, (v) => (s = { ...s, vivid: v }), recount, (v) => (v ? `${Math.round(v * 100)} %` : 'off')),
+      h('p', { class: 'small muted' }, 'How much small, colourful areas (eyes, gems, markings) count against the big, shaded ones, and how far each colour leans to its brighter side.'),
       h('div', null,
         h('span', { class: 'field-label' }, 'Colours to paint'),
-        h('p', { class: 'small muted' }, 'Click a colour to leave it out (its texels take the nearest colour kept). Click its swatch to change it to the filament you have.'),
+        h('p', { class: 'small muted' }, 'Click the texture to pick a colour that has to stay (📌); the others are chosen round it. Click a colour to leave it out (its texels take the nearest colour kept). Click its swatch to change it to the filament you have.'),
         chips),
       slider('tex-smoothing', 'Smoothing', 0, 3, 1, () => s.smoothing, (v) => (s = { ...s, smoothing: v }), redraw),
       slider('tex-speck', 'Remove specks', 0, 64, 1, () => s.speck, (v) => (s = { ...s, speck: v }), redraw, (v) => (v ? `${v} texels` : 'off')),
@@ -135,19 +141,43 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
 
     function drawOriginal() { if (textures[shown]) drawPicture(original, textures[shown].picture); }
 
+    // a click on the texture picks the colour under it to keep
+    original.addEventListener('click', (e) => {
+      const t = textures[shown];
+      if (!t) return;
+      const box = original.getBoundingClientRect();
+      const x = Math.floor(((e.clientX - box.left) / box.width) * t.picture.width);
+      const y = Math.floor(((e.clientY - box.top) / box.height) * t.picture.height);
+      if (x < 0 || y < 0 || x >= t.picture.width || y >= t.picture.height) return;
+      const i = (y * t.picture.width + x) * 4, p = t.picture.data;
+      pickColour([p[i], p[i + 1], p[i + 2]]);
+    });
+    function pickColour(c: RGB) {
+      const code = hex(c);
+      if (s.keep.includes(code)) return;
+      if (s.keep.length >= MAX_COLOURS) { status.textContent = `At most ${MAX_COLOURS} colours can be picked.`; return; }
+      s = { ...s, keep: [...s.keep, code] };
+      schedule(true);
+    }
+    function unpick(c: RGB) {
+      s = { ...s, keep: s.keep.filter((k) => k !== hex(c)) };
+      schedule(true);
+    }
+
     function drawChips() {
       if (!entries) { chips.replaceChildren(h('span', { class: 'small muted' }, 'Choosing colours…')); return; }
       chips.replaceChildren(...entries.map((e, i) => {
         const c = e.edited ?? e.rgb;
         const colour = h('input', { type: 'color', class: 'chip-colour', value: hex(c), title: 'Change this colour', 'aria-label': `Change colour ${i + 1}` });
         colour.addEventListener('input', () => { entries![i] = { ...entries![i], edited: parseHex(colour.value), keep: true }; drawChips(); redraw(); });
-        return h('span', { class: `chip tex-chip ${e.keep ? 'on' : ''}` },
+        return h('span', { class: `chip tex-chip ${e.keep ? 'on' : ''} ${e.picked ? 'picked' : ''}` },
           colour,
           h('button', {
             type: 'button', class: 'chip-toggle', 'aria-pressed': String(e.keep),
             title: `${e.keep ? 'Leave out' : 'Keep'} ${hex(c).toUpperCase()}${e.edited ? ` (suggested ${hex(e.rgb).toUpperCase()})` : ''}`,
             onclick: () => { entries![i] = { ...entries![i], keep: !entries![i].keep }; drawChips(); redraw(); },
-          }, `${hex(c).toUpperCase()} · ${(e.coverage * 100).toFixed(e.coverage < 0.1 ? 1 : 0)} %`),
+          }, `${e.picked ? '📌 ' : ''}${hex(c).toUpperCase()} · ${(e.coverage * 100).toFixed(e.coverage < 0.1 ? 1 : 0)} %`),
+          e.picked ? h('button', { type: 'button', class: 'chip-reset chip-unpick', title: 'Stop keeping this colour: let the colours be chosen without it', onclick: () => unpick(e.rgb) }, '×') : null,
           e.edited ? h('button', { type: 'button', class: 'chip-reset', title: 'Back to the suggested colour', onclick: () => { entries![i] = { ...entries![i], edited: null }; drawChips(); redraw(); } }, '↺') : null);
       }));
       const kept = entries.filter((e) => e.keep).length;
@@ -170,7 +200,7 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
           paintButton.disabled = true;
           const sug = await jobs.suggest({ ...s, palette: null, drop: [] });
           if (gen !== generation) return;
-          entries = sug.palette.map((rgb, i) => ({ rgb, coverage: sug.coverage[i], keep: true, edited: null }));
+          entries = sug.palette.map((rgb, i) => ({ rgb, coverage: sug.coverage[i], keep: true, edited: null, picked: !!sug.kept?.[i] }));
           drawChips();
         }
         if (!entries) return;

@@ -73,9 +73,12 @@ dialog).
    with **Choose texture…**), and what it is painted from: its texture, its
    colour, the model's vertex colours, or nothing. **Prepare texture…** shows
    a texture beside what painting will make of it: the number of colours,
-   merging similar ones, leaving out ones that cover little, a chip per colour
-   with how much of the model it covers (click to drop it, or change it to
-   the filament you have), smoothing, specks, exposure, contrast, saturation
+   merging similar ones, leaving out ones that cover little, **Vivid
+   colours** (how much small, colourful areas such as eyes or markings count
+   against big shaded ones, so a mostly brown model with green eyes gets a
+   green), a chip per colour with how much of the model it covers (click to
+   drop it, or change it to the filament you have; click the texture to pick
+   a colour that has to stay, 📌, and the rest are chosen round it), smoothing, specks, exposure, contrast, saturation
    and the smallest feature kept. Under them the model itself shows the
    texture as it will be painted, following the settings; drag to turn it,
    scroll to zoom. **Paint the model** paints every triangle.

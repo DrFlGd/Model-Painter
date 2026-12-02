@@ -149,3 +149,36 @@ test('cleaning takes out specks and smooths ragged borders', () => {
   assert.equal(dark[0], 0);
   assert.equal(light[0], 1);
 });
+
+// a mostly brown texture, shaded light to dark, with a small bright green spot and a purple patch
+const BROWNISH = picture(64, 64, (u, v) => {
+  const r = Math.hypot(u - 0.8, v - 0.2);
+  if (r < 0.12) { const t = r / 0.12; return [Math.round(180 - 120 * t), Math.round(190 - 130 * t), Math.round(20 + 10 * t)]; } // about 4 % green, bright in the middle fading dark
+  if (u < 0.1) return [110, 60, 110]; // 10 % purple
+  const k = 0.15 + 0.85 * v; // deep shading
+  return u < 0.5 ? [Math.round(110 * k), Math.round(65 * k), Math.round(40 * k)] : [Math.round(120 * k), Math.round(80 * k), Math.round(30 * k)];
+});
+const greenish = (c: RGB) => c[1] > c[0] && c[1] > 2 * c[2];
+const purplish = (c: RGB) => c[2] > c[1] + 20 && c[0] > c[1] + 20;
+
+test('vivid colours: a small bright spot and a patch of another hue get colours of their own instead of more browns', () => {
+  const input = square(BROWNISH);
+  const dull = suggestPalette(input, { colours: 4, vivid: 0 });
+  const vivid = suggestPalette(input, { colours: 4 });
+  assert.ok(!dull.palette.some(greenish), `area alone gives no green: ${JSON.stringify(dull.palette)}`);
+  assert.ok(vivid.palette.some(greenish) && vivid.palette.some(purplish), `vivid keeps green and purple: ${JSON.stringify(vivid.palette)}`);
+  const g = vivid.palette.find(greenish)!;
+  assert.ok(g[1] >= 130, `and the green is toward the bright middle of the spot, not an olive: ${g}`);
+});
+
+test('colours picked to keep stay exactly, are marked, and are never left out for covering little', () => {
+  const input = square(BROWNISH);
+  const s = suggestPalette(input, { colours: 3, vivid: 0, keep: ['#b4be14'], minShare: 10 });
+  const at = s.palette.findIndex((c) => c[0] === 0xb4 && c[1] === 0xbe && c[2] === 0x14);
+  assert.ok(at >= 0, JSON.stringify(s.palette));
+  assert.equal(s.kept?.[at], true);
+  assert.equal(s.kept?.filter(Boolean).length, 1);
+  // more picked than colours asked for: all of them kept
+  const many = suggestPalette(input, { colours: 1, vivid: 0, keep: ['#b4be14', '#6e3c6e'] });
+  assert.equal(many.kept?.filter(Boolean).length, 2);
+});
