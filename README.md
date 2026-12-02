@@ -6,9 +6,10 @@ into a painted 3MF that Bambu Studio, OrcaSlicer and PrusaSlicer read.
 It brings together things built for other projects: Dark STL's painting of a
 model from its textures (each triangle split where the texture's colours
 change across it, the way the slicers' own paint brushes split them, so the
-model needs no extra triangles), its finishing (making a game model one
-watertight solid) and its cutting (into pieces with pegs, dowels, magnets or
-a key), and the hand-painting tools of Print Factory and Gus Gus Goose
+model needs no extra triangles), its posing of rigged models, its clean-up
+(parts hidden inside others, thin sheets, small holes), its finishing
+(making a game model one watertight solid) and its cutting (into pieces with
+pegs, dowels, magnets or a key), and the hand-painting tools of Print Factory and Gus Gus Goose
 (brush, fill, corners, text and picture stamps, with the Prepare image
 dialog).
 
@@ -19,7 +20,39 @@ dialog).
    together) so the textures are found; the desktop app finds them beside the
    model by itself. Set the print height or width and turn it a quarter at a
    time; it always stands on the plate.
-2. **Finish** (optional): make it watertight for printing, as Dark STL's
+2. **Pose** (optional, for a model with a skeleton): as Dark STL's Pose tab
+   does. Pick a bone from the list or click the model where the bone holds
+   it, then turn it with the rings on the model or the three sliders. Bones
+   pair up by their names (L_Hand and R_Hand, hand_l and hand_r, Bip01 L
+   Hand, LeftHand), so **Mirror onto** copies a turn to the other side, the
+   same motion mirrored; **Reset** puts a bone, or all of them, back. A
+   file's animations play at any frame: **Play**, stop where you like, and
+   that frame is the pose (bones can be turned on top). **Saved poses** keep
+   a pose by name for the skeleton, in the browser and the project, so any
+   model with the same bones can use it (the same as Dark STL's). **Attach a
+   model** puts another model on a bone (a sword in a hand) with an offset,
+   a turn and a scale: it moves with the bone and is a part of the model,
+   painted like the rest. Skeletons are read from glTF and GLB (Dark STL's
+   *Export for Model Painter* is the one to use: it carries the game's
+   animations), FBX, Collada and PSK. Dark STL's enhanced models have no bone
+   weights and can't be posed: export the original for that.
+3. **Clean** (optional): tidy a game model before it is finished, as Dark
+   STL's Clean tab does. Switch parts off; **remove parts hidden inside
+   others** (a body under armour), **hidden faces** deeper than a depth,
+   **thin sheets** (open shells, two-sided cloth, thin layers: listed biggest
+   first, shown on the model when you point at one, removed when ticked) and
+   faces you **pick** (a click takes the faces joined to it across edges
+   bending less than an angle; Shift adds, Alt takes away); **fill small
+   holes**, **drop duplicate faces**, **weld vertices** and **fix flipped
+   faces**. Each is a step in a list, done again in order on the model as it
+   came in (and as posed) whenever the list changes, so any step can be taken
+   away with its ×, and each says what it did.
+
+   The model posed and cleaned is the one every later step uses. Its paint,
+   UVs and materials stay on the faces that remain (faces taken out keep
+   their paint for when they come back; holes filled take the colour beside
+   them), and a watertight model or pieces made before show as out of date.
+4. **Finish** (optional): make it watertight for printing, as Dark STL's
    Finish tab does. Game models are parts pushed into each other and open
    sheets; each part is made solid (closed as it is, small openings closed
    flat, open sheets such as capes thickened, broken parts rebuilt from
@@ -31,7 +64,7 @@ dialog).
    them exactly, and what finishing made takes them from the nearest surface
    facing the same way. The original and the watertight model are both kept,
    each with its own paint; the one shown is the one painted and saved.
-3. **Cut** (optional): cut the model shown into pieces that fit your printer,
+5. **Cut** (optional): cut the model shown into pieces that fit your printer,
    as Dark STL's Cut tab does. Add a cut **across X, Y or Z** or **facing
    me**; each is a see-through square in the view: drag it to slide it, drag
    its round handle to tilt it, or **Pick a point** on the model for it to go
@@ -48,7 +81,7 @@ dialog).
    their paint, spread apart by a slider, with their size, triangles and
    volume; they keep the model's paint, UVs and materials, the cut faces and
    joints colour 1. Moving a cut only cuts again: the solid is kept.
-4. **Textures**: every material shows its texture (or why it was not found,
+6. **Textures**: every material shows its texture (or why it was not found,
    with **Choose texture…**), and what it is painted from: its texture, its
    colour, the model's vertex colours, or nothing. **Prepare texture…** shows
    a texture beside what painting will make of it: the number of colours,
@@ -56,7 +89,7 @@ dialog).
    with how much of the model it covers (click to drop it, or change it to
    the filament you have), smoothing, specks, exposure, contrast, saturation
    and the smallest feature kept. **Paint the model** paints every triangle.
-5. **Paint**: up to 16 colours (click one to paint with it, its arrow to
+7. **Paint**: up to 16 colours (click one to paint with it, its arrow to
    change it; keys 1 to 9 pick colours 1 to 9, 0 picks colour 10, and Shift
    with 1 to 6 colours 11 to 16). Each colour has a name, its colour in words
    ("Dark blue") unless you type another under Filaments; the name goes into
@@ -84,7 +117,7 @@ dialog).
    **Icon…** beside Choose picture opens about 1,000 one-colour icons
    (Tabler's filled icons and Phosphor's hands), searchable by name; an icon
    is stamped like a picture, in the highlighted colour.
-6. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
+8. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
    object's own filament), a 3MF split into one solid part per colour (for a
    closed model, such as the watertight one; **Colour depth** says how deep
    each colour goes), or an STL. **Each piece** saves every piece of the cut
@@ -109,8 +142,9 @@ them.
 ### Projects and the library
 
 **Save to library** (Ctrl+S) keeps the work as it is, to open again later:
-the model as it came with its textures, its size and turn, the watertight
-model, the cuts with their joints and the pieces, the paint and palette of
+the model as it came with its textures (and its skeleton and animations),
+its pose, the models attached to it and the clean-up steps, its size and
+turn, the watertight model, the cuts with their joints and the pieces, the paint and palette of
 each model, the Prepare texture colours, the picture stamp and the settings of
 every tab and tool. The first time it asks for a name, tags and notes;
 after that Ctrl+S saves over it, and the save before is kept with it (the
@@ -144,7 +178,8 @@ mouse. Fit (F) brings all of it into view; **Iso**, **Front**, **Back**,
 Models it reads: glTF and GLB, OBJ (with MTL), FBX, Collada (DAE), 3DS, PLY,
 PSK and PSKX (UModel and FModel exports of Unreal games), STL and 3MF (a
 painted 3MF from this app, Dark STL, Bambu Studio, OrcaSlicer or PrusaSlicer
-comes back with its paint). Textures: DDS (BC1 to BC7 and plain), PNG, TGA,
+comes back with its paint). Skeletons, bone weights and animations come from
+glTF and GLB, FBX, Collada and PSK. Textures: DDS (BC1 to BC7 and plain), PNG, TGA,
 JPEG, WebP, BMP and GIF.
 
 ## Licences

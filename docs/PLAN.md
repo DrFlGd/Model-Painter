@@ -134,6 +134,86 @@ Parity with Gus Gus Goose and Print Factory:
   a project of its own, and the last 20 of those are kept.
 - Not kept in a project: the undo history.
 
+## 0.5 (in progress)
+
+### Clean and Pose (from Dark STL)
+
+The Clean and Pose tabs come from Dark STL (its Clean tab, `clean.py`;
+its Pose tab, `posing.py`; attached models, `attach.py`), ported to
+TypeScript in `src/core/clean/` and `src/core/pose/`, so the work Dark STL
+did before Finish happens here and Dark STL can hand over the model as
+imported.
+
+- **Clean** (`clean/topology.ts`, `spatial.ts`, `solid.ts`, `finders.ts`,
+  `steps.ts`): Dark STL's list of steps (`{op, ...}` JSON: `remove` with its
+  kind, `fill_holes`, `dedupe`, `weld`, `fix_normals`), done again in order
+  on the model as imported and posed whenever the list changes; parts
+  switched off; faces named by stable ids (part × 2³² + index in the part)
+  so a step finds the same faces in another pose or with parts left out. The
+  finders as Dark STL has them: parts hidden inside others (winding numbers,
+  small openings closed first), hidden faces deeper than a depth, thin
+  sheets (open shells, two-sided cloth, thin layers; regions biggest first),
+  a click's flood across edges bending less than an angle, holes up to a
+  size. Each step keeps `scale` (the print's mm per model unit when it was
+  made), so it does the same at any print size. Dark STL's `transform` step
+  is the Model tab's size and turn here, not repeated.
+  Compared with Dark STL's own code on the same models
+  (`test/fixtures/clean_darkstl.py` writes `clean-darkstl.json`): the same
+  faces hidden at 0 and 30 mm on a body under a cuirass (2,880 and 2,592),
+  the same sheet regions, kinds and areas, and on a 17,478-face figure (a
+  body in a coat with a lining, a cape, a two-sided scarf, a head with a
+  hole) the same hidden part, hidden faces, sheets, hole, flood and, after a
+  whole list of seven steps, the same rows and the same 11,298 faces and
+  5,980 vertices. Dark STL's thickness sampling uses numpy's random numbers;
+  here a seeded generator of its own, so a borderline face could differ.
+- **Paint follows the faces** (`clean/paint.ts`): a face still there keeps
+  its colour and slicer code; one turned round by Fix flipped faces has its
+  code painted again for its new corner order; a face a filled hole added
+  takes the colour of the face beside it; a face taken out has its paint put
+  aside and gets it back when the step is taken away (kept in the project).
+- **Pose** (`pose/rig.ts`, `mat4.ts`): Dark STL's posing: an animation's
+  frame (or the bind pose), bones turned on top about their own axes (X, Y,
+  Z degrees as three.js's XYZ order, so the rings and the numbers agree),
+  linear blend skinning; left and right paired by name and a turn mirrored
+  through the plane between the sides; saved poses known by the skeleton's
+  signature (sha1 of the sorted bone names, the same as Dark STL's, so a
+  pose saved in one app fits the other's models).
+- **Skeletons read** (`import/skin.ts`, `web/three-rig.ts`, `import/psk.ts`):
+  glTF and GLB skins (joints, inverse bind matrices, weights, a mesh hung on
+  a bone following it whole) and animations (translation, rotation, scale;
+  LINEAR and STEP, CUBICSPLINE at its keys and straight between them;
+  `extras.fps`, else 30); FBX and Collada through
+  three.js's SkinnedMesh and clips, checked against three.js's own skinning
+  and AnimationMixer; PSK and PSKX bones and raw weights. Dark STL's Export
+  for Model Painter GLB (Dark-STL#98, its PLAN's "The GLB Model Painter
+  reads") is read as written: its rest pose is the pose it was exported in
+  (the inverse bind matrices that pose's), each clip's still tracks a single
+  key, a bone a clip doesn't move at the game's bind pose through that key;
+  `test/fixtures/darkstl-painter.glb` is written by Dark STL's own export
+  and each frame of each animation puts the mesh where Dark STL's Pose tab
+  does (within 0.05 mm). Its enhanced model (a skeleton, no skin) opens as it
+  is and says it can't be posed.
+- **Attached models** (`pose/attach.ts`): another model put on a bone with an
+  offset, turn and scale, placed on the bone as it stands in the bind pose
+  and weighted whole to it (as Dark STL does), its faces a part of their own
+  with its materials after the model's.
+- **The working model** (`working.ts`, `web/source.ts`): attached, posed,
+  cleaned; it takes the place of the original, its paint carried, the
+  watertight model and the pieces out of date. A bone turning or an
+  animation playing only moves the vertices (each keeps the vertex it came
+  from); the model is made again when it stops.
+- **Projects**: an original posed, attached to, cleaned or with a skeleton
+  also keeps `original/source/` (the model as imported, with its skeleton,
+  animations and the models attached), the pose, the steps, its faces' ids
+  and the paint of faces taken out. Older projects open as before; the
+  version stays 1.
+- Not done yet: the finders run on the page's thread (a big model waits for
+  them); skin weights are welded per vertex (where vertices in one place had
+  different weights, the first is kept); PSK bone rotations are read the way
+  ActorX keeps them, chosen by which reading puts the bones nearer their
+  vertices, unchecked against a real file; no undo for posing or cleaning
+  (the steps' × and Reset do it).
+
 ## Next
 
 - Dark STL retires its Finish, Cut and Paint tabs now that Model Painter has
@@ -143,4 +223,3 @@ Parity with Gus Gus Goose and Print Factory:
 - Show the reduced textures on the model inside Prepare texture.
 - Library: move the library folder (Gus Gus Goose's Settings), duplicate a
   project, a file association for `.mpaint` in the installer.
-- Skeletal poses for game models (Dark STL has them).
