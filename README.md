@@ -22,6 +22,15 @@ dialog).
 
 ## Using it
 
+The header has five steps in the order you work: **Open** (Model), **Shape**
+(Pose, only for a model with a skeleton; Clean; Watertight, once called
+Finish), **Colour** (From textures; Paint), **Detail** (Relief, optional) and
+**Print** (Checks and plan; Cut). A step with more than one part shows them
+at the top of the settings. The rarer settings sit under **More…** folds.
+The bar under the view shows the model **Textured**, **Untextured** (plain
+grey), in its **Vertex colours**, or **Painted**, on every step. The parts
+are described below in their old order.
+
 1. **Model**: open a model, with its textures. Drop the model's whole folder
    on the window (or, in a browser, choose the model and its textures
    together) so the textures are found; the desktop app finds them beside the

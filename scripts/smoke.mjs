@@ -32,6 +32,18 @@ import { smokeInfra } from './smoke-infra.mjs';
 import { smokePicture } from './smoke-picture.mjs';
 import { smokeMixing } from './smoke-mixing.mjs';
 
+// the steps in the header, then the part of the step (when the step has more than one)
+const STEP_OF = { model: 'open', pose: 'shape', clean: 'shape', finish: 'shape', textures: 'colour', paint: 'colour', relief: 'detail', print: 'print', cut: 'print' };
+async function goTab(page, t) {
+  await page.click(`#steps button[data-step="${STEP_OF[t]}"]`);
+  const sub = page.locator(`#subtabs button[data-tab="${t}"]`);
+  if (await sub.isVisible()) await sub.click();
+  await openFolds(page);
+}
+// the folds (More tools, Other formats…) opened, so the checks reach what is in them
+const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details.more')) d.open = true; });
+
+
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const root = new URL('../dist/', import.meta.url).pathname;
@@ -330,6 +342,14 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(url);
 
+// five steps in the header, the rarer settings folded away
+{
+  const steps = await page.$$eval('#steps button', (bs) => bs.map((b) => b.textContent.replace(/\d/g, '').trim()).join(', '));
+  const folded = await page.evaluate(() => [...document.querySelectorAll('details.more')].filter((d) => !d.open).map((d) => d.id).join(', '));
+  check(steps === 'Open, Shape, Colour, Detail, Print' && /tools-more/.test(folded) && /save-more/.test(folded), `the steps: ${steps}; folded: ${folded}`);
+  check(await page.isVisible('#export-3mf') && await page.isHidden('#export-stl') && await page.isHidden('#export-mixing'), 'one main Save button, the other formats folded, mixing only for a mixing palette');
+}
+
 // the file formats (docs/INTERCHANGE.md) under Formats in the header
 {
   await page.click('#formats');
@@ -340,16 +360,17 @@ await page.goto(url);
 }
 
 async function open(files) {
-  await page.click('button[data-tab="model"]');
+  await goTab(page, 'model');
   // the status cleared too: a line left from before (with a colon) mustn't count as this one opening
   await page.evaluate(() => { document.getElementById('model-info').textContent = ''; document.getElementById('status').textContent = ''; });
   await page.setInputFiles('#model-file', files.map((f) => join(out, f)));
   await page.waitForFunction(() => /triangle/.test(document.getElementById('model-info').textContent) || /:/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  await openFolds(page);
   return page.textContent('#model-info');
 }
 
 async function paintAndSave(name, colours = 4) {
-  await page.click('button[data-tab="textures"]');
+  await goTab(page, 'textures');
   await page.evaluate((n) => { document.getElementById('paint-result').textContent = ''; const r = document.getElementById('tex-count'); r.value = String(n); r.dispatchEvent(new Event('input')); }, colours);
   await page.click('#paint-textures');
   await page.waitForFunction(() => /Painted in|failed/.test(document.getElementById('paint-result').textContent + document.getElementById('status').textContent), null, { timeout: 60000 });
@@ -387,7 +408,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(/26 triangles/.test(info), `the model of parts opens: ${info}`);
   await paintAndSave('parts-painted');
   const before = await page.evaluate(() => { const p = window.modelPainter.paint; return { n: p.count, codes: p.codes.size }; });
-  await page.click('button[data-tab="finish"]');
+  await goTab(page, 'finish');
   const check0 = await page.textContent('#finish-check');
   check(/4 open edges/.test(check0), `the Finish tab says what is wrong with it: ${check0}`);
   await page.click('#finish-base button[data-base="round"]');
@@ -419,6 +440,17 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.screenshot({ path: join(out, 'finish.png') });
   await page.click('#look button[data-look="original"]');
   await page.screenshot({ path: join(out, 'finish-textures.png') });
+  // the bar under the view: untextured shows the bare shape, back to its textures; no vertex colours to show here
+  const textured = () => page.evaluate(() => window.modelPainter.loaded.textured.materials.some((m) => !!m.map));
+  const withMaps = await textured();
+  await page.click('#look button[data-look="untextured"]');
+  const bare = await textured();
+  await page.screenshot({ path: join(out, 'view-untextured.png') });
+  await page.click('#look button[data-look="original"]');
+  check(withMaps && !bare && await textured() && await page.isDisabled('#look button[data-look="vertex"]'), `the bar under the view shows it textured, untextured and back (vertex colours off for a model without them): ${withMaps} ${bare}`);
+  await goTab(page, 'print');
+  check(await page.isVisible('#look'), 'and it stays under the view on every tab');
+  await goTab(page, 'finish');
   await page.click('#look button[data-look="painted"]');
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#export-3mf')]);
   const file = join(out, 'parts-watertight.3mf');
@@ -432,7 +464,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.click('#finish-show button[data-show="finished"]');
   check((await page.evaluate(() => window.modelPainter.paint.count)) === after.n, 'and Watertight shows the finished one again');
   // its paint can be changed like any model's
-  await page.click('button[data-tab="paint"]');
+  await goTab(page, 'paint');
   await page.click('#paint-tools button[data-tool="bucket"]');
   await page.check('#fill-modes input[value="part"]');
   await page.keyboard.press('4');
@@ -440,7 +472,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.mouse.click(view.x + view.width / 2, view.y + view.height / 2);
   await page.waitForTimeout(200);
   check(/is colour 4 now/.test(await page.textContent('#status')), `the watertight model paints: ${await page.textContent('#status')}`);
-  await page.click('button[data-tab="finish"]');
+  await goTab(page, 'finish');
   check(await page.isHidden('#finish-stale'), 'painting the watertight model does not make it out of date');
   await page.click('#finish-base button[data-base="none"]');
   check(await page.isVisible('#finish-stale'), `other settings say it was made with others: ${await page.textContent('#finish-stale')}`);
@@ -458,7 +490,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     const r = st.renderer.domElement.getBoundingClientRect();
     return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
   });
-  await page.click('button[data-tab="cut"]');
+  await goTab(page, 'cut');
   check(/watertight model/.test(await page.textContent('#cut-what')), `the Cut tab cuts the watertight model shown: ${await page.textContent('#cut-what')}`);
   await page.click('#cut-add button[data-axis="z"]');
   check((await page.locator('#cut-list li').count()) === 1 && /across Z · 0\.0 mm from the middle · Pegs, 0\.20 mm clearance/.test(await page.textContent('#cut-list')), `a cut across Z through the middle, with pegs: ${await page.textContent('#cut-list')}`);
@@ -549,7 +581,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
       cuts: document.getElementById('cut-list').textContent, size: document.getElementById('size-info').textContent,
     };
   });
-  await page.click('button[data-tab="cut"]');
+  await goTab(page, 'cut');
   const cutStale = await page.isVisible('#cut-stale');
   const before = await state();
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#project-file')]);
@@ -576,7 +608,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const after = await state();
   check(JSON.stringify(after) === JSON.stringify(before), `the watertight model, its paint, the palette, the cuts and the pieces come back as they were${JSON.stringify(after) === JSON.stringify(before) ? '' : `: ${JSON.stringify(before)} / ${JSON.stringify(after)}`}`);
   check((await page.isVisible('#cut-stale')) === cutStale && cutStale, `a cut moved since cutting still says so: ${await page.textContent('#cut-stale')}`);
-  await page.click('button[data-tab="finish"]');
+  await goTab(page, 'finish');
   check(await page.isHidden('#finish-stale'), 'the watertight model is not out of date after opening');
   await page.click('#finish-show button[data-show="original"]');
   const original = await page.evaluate(() => ({ n: window.modelPainter.paint.count, codes: window.modelPainter.paint.codes.size }));
@@ -597,7 +629,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   });
   check(JSON.stringify(await extent()) === '[20,20,100]', `it stands 100 mm tall: ${await extent()}`);
   // the top half painted colour 2
-  await page.click('button[data-tab="paint"]');
+  await goTab(page, 'paint');
   const paint0 = await page.evaluate(() => {
     const l = window.modelPainter.loaded, p = window.modelPainter.paint;
     const P = l.model.mesh.positions, T = l.model.mesh.triangles, top = [];
@@ -605,7 +637,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     p.paintFaces(top, 2);
     return Array.from(p.faceMaterial).join('');
   });
-  await page.click('button[data-tab="pose"]');
+  await goTab(page, 'pose');
   const what = await page.textContent('#pose-what');
   check(/2 bones, 1 animation/.test(what), `the Pose tab reads its skeleton and animation: ${what}`);
   check(await page.isVisible('#pose-bones'), 'and lists its bones');
@@ -647,7 +679,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.evaluate(() => { document.getElementById('status').textContent = ''; });
   await page.setInputFiles('#model-file', file);
   await page.waitForFunction(() => /as it was saved|couldn't|:/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
-  await page.click('button[data-tab="pose"]');
+  await goTab(page, 'pose');
   const back = await page.evaluate(() => window.modelPainter.sources.host.session()?.state.pose.bones.Spine);
   check(JSON.stringify(back) === '[90,0,0]' && JSON.stringify(await extent()) === JSON.stringify(turned), `the project opens posed: ${back}, ${await extent()} mm`);
   check((await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''))) === paint0, 'with its paint');
@@ -688,9 +720,9 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
 {
   const info = await open(['coat.obj']);
   check(/56 triangles/.test(info), `the body in a coat opens: ${info}`);
-  await page.click('button[data-tab="paint"]');
+  await goTab(page, 'paint');
   await page.evaluate(() => { const p = window.modelPainter.paint; p.paintFaces(Array.from({ length: 12 }, (_, i) => i), 1); p.paintFaces(Array.from({ length: 12 }, (_, i) => 12 + i), 3); });
-  await page.click('button[data-tab="clean"]');
+  await goTab(page, 'clean');
   check((await page.locator('#clean-parts li').count()) === 3, `the Clean tab lists its 3 parts: ${await page.textContent('#clean-parts')}`);
   const faces = () => page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
   const colours = () => page.evaluate(() => { const c = {}; for (const m of window.modelPainter.paint.faceMaterial) c[m] = (c[m] ?? 0) + 1; return c; });
@@ -716,26 +748,26 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   // mirrored after cleaning: it asks, then keeps the cleaned model mirrored (a later Clean change no longer brings the unmirrored model back)
   const meanX = () => page.evaluate(() => { const P = window.modelPainter.loaded.model.mesh.positions; let i = 0; while (i < P.length && Math.abs(P[i]) < 1e-3) i += 3; return Math.round(P[i] * 100) / 100; });
   const x0 = await meanX(), c0 = JSON.stringify(await colours());
-  await page.click('button[data-tab="model"]');
+  await goTab(page, 'model');
   await page.click('#mirror-x');
   await page.waitForSelector('dialog#mirror-keep', { timeout: 10000 });
   await page.click('#mirror-keep-yes');
   await page.waitForFunction(() => /Mirrored left to right/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
   const x1 = await meanX();
-  await page.click('button[data-tab="clean"]');
+  await goTab(page, 'clean');
   const stepsAfter = await page.evaluate(() => JSON.stringify(window.modelPainter.sources.host.session().state.clean.steps));
   check(x0 !== 0 && x1 === -x0 && JSON.stringify(await colours()) === c0 && stepsAfter === '[]' && (await faces()) === 24, `mirroring a cleaned model asks first, then keeps it cleaned and mirrored, its paint with it: x ${x0} → ${x1}, steps ${stepsAfter}`);
-  await page.click('button[data-tab="finish"]');
+  await goTab(page, 'finish');
   await page.click('#finish-run');
   await page.waitForFunction(() => !document.getElementById('finish-result').classList.contains('hidden') || /couldn't|failed/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   check(await page.isVisible('#finish-result'), `the cleaned model is made watertight: ${await page.textContent('#status')}`);
-  await page.click('button[data-tab="clean"]');
+  await goTab(page, 'clean');
   check(/watertight model is shown/.test(await page.textContent('#clean-what')), `the Clean tab works on the original only: ${await page.textContent('#clean-what')}`);
 }
 
 // the hand tools on the cube
 await open(['cube.obj', 'cube.mtl', 'quarters.png']);
-await page.click('button[data-tab="paint"]');
+await goTab(page, 'paint');
 const box = await page.locator('#stage > canvas').first().boundingBox();
 const mid = [box.x + box.width / 2, box.y + box.height / 2];
 const statusText = () => page.textContent('#status');
@@ -915,7 +947,7 @@ await page.dispatchEvent('#brush-num', 'change');
   await page.screenshot({ path: join(out, 'symmetry.png') });
   await back('the mirrored dab');
   // the same mirrored, through Corners (a screen stamp)
-  await page.click('#paint-tools button[data-tool="corners"]');
+  await page.click('#paint-tools-rare button[data-tool="corners"]');
   for (const [dx, dy] of [[-70, -20], [-40, -20], [-40, 10]]) await page.mouse.click(mid[0] + dx, mid[1] + dy);
   await page.click('#corners-apply');
   await page.waitForTimeout(300);
@@ -1271,7 +1303,7 @@ await page.dispatchEvent('#brush-num', 'change');
   check((await records()).length === 0, 'undo takes it off');
 
   // the Measure tool: two points across the front face
-  await page.click('#paint-tools button[data-tool="measure"]');
+  await page.click('#paint-tools-rare button[data-tool="measure"]');
   const before = await paintState();
   await page.mouse.click(mid[0] - 40, mid[1]);
   await page.mouse.click(mid[0] + 40, mid[1] + 15);
@@ -1325,7 +1357,7 @@ await page.dispatchEvent('#brush-num', 'change');
   await page.waitForFunction(() => /as it was saved/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
   check(JSON.stringify(await paintState()) === JSON.stringify(first), `the earlier save opens with its paint: ${await statusText()}`);
   // a change, autosaved over the project, comes back after a reload
-  await page.click('button[data-tab="paint"]');
+  await goTab(page, 'paint');
   await page.keyboard.press('4');
   await page.mouse.click(...mid);
   await page.waitForTimeout(200);
@@ -1372,7 +1404,7 @@ await smokeMixing({ page, check, open, out, unzip });
   const pal = () => page.evaluate(() => JSON.stringify(window.modelPainter.palette));
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
   await paintAndSave('print-cube');
-  await page.click('button[data-tab="paint"]');
+  await goTab(page, 'paint');
   // My filaments: one typed in, kept in the browser
   await page.click('#fil-open');
   await page.waitForSelector('#filaments-dialog #fil-mine');
@@ -1426,7 +1458,7 @@ await smokeMixing({ page, check, open, out, unzip });
   check((await pal()) === before, 'and undone in one step');
 
   // the Print tab
-  await page.click('button[data-tab="print"]');
+  await goTab(page, 'print');
   await page.click('#plan-run');
   await page.waitForSelector('#plan-stats');
   const plan = await page.textContent('#plan-stats');
@@ -1455,7 +1487,7 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.click('#check-clear');
 
   // the Model tab: any angle, mirror, least support, the bed
-  await page.click('button[data-tab="model"]');
+  await goTab(page, 'model');
   await page.fill('#turn-angle', '45');
   await page.click('#turn-any-z');
   const turned = await page.textContent('#size-info');
@@ -1480,7 +1512,7 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.click('#turn-reset');
 
   // joints placed by hand: a cut across Z, two dowels put where they are clicked
-  await page.click('button[data-tab="cut"]');
+  await goTab(page, 'cut');
   await page.click('#cut-add button[data-axis="z"]');
   await page.click('#cut-joint button[data-joint="dowels"]');
   await page.click('#cut-hand');
@@ -1501,7 +1533,7 @@ await smokeMixing({ page, check, open, out, unzip });
   check(/^Cut into 2 pieces and 2 dowels/.test(await say()) && handDowels === 2, `cut with the dowels where they were put: ${await say()}`);
 
   // a plate: the model and its pieces on one bed, saved as one 3MF
-  await page.click('button[data-tab="print"]');
+  await goTab(page, 'print');
   await page.click('#plate-open');
   await page.waitForSelector('#plate-dialog');
   await page.click('#plate-add-model');
@@ -1546,7 +1578,7 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.uncheck('#autosave');
   await paintAndSave('unsaved-cube', 3);
   const name0 = await page.evaluate(() => window.modelPainter.loaded.id);
-  await page.click('button[data-tab="model"]');
+  await goTab(page, 'model');
   await page.setInputFiles('#model-file', [join(out, 'cube.ply')]);
   await page.waitForSelector('dialog#close-unsaved', { timeout: 10000 });
   await page.click('#close-unsaved-no');
@@ -1565,8 +1597,8 @@ await smokeMixing({ page, check, open, out, unzip });
 {
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
   await paintAndSave('relief-cube', 4);
-  await page.click('button[data-tab="relief"]');
-  check(await page.isVisible('#relief-need') && /Finish tab/.test(await page.textContent('#relief-need-text')), `the Relief tab asks for the watertight model first: ${await page.textContent('#relief-need-text')}`);
+  await goTab(page, 'relief');
+  check(await page.isVisible('#relief-need') && /Shape → Watertight/.test(await page.textContent('#relief-need-text')), `the Relief tab asks for the watertight model first: ${await page.textContent('#relief-need-text')}`);
   // on the model as opened, with no Finish: Mesh only, Simplify and the walls measured; Textures, Paint, Save and Finish on the result; undone
   const relief = () => page.evaluate(() => {
     const mp = window.modelPainter, m = mp.loaded.model;
@@ -1604,7 +1636,7 @@ await smokeMixing({ page, check, open, out, unzip });
   // the Textures tab paints the result, the Paint tab paints on it, and it saves
   const repainted = await paintAndSave('relief-simplified', 4);
   check(/Painted in 4 colours/.test(repainted.result) && repainted.painted > 0 && repainted.palette.split(';').length === 4, `the result paints from its texture and saves: ${repainted.result}`);
-  await page.click('button[data-tab="paint"]');
+  await goTab(page, 'paint');
   await page.click('#paint-tools button[data-tool="bucket"]');
   await page.check('#fill-modes input[value="part"]');
   await page.keyboard.press('3');
@@ -1613,14 +1645,14 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.waitForTimeout(200);
   check(/is colour 3 now/.test(await page.textContent('#status')), `the result paints by hand: ${await page.textContent('#status')}`);
   await page.click('#paint-tools button[data-tool="brush"]');
-  await page.click('button[data-tab="finish"]');
+  await goTab(page, 'finish');
   await page.click('#finish-base button[data-base="none"]');
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   check(/Watertight in/.test(await page.textContent('#status')), `and is made watertight: ${await page.textContent('#status')}`);
   await page.click('#finish-show button[data-show="original"]');
   // undone on the model as opened
-  await page.click('button[data-tab="relief"]');
+  await goTab(page, 'relief');
   check((await page.textContent('#relief-restart')) === 'Back to the model as opened' && (await page.locator('#relief-history li').count()) === 2, 'the steps on the model as opened are listed, with a way back to it');
   await page.click('#relief-undo');
   check((await relief()).n === meshed.n, 'Undo puts the evened-out model back');
@@ -1628,11 +1660,11 @@ await smokeMixing({ page, check, open, out, unzip });
   const back = await relief();
   check(back.n === opened.n && back.shown === 'original' && (await page.locator('#relief-history li').count()) === 0, `Back to the model as opened: ${JSON.stringify(back)}`);
   await page.uncheck('#relief-d-mesh-only');
-  await page.click('button[data-tab="finish"]');
+  await goTab(page, 'finish');
   await page.click('#finish-base button[data-base="none"]');
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
-  await page.click('button[data-tab="relief"]');
+  await goTab(page, 'relief');
   check(await page.isHidden('#relief-need') && (await page.locator('#relief-colours .relief-colour').count()) >= 4, 'the watertight model shown: a height for each colour');
   const before = await page.evaluate(() => ({ n: window.modelPainter.loaded.model.mesh.triangles.length / 3, id: window.modelPainter.loaded.id }));
   // the red sunk 1 mm as an inlay, the green raised 1.5 mm
@@ -1663,7 +1695,7 @@ await smokeMixing({ page, check, open, out, unzip });
   const splitXml = unzip(readFileSync(join(out, 'relief-split.3mf'))).get('3D/3dmodel.model').toString();
   check(/Inlay 1/.test(splitXml), `Split by colour saves the inlay: ${(splitXml.match(/name="[^"]*"/g) ?? []).join(' ')}`);
   // undone: the watertight model as it was
-  await page.click('button[data-tab="relief"]');
+  await goTab(page, 'relief');
   await page.click('#relief-undo');
   check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n, 'Undo puts the watertight model back');
   // knurling all over, simplified
@@ -1696,7 +1728,7 @@ await smokeMixing({ page, check, open, out, unzip });
   check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n && (await page.locator('#relief-history li').count()) === 0, 'Back to the watertight model undoes every step');
   // Displace on a model as opened with a height map: no Finish needed
   const plate = await open(['plate-height.glb']);
-  await page.click('button[data-tab="relief"]');
+  await goTab(page, 'relief');
   const mapsText = await page.textContent('#relief-maps');
   check(/Plate: height map/.test(mapsText) && !(await page.isDisabled('#relief-displace-run')) && (await page.textContent('#relief-displace-run')) === 'Preview displace', `the plate's height map is read, Displace on: ${plate} ${mapsText}`);
   await page.fill('#relief-d-vertices', '20');

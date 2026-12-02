@@ -11,16 +11,12 @@
   <div id="app" class="app">
     <header class="top">
       <div class="title"><h1>Model Workshop</h1><span class="subtitle" id="subtitle">get 3D models ready to print</span></div>
-      <nav class="tabs segmented" aria-label="Mode">
-        <button data-tab="model" class="active">Model</button>
-        <button data-tab="pose" id="pose-tab-button">Pose</button>
-        <button data-tab="clean" id="clean-tab-button">Clean</button>
-        <button data-tab="finish" id="finish-tab-button">Finish</button>
-        <button data-tab="cut" id="cut-tab-button">Cut</button>
-        <button data-tab="textures" id="textures-tab-button">Textures</button>
-        <button data-tab="paint" id="paint-tab-button">Paint</button>
-        <button data-tab="relief" id="relief-tab-button" title="Raised and sunk colours, texture relief, Mesh and Displace, lithophanes">Relief</button>
-        <button data-tab="print" id="print-tab-button" title="Colour changes, print checks and plates">Print</button>
+      <nav class="tabs steps segmented" id="steps" aria-label="Steps">
+        <button data-step="open" class="active" title="Open a model or project, and set its size"><span class="n">1</span>Open</button>
+        <button data-step="shape" title="Pose it, clean it up and make it watertight"><span class="n">2</span>Shape</button>
+        <button data-step="colour" title="Colour it from its textures or by hand, with your filaments"><span class="n">3</span>Colour</button>
+        <button data-step="detail" title="Optional: raised and sunk colours, texture relief, displacement and simplifying"><span class="n">4</span>Detail</button>
+        <button data-step="print" title="Turn it, check it, cut it into pieces, plan colour changes and plates"><span class="n">5</span>Print</button>
       </nav>
       <div class="top-actions">
         <button id="library" title="Saved projects and autosaves" aria-label="Library">Library</button>
@@ -34,6 +30,17 @@
     </header>
     <main class="main">
       <aside id="panel" class="side left" aria-label="Settings">
+        <nav class="subtabs segmented" id="subtabs" aria-label="Parts of this step">
+          <button data-tab="model" data-step="open" class="active">Model</button>
+          <button data-tab="pose" data-step="shape" id="pose-tab-button" title="Pose a model that has a skeleton">Pose</button>
+          <button data-tab="clean" data-step="shape" id="clean-tab-button" title="Remove hidden parts and faces, thin sheets; repair holes">Clean</button>
+          <button data-tab="finish" data-step="shape" id="finish-tab-button" title="Make it one closed solid, with a base or hollowed">Watertight</button>
+          <button data-tab="textures" data-step="colour" id="textures-tab-button" title="Colour it from its textures, a photo or a generated picture">From textures</button>
+          <button data-tab="paint" data-step="colour" id="paint-tab-button" title="Paint by hand, with stamps and text">Paint</button>
+          <button data-tab="relief" data-step="detail" id="relief-tab-button">Relief</button>
+          <button data-tab="print" data-step="print" id="print-tab-button" title="Colour changes, print checks and plates">Checks and plan</button>
+          <button data-tab="cut" data-step="print" id="cut-tab-button" title="Cut it into pieces that fit the bed, with pegs or keys">Cut</button>
+        </nav>
         <!-- ============ Model ============ -->
         <section id="tab-model" class="tab">
           <div class="step">
@@ -344,12 +351,17 @@
             <div class="toolbar" id="paint-tools">
               <button data-tool="brush" class="active" title="Drag to paint (B)">Brush</button>
               <button data-tool="bucket" title="Click a region to fill it (G)">Fill</button>
-              <button data-tool="corners" title="Click corners, fill inside (L)">Corners</button>
               <button data-tool="text" title="Stamp text (T)">Text</button>
               <button data-tool="image" title="Stamp a picture (I)">Image</button>
               <button data-tool="pick" title="Click to take the colour under the pointer (K)">Pick</button>
-              <button data-tool="measure" title="Click two points to measure between them (M)">Measure</button>
             </div>
+            <details class="more" id="tools-more">
+              <summary>More tools</summary>
+              <div class="toolbar" id="paint-tools-rare">
+                <button data-tool="corners" title="Click corners, fill inside (L)">Corners</button>
+                <button data-tool="measure" title="Click two points to measure between them (M)">Measure</button>
+              </div>
+            </details>
             <div id="tool-brush" class="tool">
               <div class="slider">
                 <div class="slider-head"><span>Brush radius</span><span class="val"><input type="number" id="brush-num" step="0.1" min="0.1" max="50" /><span class="unit">mm</span></span></div>
@@ -508,7 +520,7 @@
             <p class="small muted">Each colour raised (+) or sunk (−) by its height in mm, its walls standing square to the surface in its own colour.</p>
             <div id="relief-need" class="hidden">
               <p id="relief-need-text" class="small warn">Raised colours and texture relief are made on the watertight model.</p>
-              <div class="actions"><button type="button" id="relief-go-finish">To the Finish tab</button></div>
+              <div class="actions"><button type="button" id="relief-go-finish">To Shape → Watertight</button></div>
             </div>
             <div id="relief-colours"></div>
             <p id="relief-stamps-note" class="small muted"></p>
@@ -573,7 +585,7 @@
             <div class="field"><span>Shape</span><select id="relief-litho-shape" aria-label="Shape"><option value="flat">Flat</option><option value="curved">Curved</option></select></div>
             <div class="field"><span>Curved round</span><span class="val"><input type="number" id="relief-litho-arc" min="10" max="359" step="10" value="120" /><span class="unit">°</span></span></div>
             <label class="check"><input type="checkbox" id="relief-litho-invert" /><span>Negative (light is thick)</span></label>
-            <label class="check"><input type="checkbox" id="relief-litho-colour" /><span>Picture on it for colour layers<small class="block muted">The Textures tab then paints it in your filaments.</small></span></label>
+            <label class="check"><input type="checkbox" id="relief-litho-colour" /><span>Picture on it for colour layers<small class="block muted">Colour → From textures then paints it in your filaments.</small></span></label>
             <div class="actions"><button type="button" id="relief-litho-run" class="primary" disabled>Make lithophane</button></div>
           </div>
           <div class="step">
@@ -589,10 +601,6 @@
         <canvas id="overlay"></canvas>
         <div id="look-panel" class="look-panel hidden" role="dialog" aria-label="How it will look"></div>
         <div class="stage-tools">
-          <div class="tool-group segmented look hidden" id="look" role="group" aria-label="Show">
-            <button data-look="original" class="active" title="The model in its own textures">Textures</button>
-            <button data-look="painted" title="The paint, as the slicer will print it">Paint</button>
-          </div>
           <div class="tool-group">
             <button id="view-move" class="icon" aria-pressed="false" title="Move the view: drag to slide it across (H). You can also hold Space and drag, or drag with the middle mouse button." aria-label="Move the view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 1.5v13M1.5 8h13M8 1.5 6 3.5M8 1.5l2 2M8 14.5l-2-2M8 14.5l2-2M1.5 8l2-2M1.5 8l2 2M14.5 8l-2-2M14.5 8l-2 2"/></svg></button>
             <button id="view-look" aria-pressed="false" title="How the print will look: smooth shading, each filament's look, layer lines, and what is too thin to print">Look</button>
@@ -606,6 +614,12 @@
             <button data-view="right" title="From the right (numpad 3)">Right</button>
             <button data-view="top" title="From above (numpad 7)">Top</button>
           </div>
+        </div>
+        <div class="view-bar tool-group segmented look hidden" id="look" role="group" aria-label="Show the model">
+          <button data-look="original" class="active" title="The model in its own textures and colours (as each material is set on Colour → From textures)">Textured</button>
+          <button data-look="untextured" title="The bare shape, in plain grey: to see its form without the textures">Untextured</button>
+          <button data-look="vertex" title="The colours stored on the model's vertices">Vertex colours</button>
+          <button data-look="painted" title="The paint, as the slicer will print it">Painted</button>
         </div>
         <div id="empty" class="empty">
           <div>
@@ -645,23 +659,28 @@
           <div class="field stack"><span>Name</span><input type="text" id="export-name" value="model" /></div>
           <div class="segmented export-what" id="export-what" role="group" aria-label="What to save">
             <button type="button" data-what="model" class="active" title="The model shown, in one file">Whole model</button>
-            <button type="button" data-what="pieces" id="export-what-pieces" disabled title="Cut it first (Cut tab)">Each piece</button>
+            <button type="button" data-what="pieces" id="export-what-pieces" disabled title="Cut it first (Print → Cut)">Each piece</button>
           </div>
           <label class="check hidden" id="export-flat-row" title="Each piece turned so its biggest flat cut face (without pegs or a tongue on it) lies on the plate, centred; dowels stand on end"><input type="checkbox" id="export-flat" checked /><span>Lay the pieces flat to print<small class="block muted">Off: they keep their place in the model.</small></span></label>
           <label class="check hidden" id="export-one-row" title="One file with every piece as an object of its own, set side by side on the plate 5 mm apart"><input type="checkbox" id="export-one" /><span>All in one file<small class="block muted">Each piece its own object, side by side on the plate. Off: a file per piece in a new folder.</small></span></label>
           <p id="export-which" class="small warn hidden"></p>
-          <div class="export">
+          <div class="export" id="export-main">
+            <button class="export-btn hidden" id="export-mixing" disabled>Bambu mixing 3MF (P3C)<small>Painted in colour mixes: a Bambu Studio project with the five spools and a mixed filament per colour (the whole model)</small></button>
             <button class="export-btn primary" id="export-3mf" disabled>Painted 3MF<small>Its paint for Bambu Studio, OrcaSlicer and PrusaSlicer, and its colours by name for any 3MF reader</small></button>
-            <button class="export-btn" id="export-split" disabled>3MF split by colour<small>A solid part per colour, for slicers without paint (needs a closed model)</small></button>
-            <button class="export-btn" id="export-stl" disabled>STL<small>The shape only, at print size</small></button>
-            <button class="export-btn" id="export-glb" disabled>Coloured GLB<small>The painted model for Blender and other 3D apps, to share or render (the whole model)</small></button>
-            <button class="export-btn" id="export-mixing" disabled>Bambu mixing 3MF (P3C)<small>Painted in colour mixes: a Bambu Studio project with the five spools and a mixed filament per colour (the whole model)</small></button>
           </div>
-          <div class="field" id="export-mix-layer-row" title="The P3C process profile the mixing 3MF uses: 0.16 mm High Quality or 0.20 mm Standard"><span>Mixing 3MF layer height</span><span class="val"><select id="export-mix-layer"><option value="0.16">0.16 mm</option><option value="0.20" selected>0.20 mm</option></select></span></div>
-          <label class="check" title="Off: the paint cut into triangles of their own, each with its colour as vertex colours. On: the model's own triangles with the paint drawn into a texture."><input type="checkbox" id="export-glb-texture" /><span>GLB: paint baked into a texture<small class="block muted">Off: vertex colours on triangles of their own.</small></span></label>
-          <label class="check" title="Untick to cut the paint into triangles of their own, each one colour: any 3MF reader shows the colours, and Bambu Studio asks which of your filaments prints each. OrcaSlicer and PrusaSlicer read only slicer paint, so leave it ticked for them."><input type="checkbox" id="export-keep" checked /><span>Paint inside triangles stays slicer paint<small class="block muted">Off: the paint is cut into triangles of its own, for 3MF readers without slicer paint.</small></span></label>
-          <div class="field" id="split-depth-row" title="How deep each colour reaches into the model in a 3MF split by colour"><span>Colour depth (split by colour)</span><span class="val"><input type="number" id="split-depth" min="0.2" max="10" step="0.1" value="1.2" /><span class="unit">mm</span></span></div>
-          <label class="check"><input type="checkbox" id="export-thumb" checked /><span>Picture for the slicer's file list</span></label>
+          <div class="field hidden" id="export-mix-layer-row" title="The P3C process profile the mixing 3MF uses: 0.16 mm High Quality or 0.20 mm Standard"><span>Mixing 3MF layer height</span><span class="val"><select id="export-mix-layer"><option value="0.16">0.16 mm</option><option value="0.20" selected>0.20 mm</option></select></span></div>
+          <details class="more" id="save-more">
+            <summary>Other formats and options</summary>
+            <div class="export">
+              <button class="export-btn" id="export-split" disabled>3MF split by colour<small>A solid part per colour, for slicers without paint (needs a closed model)</small></button>
+              <button class="export-btn" id="export-stl" disabled>STL<small>The shape only, at print size</small></button>
+              <button class="export-btn" id="export-glb" disabled>Coloured GLB<small>The painted model for Blender and other 3D apps, to share or render (the whole model)</small></button>
+            </div>
+            <label class="check" title="Off: the paint cut into triangles of their own, each with its colour as vertex colours. On: the model's own triangles with the paint drawn into a texture."><input type="checkbox" id="export-glb-texture" /><span>GLB: paint baked into a texture<small class="block muted">Off: vertex colours on triangles of their own.</small></span></label>
+            <label class="check" title="Untick to cut the paint into triangles of their own, each one colour: any 3MF reader shows the colours, and Bambu Studio asks which of your filaments prints each. OrcaSlicer and PrusaSlicer read only slicer paint, so leave it ticked for them."><input type="checkbox" id="export-keep" checked /><span>Paint inside triangles stays slicer paint<small class="block muted">Off: the paint is cut into triangles of its own, for 3MF readers without slicer paint.</small></span></label>
+            <div class="field" id="split-depth-row" title="How deep each colour reaches into the model in a 3MF split by colour"><span>Colour depth (split by colour)</span><span class="val"><input type="number" id="split-depth" min="0.2" max="10" step="0.1" value="1.2" /><span class="unit">mm</span></span></div>
+            <label class="check"><input type="checkbox" id="export-thumb" checked /><span>Picture for the slicer's file list</span></label>
+          </details>
           <p id="export-info" class="small muted"></p>
         </div>
         <div class="group-static">

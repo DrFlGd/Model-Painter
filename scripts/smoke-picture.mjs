@@ -12,9 +12,21 @@
 import { join } from 'node:path';
 import { writeFileSync, readFileSync } from 'node:fs';
 
+// the steps in the header, then the part of the step (when the step has more than one)
+const STEP_OF = { model: 'open', pose: 'shape', clean: 'shape', finish: 'shape', textures: 'colour', paint: 'colour', relief: 'detail', print: 'print', cut: 'print' };
+async function goTab(page, t) {
+  await page.click(`#steps button[data-step="${STEP_OF[t]}"]`);
+  const sub = page.locator(`#subtabs button[data-tab="${t}"]`);
+  if (await sub.isVisible()) await sub.click();
+  await openFolds(page);
+}
+// the folds (More tools, Other formats…) opened, so the checks reach what is in them
+const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details.more')) d.open = true; });
+
+
 export async function smokePicture({ page, check, open, out }) {
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
-  await page.click('button[data-tab="textures"]');
+  await goTab(page, 'textures');
   await page.evaluate(() => { document.getElementById('paint-result').textContent = ''; });
   await page.click('#paint-textures');
   await page.waitForFunction(() => /Painted in|failed/.test(document.getElementById('paint-result').textContent + document.getElementById('status').textContent), null, { timeout: 60000 });

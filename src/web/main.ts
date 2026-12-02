@@ -229,7 +229,11 @@ let smarts: PrintSmarts | null = null;
 $('model-kinds').textContent = [...new Set(modelExtensions().map((e) => e.slice(1).toUpperCase()))].join(', ');
 $<HTMLInputElement>('model-file').accept = modelExtensions().concat(PICTURE_EXTENSIONS, ['.mtl', '.bin', PROJECT_EXTENSION]).join(',');
 
+/** How the model is shown when not painted: in its textures, bare, or in its vertex colours (the bar under the view). */
+let surface: 'textured' | 'untextured' | 'vertex' = 'textured';
 function looks(l: Loaded): MaterialLook[] {
+  if (surface === 'untextured') return l.model.materials.map(() => ({ picture: null, colour: [205, 205, 205], vertex: false }));
+  if (surface === 'vertex' && l.model.vertexColours) return l.model.materials.map(() => ({ picture: null, colour: null, vertex: true }));
   return l.model.materials.map((m, i) => ({
     picture: l.use[i] === 'texture' ? l.pictures[i] : null,
     colour: l.use[i] === 'texture' ? m.tint ?? null : l.use[i] === 'colour' ? m.colour ?? null : l.use[i] === 'none' ? [205, 205, 205] : null,
@@ -382,8 +386,8 @@ async function openModel(model: ImportedModel, fileName: string) {
   setMouse();
   savedEdits = edits;
   status(model.paint ? `${model.name} is open with its paint.` : anyPaintSource()
-    ? `${model.name} is open. The Textures tab paints it from its ${found ? 'textures' : 'colours'}; Paint paints it by hand.`
-    : `${model.name} is open. It has no textures or colours to paint from: paint it by hand on the Paint tab${named ? ', or choose its textures on the Textures tab' : ''}.`);
+    ? `${model.name} is open. Colour → From textures paints it from its ${found ? 'textures' : 'colours'}; Paint paints it by hand.`
+    : `${model.name} is open. It has no textures or colours to paint from: paint it by hand on Colour → Paint${named ? ', or choose its textures on Colour → From textures' : ''}.`);
 }
 
 /** What the model prints at when it comes in: its own size when it says it is in millimetres (or a sensible size in its unit), else 150 mm tall. */
@@ -405,7 +409,7 @@ function defaultScale(model: ImportedModel): { scale: number; note?: string } {
   const target = 150;
   const k = target / Math.max(1e-9, z1 - z0 > big * 0.05 ? z1 - z0 : big);
   const real = height >= 1000 ? `${(height / 1000).toFixed(2)} m` : `${height.toFixed(height < 10 ? 2 : 0)} mm`;
-  return { scale: k, note: `It is ${real} tall in its file${mmFile && model.units !== 'mm' ? ' (taking its numbers as millimetres)' : ''}, so it was sized to ${target} mm tall. Set the size on the Model tab.` };
+  return { scale: k, note: `It is ${real} tall in its file${mmFile && model.units !== 'mm' ? ' (taking its numbers as millimetres)' : ''}, so it was sized to ${target} mm tall. Set the size on Open step.` };
 }
 
 /** Puts the model at its print size and turn, standing on the plate, centred. `changed`: the person changed it (not only shown again). */
@@ -605,7 +609,7 @@ function renderMaterials() {
       .filter((u) => u === 'none' || u === l.use[i] || (u === 'texture' && pic) || (u === 'colour' && m.colour) || (u === 'vertex' && l.model.vertexColours))
       .map((u) => h('option', { value: u, selected: u === l.use[i] ? true : undefined }, USE_LABEL[u])));
     select.value = l.use[i];
-    select.onchange = () => { l.use[i] = select.value as Use; l.textured.setLooks(looks(l)); plan = null; modelChanged(); renderMaterials(); renderPlan(); updateButtons(); stage.render(); };
+    select.onchange = () => { l.use[i] = select.value as Use; surface = 'textured'; l.textured.setLooks(looks(l)); plan = null; modelChanged(); renderMaterials(); renderPlan(); updateButtons(); stage.render(); };
     const tex = m.texture
       ? h('div', { class: `material-tex ${m.texture.bytes && pic ? '' : 'missing'}` }, m.texture.bytes && pic ? `${m.texture.name}, ${pic.width} × ${pic.height}${m.texture.path && m.texture.path.includes('/') ? ` (${m.texture.path})` : ''}` : `${m.texture.name}: ${m.note ?? 'not found'}`)
       : h('div', { class: 'material-tex' }, m.colour ? `No texture; colour ${hex(m.colour).toUpperCase()}` : 'No texture');
@@ -648,6 +652,7 @@ async function textureFromBytes(name: string, bytes: Uint8Array) {
     m.note = undefined;
     l.pictures[i] = pic;
     l.use[i] = 'texture';
+    surface = 'textured';
     l.textured.setLooks(looks(l));
     plan = null;
     modelChanged();
@@ -735,7 +740,7 @@ async function paintFromTextures() {
     if (r.notes.length) text += ' ' + r.notes.join(' ');
     $('paint-result').textContent = text;
     const replaced = handWork || stampsGone ? ` It replaced ${handWork ? 'the paint that was on it' : ''}${handWork && stampsGone ? ' and ' : ''}${stampsGone ? plural(stampsGone, 'stamp') : ''}: Undo brings ${handWork && !stampsGone ? 'it' : 'them'} back.` : '';
-    status((plan?.mixing ? 'Painted from the textures in colour mixes. Save it as a Bambu mixing 3MF (P3C), or touch it up on the Paint tab.' : `Painted from the textures. Save it as a painted 3MF, or touch it up on the Paint tab.`) + replaced);
+    status((plan?.mixing ? 'Painted from the textures in colour mixes. Save it as a Bambu mixing 3MF (P3C), or touch it up on Colour → Paint.' : `Painted from the textures. Save it as a painted 3MF, or touch it up on Colour → Paint.`) + replaced);
     texturePaintEdits = paintEdits;
   } catch (e) {
     status(e instanceof Cancelled ? 'Painting stopped.' : `Painting from the textures failed: ${errorText(e)}`);
@@ -974,7 +979,7 @@ async function runFinish() {
     finishedWork = 0;
     recipePanel?.watertight();
     const secs = (performance.now() - t0) / 1000;
-    status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This is the model painted and saved now; Original on the Finish tab goes back.`);
+    status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This is the model painted and saved now; Original on Shape → Watertight goes back.`);
   } catch (e) {
     status(e instanceof Cancelled ? 'Making it watertight stopped.' : `It couldn't be made watertight: ${errorText(e)}`);
   } finally {
@@ -1127,7 +1132,7 @@ const tools = new PaintTools({
 const sources = new SourceControl({
   stage, view, status, progress: (text, fraction) => progress(text, fraction),
   model: () => (loaded && shown === 'original' ? loaded : null),
-  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'The watertight model is shown: show the original (on the Finish tab) to pose or clean it.' : null),
+  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'The watertight model is shown: show the original (on Shape → Watertight) to pose or clean it.' : null),
   session: () => (loaded && shown === 'original' ? (loaded.source ??= freshSession(loaded.model, loaded.original)) : null),
   paint: () => (paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null),
   apply: (model, p) => replaceModel(model, p),
@@ -1219,14 +1224,30 @@ function setLook(l: 'original' | 'painted') {
   look = l;
   if (loaded) loaded.textured.object.visible = l === 'original';
   if (paint) paint.object.visible = l === 'painted';
-  $('look').classList.toggle('hidden', !paint || !loaded);
-  for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.classList.toggle('active', b.dataset.look === l);
+  renderViewBar();
   stage.render();
   lookPanel.schedule();
 }
+/** The bar under the view: Textured, Untextured, Vertex colours (when the model has them) and Painted (when painted). */
+function renderViewBar() {
+  $('look').classList.toggle('hidden', !loaded);
+  const shownAs = look === 'painted' ? 'painted' : surface === 'textured' ? 'original' : surface;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) {
+    b.classList.toggle('active', b.dataset.look === shownAs);
+    if (b.dataset.look === 'vertex') b.disabled = !loaded?.model.vertexColours;
+    if (b.dataset.look === 'painted') b.disabled = !paint;
+  }
+}
 for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.onclick = () => {
-  if (b.dataset.look === 'original' && tab === 'paint') setTab('textures');
-  setLook(b.dataset.look as 'original' | 'painted');
+  const want = b.dataset.look!;
+  if (want === 'painted') { setLook('painted'); return; }
+  const next = want === 'original' ? 'textured' : (want as 'untextured' | 'vertex');
+  if (next !== surface) {
+    surface = next;
+    if (loaded) loaded.textured.setLooks(looks(loaded));
+    if (other) other.loaded.textured.setLooks(looks(other.loaded));
+  }
+  setLook('original');
 };
 
 function updatePaintInfo() {
@@ -1278,13 +1299,14 @@ function updateButtons() {
   if (!pieces && exportWhat === 'pieces') setExportWhat('model');
   const what = $<HTMLButtonElement>('export-what-pieces');
   what.disabled = !pieces;
-  what.title = pieces ? 'Every piece of the cut model: each in its own file in a new folder, or all in one file' : 'Cut it first (Cut tab)';
+  what.title = pieces ? 'Every piece of the cut model: each in its own file in a new folder, or all in one file' : 'Cut it first (Print → Cut)';
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateMixExport();
+  renderSteps();
   // the Save buttons write the model shown: say so while the original is shown beside a watertight one
   const which = $('export-which');
   which.classList.toggle('hidden', !(has && shown === 'original' && other));
-  which.textContent = 'Saves the original model shown now, not the watertight one: show Watertight on the Finish tab to save that.';
+  which.textContent = 'Saves the original model shown now, not the watertight one: click Watertight under Show on Shape → Watertight to save that.';
   updateHistory();
   recipePanel?.update();
 }
@@ -1420,9 +1442,32 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => { if (spaceHeld) { spaceHeld = false; setMouse(); } });
 
 // ---------- tabs ----------
+/** The five steps in work order, and the parts of each (the old tabs), first the one a step opens on. */
+const STEPS: Record<string, string[]> = { open: ['model'], shape: ['pose', 'clean', 'finish'], colour: ['textures', 'paint'], detail: ['relief'], print: ['print', 'cut'] };
+const stepOf = (name: string) => Object.keys(STEPS).find((k) => STEPS[k].includes(name)) ?? 'open';
+/** the part last shown in each step, to go back to it */
+const lastOf: Record<string, string> = {};
+/** Whether the model open has a skeleton to pose (the Pose part shows only then). */
+const rigged = () => !!loaded && !!(loaded.source?.base.rig ?? loaded.model.rig);
+function renderSteps() {
+  const step = stepOf(tab);
+  for (const x of document.querySelectorAll<HTMLButtonElement>('#steps button')) x.classList.toggle('active', x.dataset.step === step);
+  for (const x of document.querySelectorAll<HTMLButtonElement>('#subtabs button')) {
+    x.classList.toggle('active', x.dataset.tab === tab);
+    x.classList.toggle('hidden', x.dataset.step !== step || (x.dataset.tab === 'pose' && !rigged() && tab !== 'pose'));
+  }
+  $('subtabs').classList.toggle('hidden', STEPS[step].length < 2);
+}
+function setStep(step: string) {
+  const parts = STEPS[step];
+  const first = step === 'shape' && !rigged() ? 'clean' : parts[0];
+  setTab(lastOf[step] && (lastOf[step] !== 'pose' || rigged()) ? lastOf[step] : first);
+}
 function setTab(name: string) {
+  if (name !== tab) $('panel').scrollTop = 0;
   tab = name;
-  for (const x of document.querySelectorAll<HTMLButtonElement>('.tabs button')) x.classList.toggle('active', x.dataset.tab === name);
+  lastOf[stepOf(name)] = name;
+  renderSteps();
   for (const t of ['model', 'pose', 'clean', 'finish', 'cut', 'textures', 'paint', 'relief', 'print']) $(`tab-${t}`).classList.toggle('hidden', t !== name);
   if (name === 'finish') renderFinish();
   if (name !== 'textures') photoTool.close();
@@ -1440,7 +1485,8 @@ function setTab(name: string) {
   drawOverlay();
   stage.render();
 }
-for (const b of document.querySelectorAll<HTMLButtonElement>('.tabs button')) b.onclick = () => setTab(b.dataset.tab!);
+for (const b of document.querySelectorAll<HTMLButtonElement>('#subtabs button')) b.onclick = () => setTab(b.dataset.tab!);
+for (const b of document.querySelectorAll<HTMLButtonElement>('#steps button')) b.onclick = () => setStep(b.dataset.step!);
 
 // ---------- paint tools ----------
 type Tool = 'brush' | 'bucket' | 'corners' | 'text' | 'image' | 'pick' | 'extra' | 'measure';
@@ -1448,7 +1494,9 @@ let tool: Tool = 'brush';
 function setTool(t: Tool) {
   tool = t;
   tools.mainTool(t);
-  for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button')) b.classList.toggle('active', b.dataset.tool === t);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button, #paint-tools-rare button')) b.classList.toggle('active', b.dataset.tool === t);
+  // a tool kept under More tools: its fold stays open while it is in use
+  if (document.querySelector(`#paint-tools-rare button[data-tool="${t}"]`)) $<HTMLDetailsElement>('tools-more').open = true;
   for (const x of ['brush', 'bucket', 'corners', 'text', 'image', 'pick', 'measure']) $(`tool-${x}`).classList.toggle('hidden', x !== t);
   $('stamp-place').classList.toggle('hidden', t !== 'text' && t !== 'image');
   if (t === 'measure') measurer.clear();
@@ -1458,7 +1506,7 @@ function setTool(t: Tool) {
   drawOverlay();
   stage.render();
 }
-for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button')) b.onclick = () => setTool(b.dataset.tool as Tool);
+for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button, #paint-tools-rare button')) b.onclick = () => setTool(b.dataset.tool as Tool);
 
 /** The coloured part of a slider's track. */
 function fillSlider(r: HTMLInputElement) {
@@ -2283,9 +2331,15 @@ function updateMixExport() {
   const notMixes = mixed.some((m) => m) ? mixed.map((m, i) => (m ? 0 : i + 1)).filter((i) => i) : [];
   const which = notMixes.length === 1 ? `Colour ${notMixes[0]} isn't` : `Colours ${notMixes.slice(0, -1).join(', ')} and ${notMixes[notMixes.length - 1]} aren't`;
   b.disabled = !ok;
+  // the main Save button: the mixing 3MF when painted in mixes, else the painted 3MF
+  const mixing = mixed.some((m) => m);
+  b.classList.toggle('hidden', !mixing);
+  b.classList.toggle('primary', ok);
+  $('export-3mf').classList.toggle('primary', !ok);
+  $('export-mix-layer-row').classList.toggle('hidden', !mixing);
   b.title = ok ? 'A Bambu Studio project for the P3C: the five spools, then a mixed filament per colour (the whole model)'
     : notMixes.length ? `${which} a colour mix (added, matched or renamed since): remove ${notMixes.length === 1 ? 'it' : 'them'}, or choose mixes again in Prepare texture, to save for colour mixing`
-    : 'Paint the model in colour mixes first: Textures tab, Prepare texture, Colour mixing (CMYK + white)';
+    : 'Paint the model in colour mixes first: Colour → From textures, Prepare texture, Colour mixing (CMYK + white)';
   if (wasMixing && !ok && loaded && paint && notMixes.length) status(`${which} a colour mix, so the Bambu mixing 3MF (P3C) can't be saved until ${notMixes.length === 1 ? 'it is' : 'they are'} removed or made mixes again.`);
   wasMixing = ok;
 }

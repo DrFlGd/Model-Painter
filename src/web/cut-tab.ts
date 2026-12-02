@@ -360,8 +360,8 @@ export class CutTab {
     this.planes.set(this.cuts, this.selected, b?.size ?? 100);
     this.applyShow();
     $('cut-what').textContent = !s ? 'Open a model first.'
-      : s.watertight ? 'It cuts the watertight model (Finish tab), keeping its paint.'
-      : 'It cuts the original, made solid first as Make watertight does (open surfaces made as thick as set on the Finish tab). Make it watertight there first to fill hollows or add a base.';
+      : s.watertight ? 'It cuts the watertight model (Shape → Watertight), keeping its paint.'
+      : 'It cuts the original, made solid first as Make watertight does (open surfaces made as thick as set on Shape → Watertight). Make it watertight there first to fill hollows or add a base.';
     for (const btn of $('cut-add').querySelectorAll<HTMLButtonElement>('button')) btn.disabled = !s;
     this.renderEditor();
     this.renderList();
@@ -538,7 +538,7 @@ export class CutTab {
       const secs = (performance.now() - t0) / 1000;
       const pieces = out.pieces.filter((p) => p.kind === 'piece').length, dowels = out.pieces.length - pieces;
       const skipped = out.joints.reduce((a, j) => a + j.skipped, 0);
-      this.host.status(`Cut into ${plural(pieces, 'piece')}${dowels ? ` and ${plural(dowels, 'dowel')}` : ''} in ${secs.toFixed(1)} s${skipped ? `; ${plural(skipped, 'place')} left flat (see the Cut tab)` : ''}. Save › Each piece writes them out.`);
+      this.host.status(`Cut into ${plural(pieces, 'piece')}${dowels ? ` and ${plural(dowels, 'dowel')}` : ''} in ${secs.toFixed(1)} s${skipped ? `; ${plural(skipped, 'place')} left flat (see Print → Cut)` : ''}. Save › Each piece writes them out.`);
       return true;
     } catch (e) {
       this.host.status(e instanceof Cancelled ? 'Cutting stopped.' : `It couldn't be cut: ${errorText(e)}`);

@@ -63,7 +63,14 @@ p { margin: 8px 0; }
 .title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .title h1 { font-size: 16px; font-weight: 650; margin: 0; white-space: nowrap; }
 .subtitle { color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.top .tabs { margin: 0 auto; width: min(540px, 100%); }
+.top .tabs { margin: 0 auto; width: min(560px, 100%); }
+.steps button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.steps .n { display: inline-flex; width: 17px; height: 17px; align-items: center; justify-content: center; border-radius: 50%; background: var(--line); color: var(--muted); font-size: 11px; font-weight: 700; }
+.steps button.active .n { background: var(--accent-soft); color: var(--accent); }
+/* the parts of the step shown, at the top of the settings */
+.subtabs { position: sticky; top: 0; z-index: 3; margin: 0; border-radius: 0; border-width: 0 0 1px; padding: 6px 8px; }
+.subtabs.hidden, .subtabs button.hidden { display: none; }
+.subtabs button { font-size: 12.5px; }
 .top-actions { display: flex; align-items: center; gap: 4px; }
 .main { display: grid; grid-template-columns: var(--side) minmax(0, 1fr) var(--right); min-height: 0; }
 .side { overflow-y: auto; overflow-x: hidden; background: var(--panel); min-height: 0; scrollbar-gutter: stable; }
@@ -287,7 +294,12 @@ button.icon.on, button.on { background: var(--accent-soft); color: var(--accent)
 
 .stage.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
 .stage-tools { justify-content: space-between; }
-.stage-tools .look { margin-right: auto; }
+/* always under the view: how the model is shown */
+.view-bar { position: absolute; right: 12px; bottom: 10px; z-index: 2; }
+.view-bar button { min-height: 26px; font-size: 12px; padding: 0 9px; }
+.view-bar button:disabled { opacity: 0.4; }
+.status { max-width: calc(100% - 420px); }
+@media (max-width: 1100px) { .status { max-width: calc(100% - 24px); bottom: 48px; } }
 .look button { min-height: 28px; }
 .views button { min-height: 28px; padding: 0 7px; font-size: 12px; color: var(--muted); background: transparent; border-radius: 6px; }
 .views button:hover { color: var(--text); background: var(--panel-2); }

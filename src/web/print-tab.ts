@@ -134,7 +134,7 @@ export class PrintTab {
           h('button', { type: 'button', id: 'check-clear', onclick: () => this.clear() }, 'Clear the marks')),
         this.out.checks,
         h('p', { class: 'small muted' }, 'Hollowing makes the inside empty, with walls of a thickness and drain holes, so it uses less material; the outside and its paint stay as they are.'),
-        h('div', { class: 'row' }, h('button', { type: 'button', id: 'check-hollow', onclick: () => host.hollow() }, 'Hollow it (Finish tab)…'))),
+        h('div', { class: 'row' }, h('button', { type: 'button', id: 'check-hollow', onclick: () => host.hollow() }, 'Hollow it (Shape → Watertight)…'))),
       h('div', { class: 'step' },
         h('h2', null, h('span', { class: 'n' }, '4'), 'Plate'),
         h('p', { class: 'small muted' }, 'Several models or cut pieces on one bed, saved as one 3MF: each its own object with its own paint, in one palette.'),
@@ -145,7 +145,7 @@ export class PrintTab {
   /** The tab is shown again, or the printer changed. */
   refresh(): void {
     const el = this.element.querySelector('#checks-nozzle');
-    if (el) el.textContent = `For a ${printer().nozzle} mm nozzle (set on the Model tab).`;
+    if (el) el.textContent = `For a ${printer().nozzle} mm nozzle (set on Open step).`;
   }
 
   /** The model changed shape, place or paint: marks drawn on it are out of date. */
@@ -313,7 +313,7 @@ export class PrintTab {
     this.overlay.show(painted.mesh, (f) => (angles[f] > 0 ? heat(angles[f], limit) : null));
     this.element.querySelector('#check-overhangs')?.setAttribute('aria-pressed', 'true');
     this.out.checks.replaceChildren(h('p', { class: 'small', id: 'overhang-result' }, area > 0
-      ? `${(area / 100).toFixed(1)} cm² leans out more than ${limit}° (red) and needs support; yellow is close. Least support on the Model tab turns it to need less.`
+      ? `${(area / 100).toFixed(1)} cm² leans out more than ${limit}° (red) and needs support; yellow is close. Least support on Open step turns it to need less.`
       : `Nothing leans out more than ${limit}°: it needs no support.`));
   }
 }
