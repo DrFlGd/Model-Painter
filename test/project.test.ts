@@ -16,7 +16,8 @@ async function cube(): Promise<ImportedModel> {
   const { Manifold } = await manifold();
   const mesh = fromManifold(Manifold.cube([20, 20, 20], true));
   const b = new ModelBuilder();
-  const tex = b.addMaterial({ name: 'Body', texture: { name: 'skin.png', path: 'tex/skin.png', bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]) }, tint: [250, 240, 230] });
+  const skin = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+  const tex = b.addMaterial({ name: 'Body', texture: { name: 'skin.png', path: 'tex/skin.png', bytes: skin }, tint: [250, 240, 230] });
   const n = mesh.triangles.length / 3;
   b.add({
     positions: mesh.positions, indices: mesh.triangles,
@@ -25,6 +26,14 @@ async function cube(): Promise<ImportedModel> {
     material: Array.from({ length: n }, () => tex), group: 0,
   });
   b.addMaterial({ name: 'Plain', colour: [10, 20, 30], note: 'a note' });
+  // relief maps (docs/INTERCHANGE.md §4.2–4.4), one picture shared with the colour texture
+  b.addMaterial({
+    name: 'Mapped', colour: [90, 90, 90], maps: {
+      normal: { texture: { name: 'n.png', path: '', bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9]) }, repeat: [2, 3], offset: [0.1, 0], scale: 0.8 },
+      height: { texture: { name: 'skin.png', path: 'tex/skin.png', bytes: skin }, midLevel: 1, depth: 0.6 },
+      detailNormal: { texture: { name: 'd.png', path: '', bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7]) }, repeat: [8, 8], strength: 0.5 },
+    },
+  });
   return b.build('cube', 'test', 'mm');
 }
 
@@ -91,8 +100,8 @@ test('a project comes back as it was saved: models, paint, palettes, cuts and th
   const bytes = join(await writeProject(p));
   const files = await unzip(bytes);
   assert.ok(files.has('project.json') && files.has('original/positions.f32') && files.has('finished/codes.bin') && files.has('pieces/0/paint.u8') && files.has('thumbnail.png'));
-  // the texture both models use is kept once
-  assert.equal([...files.keys()].filter((k) => k.startsWith('textures/')).length, 1);
+  // the texture both models use is kept once, and once more for a map of the same picture; the two other maps
+  assert.equal([...files.keys()].filter((k) => k.startsWith('textures/')).length, 3);
   const q = await readProject(bytes);
   assert.equal(q.name, 'A cube');
   assert.equal(q.saved, p.saved);

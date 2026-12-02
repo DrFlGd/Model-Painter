@@ -19,6 +19,7 @@
         <button data-tab="cut" id="cut-tab-button">Cut</button>
         <button data-tab="textures" id="textures-tab-button">Textures</button>
         <button data-tab="paint" id="paint-tab-button">Paint</button>
+        <button data-tab="relief" id="relief-tab-button" title="Raised and sunk colours, texture relief, Mesh and Displace, lithophanes">Relief</button>
         <button data-tab="print" id="print-tab-button" title="Colour changes, print checks and plates">Print</button>
       </nav>
       <div class="top-actions">
@@ -496,6 +497,88 @@
         </section>
 
         <!-- ============ Print (print-tab.ts) ============ -->
+        <section id="tab-relief" class="tab hidden">
+          <div id="relief-need" class="step hidden">
+            <p id="relief-need-text" class="small warn">Relief is made on the watertight model.</p>
+            <div class="actions"><button type="button" id="relief-go-finish">To the Finish tab</button></div>
+          </div>
+          <div id="relief-preview" class="step hidden">
+            <h2>Preview</h2>
+            <p id="relief-preview-text" class="small"></p>
+            <div class="actions"><button type="button" id="relief-apply" class="primary">Apply</button><button type="button" id="relief-discard">Discard</button></div>
+          </div>
+          <div class="step">
+            <h2><span class="n">1</span>Raise and sink colours</h2>
+            <p class="small muted">Each colour raised (+) or sunk (−) by its height in mm, its walls standing square to the surface in its own colour.</p>
+            <div id="relief-colours"></div>
+            <p id="relief-stamps-note" class="small muted"></p>
+            <label class="check"><input type="checkbox" id="relief-straighten" checked /><span>Straighten the colour borders first<small class="block muted">Smooths the stair steps of borders painted over big triangles.</small></span></label>
+            <div class="field" title="The gap an inlay leaves on its sides and bottom, so it drops into its pocket"><span>Inlay clearance</span><span class="val"><input type="number" id="relief-clearance" min="0" max="2" step="0.05" value="0.15" /><span class="unit">mm</span></span></div>
+            <label class="check"><input type="checkbox" id="relief-stamp-inlays" /><span>Inlays for sunk stamp layers too</span></label>
+            <div class="actions"><button type="button" id="relief-colours-run" class="primary" disabled>Make relief</button></div>
+          </div>
+          <div class="step">
+            <h2><span class="n">2</span>Texture</h2>
+            <p class="small muted">A pattern laid over the surface and made real: knurling for grip, stone, wood, leather…</p>
+            <div class="field"><span>Pattern</span><select id="relief-pattern" aria-label="Pattern"></select></div>
+            <div class="field hidden" id="relief-pattern-file-row"><span>Picture</span><input type="file" id="relief-pattern-file" accept="image/*,.dds,.tga" /></div>
+            <div class="field"><span>Tile size</span><span class="val"><input type="number" id="relief-scale" min="0.2" max="500" step="0.5" value="5" /><span class="unit">mm</span></span></div>
+            <div class="field"><span>Depth</span><span class="val"><input type="number" id="relief-depth" min="0.02" max="20" step="0.05" value="0.4" /><span class="unit">mm</span></span></div>
+            <div class="field"><span>Angle</span><span class="val"><input type="number" id="relief-angle" min="-360" max="360" step="5" value="0" /><span class="unit">°</span></span></div>
+            <div class="field"><span>Laid on by</span><select id="relief-projection" aria-label="Projection"><option value="triplanar">From three sides</option><option value="planar">Along an axis</option><option value="cylinder">Round an axis</option><option value="sphere">Round its middle</option><option value="uv">Its UVs</option></select></div>
+            <div class="field"><span>Axis</span><select id="relief-axis" aria-label="Axis"><option value="z">Z (up)</option><option value="x">X</option><option value="y">Y</option></select></div>
+            <div class="field"><span>Direction</span><select id="relief-direction" aria-label="Direction"><option value="out">Raised out</option><option value="in">Cut in</option></select></div>
+            <div class="field"><span>Where</span><select id="relief-area" aria-label="Where"><option value="all">All over</option><option value="colour">On a colour</option><option value="material">On a material</option><option value="part">On a part</option></select></div>
+            <div class="field"><span></span><select id="relief-area-which" class="hidden" aria-label="Which"></select></div>
+            <div class="field" title="How far the pattern fades in from the edge of the area, so the surface doesn't tear there"><span>Fade in over</span><span class="val"><input type="number" id="relief-blend" min="0" max="50" step="0.5" value="1" /><span class="unit">mm</span></span></div>
+            <div class="field" title="How finely the surface is divided to carry the pattern"><span>Vertices</span><span class="val"><input type="number" id="relief-vertices" min="10" max="3000" step="50" value="400" /><span class="unit">thousand</span></span></div>
+            <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-texture-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
+            <label class="check"><input type="checkbox" id="relief-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
+            <div class="actions"><button type="button" id="relief-texture-run" class="primary" disabled>Preview texture</button></div>
+          </div>
+          <div class="step">
+            <h2><span class="n">3</span>Mesh and Displace</h2>
+            <p class="small muted">The surface evened out and moved by the model's own height and normal maps, as Dark STL does.</p>
+            <p id="relief-maps" class="small"></p>
+            <div class="field"><span>Vertices</span><span class="val"><input type="number" id="relief-d-vertices" min="10" max="3000" step="50" value="300" /><span class="unit">thousand</span></span></div>
+            <div class="field" title="How far new vertices bend onto the curved surface the shading describes"><span>Smooth</span><span class="val"><input type="number" id="relief-d-smooth" min="0" max="1" step="0.1" value="0.5" /></span></div>
+            <div class="field"><span>Heights from</span><select id="relief-d-source" aria-label="Heights from"><option value="auto">Height map, else normal map</option><option value="normal">Normal maps</option><option value="height">Height maps</option></select></div>
+            <div class="field"><span>Strength</span><span class="val"><input type="number" id="relief-d-strength" min="0" max="10" step="0.1" value="1" /><span class="unit">×</span></span></div>
+            <div class="field" title="For a height map that doesn't say: mid grey to white"><span>Height map depth</span><span class="val"><input type="number" id="relief-d-depth" min="0.01" max="20" step="0.1" value="0.5" /><span class="unit">mm</span></span></div>
+            <label class="check"><input type="checkbox" id="relief-d-detail" checked /><span>Add detail normal maps</span></label>
+            <label class="check"><input type="checkbox" id="relief-d-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
+            <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-d-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
+            <div class="actions"><button type="button" id="relief-displace-run" class="primary" disabled>Preview displace</button></div>
+          </div>
+          <div class="step">
+            <h2><span class="n">4</span>Simplify and check</h2>
+            <div class="field"><span>Triangles</span><span class="val"><input type="number" id="relief-simplify-to" min="1" max="5000" step="10" value="100" /><span class="unit">thousand</span></span></div>
+            <div class="actions"><button type="button" id="relief-simplify-run" disabled>Preview simplified</button></div>
+            <div class="field"><span>Thinnest wall</span><span class="val"><input type="number" id="relief-min-wall" min="0.1" max="20" step="0.1" value="1.2" /><span class="unit">mm</span></span></div>
+            <div class="actions"><button type="button" id="relief-thickness-run" disabled>Show thickness</button></div>
+            <p id="relief-thickness-info" class="small"></p>
+          </div>
+          <div class="step">
+            <h2><span class="n">5</span>Lithophane</h2>
+            <p class="small muted">A picture as a plate that shows it when lit from behind. It opens as a model of its own.</p>
+            <div class="field"><span>Picture</span><input type="file" id="relief-litho-file" accept="image/*,.dds,.tga" /></div>
+            <div class="field"><span>Width</span><span class="val"><input type="number" id="relief-litho-width" min="5" max="500" step="5" value="100" /><span class="unit">mm</span></span></div>
+            <div class="field"><span>Thinnest</span><span class="val"><input type="number" id="relief-litho-thin" min="0.2" max="10" step="0.1" value="0.8" /><span class="unit">mm</span></span></div>
+            <div class="field"><span>Thickest</span><span class="val"><input type="number" id="relief-litho-thick" min="0.3" max="20" step="0.1" value="3" /><span class="unit">mm</span></span></div>
+            <div class="field"><span>Frame</span><span class="val"><input type="number" id="relief-litho-border" min="0" max="30" step="0.5" value="3" /><span class="unit">mm</span></span></div>
+            <div class="field"><span>Detail</span><span class="val"><input type="number" id="relief-litho-step" min="0.05" max="2" step="0.05" value="0.25" /><span class="unit">mm</span></span></div>
+            <div class="field"><span>Shape</span><select id="relief-litho-shape" aria-label="Shape"><option value="flat">Flat</option><option value="curved">Curved</option></select></div>
+            <div class="field"><span>Curved round</span><span class="val"><input type="number" id="relief-litho-arc" min="10" max="359" step="10" value="120" /><span class="unit">°</span></span></div>
+            <label class="check"><input type="checkbox" id="relief-litho-invert" /><span>Negative (light is thick)</span></label>
+            <label class="check"><input type="checkbox" id="relief-litho-colour" /><span>Picture on it for colour layers<small class="block muted">The Textures tab then paints it in your filaments.</small></span></label>
+            <div class="actions"><button type="button" id="relief-litho-run" class="primary" disabled>Make lithophane</button></div>
+          </div>
+          <div class="step">
+            <h2>Applied</h2>
+            <ol id="relief-history" class="small"></ol>
+            <div class="actions"><button type="button" id="relief-undo" disabled>Undo last</button><button type="button" id="relief-restart" disabled>Back to the watertight model</button></div>
+          </div>
+        </section>
         <section id="tab-print" class="tab hidden"></section>
       </aside>
 

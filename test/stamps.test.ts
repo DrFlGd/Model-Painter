@@ -306,4 +306,7 @@ test('stamps: a record read back from a project', () => {
   assert.deepEqual(back.relief, [0.6]);
   assert.equal(back.mode, 'wrap');
   assert.equal(readStamp({ ...r, at: { face: 99999, weights: [1, 0, 0] } }, paint.count), null);
+  // a colour mix past the slicer's 16 (a mixing palette holds 69) stays
+  const mixed = readStamp(JSON.parse(JSON.stringify({ ...r, layers: [{ ...r.layers[0], colour: 40 }] })), paint.count)!;
+  assert.equal(mixed.layers[0].colour, 40);
 });

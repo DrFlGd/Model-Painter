@@ -1,0 +1,311 @@
+// Mesh and Displace, as Dark STL's pipeline.py does them for a model's own
+// maps (docs/INTERCHANGE.md §4.2–4.4): (1) the mesh is evened out to a vertex
+// count by adaptive subdivision, new vertices bent onto the curved surface
+// the shading normals describe; (2) heights are worked out per material: a
+// height map read about its middle grey, or a normal map's slopes integrated
+// on the mesh itself (no seams to tear), a detail normal map added on top; a
+// map finer than the vertex spacing is blurred first. Where materials or UV
+// islands meet the heights are made to agree. (3) Thin parts are kept from
+// being pushed through themselves, and every vertex moves along its smoothed
+// normal. Optionally (4) the result is simplified back to a sensible size,
+// keeping paint borders, UV seams and sharp edges. Everything the model had
+// (UVs, colours, materials, parts, paint) is carried onto the result. Pure.
+
+import type { IndexedMesh } from '../mesh.ts';
+import type { Picture } from '../texpaint.ts';
+import type { FinishedModel, FinishSource } from '../finish-map.ts';
+import { cornerNormals, fromIndexed, vertexNormals, surfaceArea, edgeForVertexCount, type RMesh, type Progress } from './rmesh.ts';
+import { subdivideToVertexCount } from './subdivide.ts';
+import { greyHeights, normalSlopes, slopeBias, gaussian, heightFromNormalMap, sampleBicubic, texelWorldSize, type Grid } from './maps.ts';
+import { integrateOnMesh, type SlopeLayer } from './integrate.ts';
+import { seamConsistentHeights } from './seams.ts';
+import { keepThinParts, type ThinInfo } from './room.ts';
+import { decimate, decimatedUvs } from './decimate.ts';
+import { decodePaint, type Bary, type PaintNode } from '../paint-tree.ts';
+
+/** The colour of a paint tree's leaf holding the point `p` (corner weights of its triangle). */
+export function leafAt(n: PaintNode, p: Bary): number {
+  for (;;) {
+    if (!n.children?.length) return n.material;
+    let best = n.children[0], bestIn = -Infinity;
+    for (const c of n.children) {
+      // p's weights in the child's corners (in the parent's weight plane: the first two weights are coordinates)
+      const [a, b, d] = c.v;
+      const x1 = b[0] - a[0], y1 = b[1] - a[1], x2 = d[0] - a[0], y2 = d[1] - a[1], px = p[0] - a[0], py = p[1] - a[1];
+      const det = x1 * y2 - x2 * y1;
+      if (!det) continue;
+      const u = (px * y2 - x2 * py) / det, v = (x1 * py - px * y1) / det;
+      const inside = Math.min(u, v, 1 - u - v);
+      if (inside > bestIn) { bestIn = inside; best = c; }
+    }
+    n = best;
+  }
+}
+
+/** A material's maps, decoded. */
+export interface DecodedMaps {
+  normal?: { pic: Picture; repeat?: [number, number]; offset?: [number, number]; scale?: number };
+  height?: { pic: Picture; repeat?: [number, number]; offset?: [number, number]; midLevel?: number; depth?: number };
+  detailNormal?: { pic: Picture; repeat?: [number, number]; offset?: [number, number]; strength?: number };
+}
+
+export interface DisplaceSettings {
+  /** vertices of the evened-out mesh */
+  targetVertices: number;
+  /** 0..1: how far new vertices bend onto the curved surface */
+  smooth: number;
+  /** which map: a height map where there is one, else the normal map ('auto'); or only one kind */
+  source: 'auto' | 'normal' | 'height';
+  /** times the relief */
+  strength: number;
+  /** mm from mid grey to white for a height map that doesn't say */
+  depth: number;
+  /** a normal map's relief larger than this share of the picture is left to the mesh */
+  detailFraction: number;
+  /** 0..1: inconsistent slopes kept from smearing across edges */
+  edgeKeeping: number;
+  /** blur maps finer than the vertex spacing */
+  prefilter: boolean;
+  /** add detail normal maps */
+  detail: boolean;
+  detailStrength: number;
+  /** keep thin parts from being pushed through themselves */
+  thinParts: boolean;
+  /** 0.05..1: how much of the room it may use */
+  thinRoom: number;
+  /** mm, 0 for no limit */
+  maxDisplacement: number;
+  /** triangles to simplify the result to, 0 to keep it as it is */
+  simplifyTo: number;
+}
+
+export const DISPLACE_DEFAULTS: DisplaceSettings = {
+  targetVertices: 300_000, smooth: 0.5, source: 'auto', strength: 1, depth: 0.5, detailFraction: 1 / 16, edgeKeeping: 0,
+  prefilter: true, detail: true, detailStrength: 1, thinParts: true, thinRoom: 0.8, maxDisplacement: 0, simplifyTo: 0,
+};
+
+/** The model's mesh as the engine takes it, shading normals worked out from the shape (creases over 40° kept hard). */
+export function engineMesh(src: { mesh: IndexedMesh; uvs: Float32Array | null; faceMaterial: ArrayLike<number>; faceGroup: ArrayLike<number> }): RMesh {
+  const P = src.mesh.positions, T = src.mesh.triangles;
+  return fromIndexed(src.mesh, { uvs: src.uvs, material: src.faceMaterial, group: src.faceGroup, normals: cornerNormals(P, T, 40) });
+}
+
+/** Step 1: the mesh evened out to `target` vertices, and the spacing of its vertices. */
+export function evenOut(m: RMesh, target: number, smooth: number, progress?: Progress): { mesh: RMesh; spacing: number; notes: string[] } {
+  const notes: string[] = [];
+  const t = Math.max(Math.trunc(target), 4);
+  const spacing = edgeForVertexCount(surfaceArea(m.positions, m.triangles), t);
+  if (t <= m.positions.length / 3) notes.push(`The model already has ${(m.positions.length / 3).toLocaleString('en')} vertices, more than the ${t.toLocaleString('en')} asked for, so its mesh is kept as it is.`);
+  return { mesh: subdivideToVertexCount(m, t, { smooth, progress }), spacing, notes };
+}
+
+interface Field { world: Grid; repeat: [number, number]; offset: [number, number] }
+
+const facesOf = (m: RMesh, mat: number) => { const out: number[] = []; for (let f = 0; f < m.material.length; f++) if (m.material[f] === mat) out.push(f); return out; };
+
+function sampleCorners(m: RMesh, fields: Map<number, Field>, out = new Float64Array(m.triangles.length)): Float64Array {
+  const UV = m.uvs;
+  if (!UV) return out;
+  for (let f = 0; f < m.material.length; f++) {
+    const fd = fields.get(m.material[f]);
+    if (!fd) continue;
+    for (let k = 0; k < 3; k++) out[f * 3 + k] = sampleBicubic(fd.world, UV[f * 6 + k * 2] * fd.repeat[0] + fd.offset[0], UV[f * 6 + k * 2 + 1] * fd.repeat[1] + fd.offset[1]);
+  }
+  return out;
+}
+
+/** Per-vertex mean of per-corner values, over the corners that have one (non-zero), as Dark STL's _corner_mean. */
+function cornerMean(m: RMesh, corner: Float64Array): Float64Array {
+  const n = m.positions.length / 3, sum = new Float64Array(n), cnt = new Float64Array(n);
+  for (let c = 0; c < corner.length; c++) { sum[m.triangles[c]] += corner[c]; if (corner[c] !== 0) cnt[m.triangles[c]]++; }
+  return sum.map((s, v) => s / Math.max(cnt[v], 1));
+}
+
+const blurred = (g: Grid, texel: number, spacing: number, on: boolean) => {
+  const sigma = texel > 0 ? (0.5 * spacing) / texel : 0;
+  return on && sigma > 0.6 ? gaussian(g, sigma, 'wrap') : g;
+};
+
+/**
+ * Step 2: a height (model units) for every vertex of `carrier` from the
+ * materials' maps (Dark STL's build_fields and vertex_heights). `source` is
+ * the model's own mesh, where the texels are measured.
+ */
+export function reliefHeights(source: RMesh, carrier: RMesh, maps: Map<number, DecodedMaps>, s: DisplaceSettings, spacing: number, progress?: Progress): { heights: Float64Array; notes: string[]; used: number[] } {
+  const n = carrier.positions.length / 3;
+  const notes: string[] = [];
+  const used: number[] = [];
+  if (!source.uvs || !carrier.uvs) return { heights: new Float64Array(n), notes: ['The model has no UVs, so its maps cannot be read.'], used };
+  const P = source.positions, T = source.triangles, UV = source.uvs;
+  const slopes = new Map<number, SlopeLayer>(), fields = new Map<number, Field>(), extras = new Map<number, Field>();
+  let screen = 0;
+  const materials = new Set<number>(source.material);
+  for (const mat of materials) {
+    const mm = maps.get(mat);
+    if (!mm) continue;
+    const faces = facesOf(source, mat);
+    const height = s.source !== 'normal' ? mm.height : undefined;
+    const normal = s.source !== 'height' && !height ? mm.normal : undefined;
+    if (height) {
+      const rep = height.repeat ?? [1, 1], off = height.offset ?? [0, 0];
+      const texel = texelWorldSize(P, T, faces, UV, height.pic.width, height.pic.height, rep);
+      const g = greyHeights(height.pic, height.midLevel ?? 0.5);
+      const k = (height.depth ?? s.depth) * s.strength;
+      for (let i = 0; i < g.data.length; i++) g.data[i] *= k;
+      fields.set(mat, { world: blurred(g, texel, spacing, s.prefilter), repeat: rep, offset: off });
+      used.push(mat);
+    } else if (normal) {
+      const rep = normal.repeat ?? [1, 1], off = normal.offset ?? [0, 0];
+      const texel = texelWorldSize(P, T, faces, UV, normal.pic.width, normal.pic.height, rep);
+      let { p, q } = normalSlopes(normal.pic, 'opengl');
+      const [bp, bq] = slopeBias(p, q);
+      if (bp || bq) for (let i = 0; i < p.data.length; i++) { p.data[i] -= bp; q.data[i] -= bq; }
+      if (s.prefilter && texel > 0 && (0.5 * spacing) / texel > 0.6) { p = gaussian(p, (0.5 * spacing) / texel, 'wrap'); q = gaussian(q, (0.5 * spacing) / texel, 'wrap'); }
+      slopes.set(mat, { p, q, texel: texel * s.strength * (normal.scale ?? 1), uvScale: rep, uvOffset: off });
+      screen = Math.max(screen, s.detailFraction * Math.max(p.width, p.height) * texel);
+      used.push(mat);
+    }
+    if (s.detail && mm.detailNormal && (height || normal)) {
+      const d = mm.detailNormal, rep = d.repeat ?? [1, 1], off = d.offset ?? [0, 0];
+      const texel = texelWorldSize(P, T, faces, UV, d.pic.width, d.pic.height, rep);
+      const g = heightFromNormalMap(d.pic, 'opengl', 0.125);
+      const k = texel * s.strength * s.detailStrength * (d.strength ?? 1);
+      for (let i = 0; i < g.data.length; i++) g.data[i] *= k;
+      extras.set(mat, { world: blurred(g, texel, spacing, s.prefilter), repeat: rep, offset: off });
+    }
+  }
+  let heights: Float64Array;
+  if (slopes.size) {
+    heights = integrateOnMesh(carrier, slopes, screen, { edgeKeeping: s.edgeKeeping, progress });
+    if (fields.size) { const add = cornerMean(carrier, sampleCorners(carrier, fields)); heights = heights.map((h, v) => h + add[v]); }
+  } else if (fields.size) {
+    progress?.(0, 'Matching heights across UV seams');
+    const undisplaced = new Set([...materials].filter((m) => !fields.has(m)));
+    heights = seamConsistentHeights(carrier, sampleCorners(carrier, fields), undisplaced);
+  } else heights = new Float64Array(n);
+  if (extras.size) { const add = cornerMean(carrier, sampleCorners(carrier, extras)); heights = heights.map((h, v) => h + add[v]); }
+  if (!used.length) notes.push('No material has a normal or height map to displace by.');
+  return { heights, notes, used };
+}
+
+export interface Displaced {
+  /** the displaced (and maybe simplified) model, its UVs, colours, materials, parts and paint carried */
+  model: FinishedModel;
+  /** vertices of the evened-out mesh */
+  vertices: number;
+  /** largest height, model units */
+  most: number;
+  thin: ThinInfo | null;
+  notes: string[];
+}
+
+/**
+ * Mesh and Displace on a watertight model: evened out, displaced by the
+ * materials' maps, maybe simplified. `maps` by material index.
+ */
+export function displaceModel(src: FinishSource, maps: Map<number, DecodedMaps>, settings: Partial<DisplaceSettings> = {}, progress?: Progress): Displaced {
+  const s = { ...DISPLACE_DEFAULTS, ...settings };
+  const sub = (lo: number, hi: number): Progress | undefined => progress && ((f, t) => progress(lo + (hi - lo) * f, t));
+  progress?.(0, 'Evening out the mesh');
+  const base = engineMesh(src);
+  const even = evenOut(base, s.targetVertices, s.smooth, sub(0, 0.4));
+  const carrier = even.mesh;
+  const notes = [...even.notes];
+  progress?.(0.4, 'Working out the heights');
+  const r = reliefHeights(base, carrier, maps, s, even.spacing, sub(0.4, 0.75));
+  notes.push(...r.notes);
+  let heights = r.heights;
+  if (s.maxDisplacement > 0) heights = heights.map((h) => Math.min(Math.max(h, -s.maxDisplacement), s.maxDisplacement));
+  let normals = vertexNormals(carrier.positions, carrier.triangles);
+  let thin: ThinInfo | null = null;
+  if (s.thinParts && heights.some((h) => h !== 0)) {
+    progress?.(0.75, 'Keeping thin parts from passing through themselves');
+    const k = keepThinParts(carrier, heights, normals, s.thinRoom, sub(0.75, 0.85));
+    heights = k.heights; normals = k.normals; thin = k.info;
+    if (thin.capped) notes.push(`Thin parts: the relief of ${thin.capped.toLocaleString('en')} vertices was lowered (by up to ${thin.maxReduction.toFixed(2)} mm) to keep it from passing through the surface behind or beside it.`);
+  }
+  const P = carrier.positions.slice();
+  let most = 0;
+  for (let v = 0; v < heights.length; v++) {
+    for (let d = 0; d < 3; d++) P[v * 3 + d] += normals[v * 3 + d] * heights[v];
+    most = Math.max(most, Math.abs(heights[v]));
+  }
+  const moved: RMesh = { ...carrier, positions: P };
+  progress?.(0.85, s.simplifyTo > 0 ? 'Simplifying' : 'Carrying the paint');
+  const model = carry(src, moved, s.simplifyTo, sub(0.85, 1));
+  return { model, vertices: carrier.positions.length / 3, most, thin, notes };
+}
+
+/** The model's UVs, colours, materials, parts and paint on a mesh made from it (`m.parent`, `m.bary`), simplified to `simplifyTo` triangles if above it (creases sharper than `sharp` degrees kept). */
+export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Progress, sharp = 0): FinishedModel {
+  const nf = m.triangles.length / 3;
+  const parent = m.parent!, bary = m.bary!;
+  // a triangle's colour: its parent's, or where the parent is painted in part, the colour at its middle
+  const trees = new Map<number, PaintNode | null>();
+  const codes = src.paint?.codes;
+  const paintOf = (f: number) => {
+    if (!src.paint) return 0;
+    const g = parent[f];
+    const code = codes?.get(g);
+    if (!code) return src.paint.colour[g] ?? 0;
+    let tree = trees.get(g);
+    if (tree === undefined) { tree = decodePaint(code, (st) => Math.max(0, st - 1)); trees.set(g, tree); }
+    if (!tree) return src.paint.colour[g] ?? 0;
+    const b: Bary = [0, 0, 0];
+    for (let k = 0; k < 3; k++) for (let j = 0; j < 3; j++) b[j] += bary[f * 9 + k * 3 + j] / 3;
+    return leafAt(tree, b);
+  };
+  let mesh: IndexedMesh = { positions: Float32Array.from(m.positions), triangles: Uint32Array.from(m.triangles) };
+  // per corner of `m`: its colour from the parent's corners
+  let colours: Uint8Array | null = null;
+  const VC = src.vertexColours;
+  if (VC) {
+    colours = new Uint8Array(nf * 9);
+    for (let f = 0; f < nf; f++) for (let k = 0; k < 3; k++) for (let ch = 0; ch < 3; ch++) {
+      let x = 0;
+      for (let j = 0; j < 3; j++) x += bary[f * 9 + k * 3 + j] * VC[parent[f] * 9 + j * 3 + ch];
+      colours[f * 9 + k * 3 + ch] = Math.round(Math.min(255, Math.max(0, x)));
+    }
+  }
+  let uvs = m.uvs;
+  let from: ArrayLike<number> = Int32Array.from({ length: nf }, (_, f) => f);
+  if (simplifyTo > 0 && nf > simplifyTo) {
+    const label = Int32Array.from({ length: nf }, (_, f) => m.material[f] * 256 + paintOf(f));
+    const d = decimate({ positions: m.positions, triangles: m.triangles, label, uvs: m.uvs ?? undefined }, { target: simplifyTo, sharp, progress });
+    if (m.uvs) uvs = decimatedUvs({ positions: m.positions, triangles: m.triangles, uvs: m.uvs }, d);
+    if (colours) colours = nearestCornerColours(m.positions, m.triangles, colours, d.positions, d.triangles, d.source);
+    mesh = { positions: Float32Array.from(d.positions), triangles: Uint32Array.from(d.triangles) };
+    from = d.source;
+  }
+  const n = mesh.triangles.length / 3;
+  const faceMaterial = new Uint16Array(n), faceGroup = new Uint32Array(n);
+  const colour = src.paint ? new Uint8Array(n) : null;
+  for (let f = 0; f < n; f++) {
+    const g = from[f];
+    faceMaterial[f] = m.material[g]; faceGroup[f] = m.group[g];
+    if (colour) colour[f] = paintOf(g);
+  }
+  return {
+    mesh, uvs: uvs ? Float32Array.from(uvs) : null, vertexColours: colours, faceMaterial, faceGroup,
+    // codes of triangles painted in part don't carry onto new triangles: each takes its colour
+    paint: colour ? { colour, codes: new Map() } : null, nearest: 0,
+  };
+}
+
+function nearestCornerColours(P: ArrayLike<number>, T: ArrayLike<number>, C: Uint8Array, Q: ArrayLike<number>, U: ArrayLike<number>, source: ArrayLike<number>): Uint8Array {
+  const n = U.length / 3, out = new Uint8Array(n * 9);
+  for (let f = 0; f < n; f++) {
+    const g = source[f];
+    for (let k = 0; k < 3; k++) {
+      const v = U[f * 3 + k];
+      let best = 0, bd = Infinity;
+      for (let j = 0; j < 3; j++) {
+        const w = T[g * 3 + j];
+        const d = (P[w * 3] - Q[v * 3]) ** 2 + (P[w * 3 + 1] - Q[v * 3 + 1]) ** 2 + (P[w * 3 + 2] - Q[v * 3 + 2]) ** 2;
+        if (d < bd) { bd = d; best = j; }
+      }
+      for (let ch = 0; ch < 3; ch++) out[f * 9 + k * 3 + ch] = C[g * 9 + best * 3 + ch];
+    }
+  }
+  return out;
+}

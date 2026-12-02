@@ -19,6 +19,12 @@ import { browserDecoder } from './decode.ts';
 import { paintFromPhotos, photoLayers, suggestFromPhotos } from '../core/photo/paint.ts';
 import type { PhotoLayer } from '../core/photo/project.ts';
 import { suggestMixes } from '../core/mixing/palette.ts';
+import { colourReliefModel } from '../core/relief/colour-relief.ts';
+import { carry, displaceModel, type DecodedMaps } from '../core/relief/displace.ts';
+import { textureRelief } from '../core/relief/texture-relief.ts';
+import { thickness } from '../core/relief/room.ts';
+import { lithophane } from '../core/relief/lithophane.ts';
+import { fromIndexed } from '../core/relief/rmesh.ts';
 
 setBrowserDecoder(browserDecoder);
 
@@ -129,6 +135,47 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         });
         const result: CutOutput = { pieces, notes: cut.notes, joints: cut.joints, volume: cutter.volume };
         post({ id: r.id, result }, pieces.flatMap((p) => buffers(p.model)));
+        break;
+      }
+      case 'relief-colours': {
+        const out = await colourReliefModel(r.source, r.baked, r.classes, { clearance: r.clearance, straighten: r.straighten, progress });
+        post({ id: r.id, result: out }, buffers(out.model));
+        break;
+      }
+      case 'relief-displace': {
+        const maps = new Map<number, DecodedMaps>();
+        for (const m of r.maps) {
+          progress(0, `Reading ${m.name}`);
+          const pic = await decodePicture(m.name, m.bytes);
+          const entry = maps.get(m.material) ?? {};
+          const { material: _m, kind, name: _n, bytes: _b, ...rest } = m;
+          (entry as Record<string, unknown>)[kind] = { ...rest, pic };
+          maps.set(m.material, entry);
+        }
+        const out = displaceModel(r.source, maps, r.settings, progress);
+        post({ id: r.id, result: out }, buffers(out.model));
+        break;
+      }
+      case 'relief-texture': {
+        const area = r.area;
+        const out = textureRelief(r.source, r.pattern, area ? (f) => area[f] === 1 : null, r.settings, progress);
+        post({ id: r.id, result: out }, buffers(out.model));
+        break;
+      }
+      case 'relief-simplify': {
+        const m = fromIndexed(r.source.mesh, { uvs: r.source.uvs, material: r.source.faceMaterial, group: r.source.faceGroup });
+        const out = carry(r.source, m, r.target, progress, 45);
+        post({ id: r.id, result: out }, buffers(out));
+        break;
+      }
+      case 'relief-thickness': {
+        const t = thickness({ positions: Float64Array.from(r.mesh.positions), triangles: Uint32Array.from(r.mesh.triangles) }, { closed: true, progress });
+        post({ id: r.id, result: t }, [t.buffer]);
+        break;
+      }
+      case 'relief-lithophane': {
+        const out = lithophane(r.picture, r.settings);
+        post({ id: r.id, result: out }, [out.mesh.positions.buffer, out.mesh.triangles.buffer, out.uvs.buffer, out.faceMaterial.buffer] as ArrayBuffer[]);
         break;
       }
       case 'split': {

@@ -64,7 +64,7 @@ const v3 = new THREE.Vector3();
  * since its outline is made again from them). */
 function sameRecord(a: StampRecord, b: StampRecord): boolean {
   const ka = Object.keys(a) as (keyof StampRecord)[], kb = Object.keys(b);
-  const sameBorder = (x = a.border, y = b.border) => x === y || (!!x && !!y && x.width === y.width && x.round === y.round && x.colour === y.colour && x.relief === y.relief);
+  const sameBorder = (x = a.border, y = b.border) => x === y || (!!x && !!y && x.width === y.width && x.round === y.round && x.colour === y.colour && x.relief === y.relief && x.flat === y.flat);
   return ka.length === kb.length && ka.every((k) => (k === 'border' ? sameBorder() : a[k] === b[k]));
 }
 

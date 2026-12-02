@@ -25,7 +25,7 @@
 
 import type { Contour } from '../vendor/contour.ts';
 import { bounds, signedArea } from '../vendor/contour.ts';
-import { PaintModel, MAX_DEPTH, type FaceState, type LabelImage, type StampView, type UndoState } from './paint-model.ts';
+import { PaintModel, MAX_DEPTH, MAX_PAINT, type FaceState, type LabelImage, type StampView, type UndoState } from './paint-model.ts';
 import { surfaceMap, stampFrame, mapPoint, faceNormal, vertexFaces, MapLocator, type Vec3, type VertexFaces, type SurfaceMap } from './surface-map.ts';
 import { decodePaint, encodePaint, collapse, majority, splitLong, setLeaf, CORNERS, type PaintNode, type Bary } from './paint-tree.ts';
 import { manifold } from './solid.ts';
@@ -43,7 +43,11 @@ export interface StampLayer { contours: Contour[]; rule: StampRule; colour: numb
  * the outline in the stamp's own units (outer edges only), ready for a later
  * raise/imprint; `relief` as a layer's.
  */
-export interface StampBorder { width: number; round: number; colour: number; contours: Contour[]; relief?: number }
+export interface StampBorder {
+  width: number; round: number; colour: number; contours: Contour[]; relief?: number;
+  /** raised or sunk as one flat patch (its top in the stamp's plane) rather than following the surface */
+  flat?: boolean;
+}
 
 export interface StampRecord {
   id: string;
@@ -218,7 +222,7 @@ export function fillContours(img: LabelImage, contours: Contour[], rule: StampRu
 export interface StampPicture { img: LabelImage; pxPerMm: number; toPixel(sx: number, sy: number, out?: [number, number]): [number, number] }
 
 /** Pixels per mm the stamp is drawn at: fine (0.05 mm) for a small stamp, at most `maxPx` across for a big one. */
-export function stampPicture(r: StampRecord, maxPx = 1600, finest = 20): StampPicture {
+export function stampPicture(r: StampRecord, maxPx = 1600, finest = 20, byLayer = false): StampPicture {
   const s = stampScale(r), cx = (r.box.minX + r.box.maxX) / 2, cy = (r.box.minY + r.box.maxY) / 2;
   const e = stampExtent(r);
   const ppm = Math.max(0.5, Math.min(finest, maxPx / Math.max(e.maxX - e.minX, e.maxY - e.minY, 1e-6)));
@@ -229,8 +233,9 @@ export function stampPicture(r: StampRecord, maxPx = 1600, finest = 20): StampPi
   const ppu = ppm * s;
   const ox = pad - (e.minX / s + cx) * ppu, oy = pad + (e.maxY / s + cy) * ppu;
   const m = [ppu, 0, 0, -ppu, ox, oy];
-  if (r.border?.contours.length) fillContours(img, r.border.contours, 'nonzero', r.border.colour, m);
-  for (const l of r.layers) fillContours(img, l.contours, l.rule, l.colour, m);
+  // `byLayer`: each layer drawn as its number, the border as the number after the last layer's
+  if (r.border?.contours.length) fillContours(img, r.border.contours, 'nonzero', byLayer ? r.layers.length : r.border.colour, m);
+  r.layers.forEach((l, i) => fillContours(img, l.contours, l.rule, byLayer ? i : l.colour, m));
   const px0 = pad - e.minX * ppm, py0 = pad + e.maxY * ppm;
   return {
     img, pxPerMm: ppm,
@@ -478,6 +483,30 @@ export class StampStack implements UndoState {
   /** The triangles a stamp may paint. */
   footprint(r: StampRecord): Int32Array { return this.prepared(r).faces; }
 
+  private layered = new WeakMap<StampRecord, { faces: Set<number>; picture: StampPicture }>();
+
+  /**
+   * Which of a stamp's layers shows at a point of triangle `f` (its corner
+   * weights): the layer's index, `layers.length` for the border, −1 for none.
+   */
+  layerAt(r: StampRecord, f: number, w: ArrayLike<number>): number {
+    const p = this.prepared(r);
+    let l = this.layered.get(r);
+    if (!l) { l = { faces: new Set(p.faces), picture: stampPicture(r, 1600, 20, true) }; this.layered.set(r, l); }
+    if (!l.faces.has(f)) return -1;
+    let x: number, y: number;
+    if (p.view.projectFace) [x, y] = p.view.projectFace(f, w);
+    else {
+      const P = this.paint.mesh.positions, T = this.paint.mesh.triangles, q = [0, 0, 0];
+      for (let c = 0; c < 3; c++) for (let d = 0; d < 3; d++) q[d] += w[c] * P[T[f * 3 + c] * 3 + d];
+      [x, y] = p.view.project(q[0], q[1], q[2]);
+      if (!p.view.visible(f, x, y)) return -1;
+    }
+    const img = l.picture.img, ix = Math.floor(x), iy = Math.floor(y);
+    if (ix < 0 || iy < 0 || ix >= img.width || iy >= img.height) return -1;
+    return img.labels[iy * img.width + ix];
+  }
+
   /**
    * Makes the stamps `next` (new records for changed ones; the same records
    * for those kept), painting again the triangles of every stamp added,
@@ -623,7 +652,7 @@ export async function withBorder(r: StampRecord, width: number, round: number, c
   if (!(width > 0)) return { ...r, border: null };
   const s = stampScale(r);
   const contours = await borderContours(r.layers, width / s, round / s);
-  return { ...r, border: { width, round, colour, contours, ...(r.border?.relief !== undefined ? { relief: r.border.relief } : {}) } };
+  return { ...r, border: { width, round, colour, contours, ...(r.border?.relief !== undefined ? { relief: r.border.relief } : {}), ...(r.border?.flat ? { flat: true } : {}) } };
 }
 
 // ---------- making one ----------
@@ -669,12 +698,12 @@ export function readStamp(x: unknown, faces: number): StampRecord | null {
   if (!r || typeof r !== 'object' || !Array.isArray(r.layers) || !r.at || !(r.at.face >= 0 && r.at.face < faces)) return null;
   if (!Array.isArray(r.at.weights) || r.at.weights.length !== 3 || !Array.isArray(r.up) || r.up.length !== 3) return null;
   if (!(r.width > 0) || (r.mode !== 'projection' && r.mode !== 'wrap')) return null;
-  const layers = r.layers.filter((l) => l && Array.isArray(l.contours)).map((l) => ({ contours: l.contours, rule: (l.rule === 'evenodd' ? 'evenodd' : 'nonzero') as StampRule, colour: Math.max(0, Math.min(15, l.colour | 0)) }));
+  const layers = r.layers.filter((l) => l && Array.isArray(l.contours)).map((l) => ({ contours: l.contours, rule: (l.rule === 'evenodd' ? 'evenodd' : 'nonzero') as StampRule, colour: Math.max(0, Math.min(MAX_PAINT - 1, l.colour | 0)) }));
   if (!layers.length) return null;
   return {
     id: String(r.id || newStampId()), name: String(r.name ?? 'Stamp'), kind: (['picture', 'icon', 'emoji', 'text'] as const).includes(r.kind) ? r.kind : 'picture',
     layers, ...(Array.isArray(r.relief) ? { relief: r.relief.map(Number) } : {}),
-    border: r.border && Array.isArray(r.border.contours) ? { width: Number(r.border.width) || 0, round: Number(r.border.round) || 0, colour: Math.max(0, Math.min(15, r.border.colour | 0)), contours: r.border.contours, ...(r.border.relief !== undefined ? { relief: Number(r.border.relief) } : {}) } : null,
+    border: r.border && Array.isArray(r.border.contours) ? { width: Number(r.border.width) || 0, round: Number(r.border.round) || 0, colour: Math.max(0, Math.min(MAX_PAINT - 1, r.border.colour | 0)), contours: r.border.contours, ...(r.border.relief !== undefined ? { relief: Number(r.border.relief) } : {}), ...(r.border.flat ? { flat: true } : {}) } : null,
     box: r.box ?? layersBox(layers), width: r.width, angle: Number(r.angle) || 0, mode: r.mode,
     at: { face: r.at.face, weights: [Number(r.at.weights[0]), Number(r.at.weights[1]), Number(r.at.weights[2])] },
     up: [Number(r.up[0]), Number(r.up[1]), Number(r.up[2])],

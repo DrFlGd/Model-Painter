@@ -105,8 +105,10 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
     let answer: TexturePlan | null = null;
     let shown = 0;
     let generation = 0;
+    /** closed: a suggestion still waiting on its timer must not start (it would keep the worker busy after) */
+    let closed = false;
     let onModel: ModelPreview | null = null;
-    const d = dialog('Prepare texture', true, () => { generation++; onModel?.dispose(); onModel = null; resolve(answer); });
+    const d = dialog('Prepare texture', true, () => { closed = true; generation++; onModel?.dispose(); onModel = null; resolve(answer); });
     d.element.id = 'prepare-texture';
     const original = h('canvas', { class: 'prep-canvas pick', id: 'tex-original', title: 'Click to pick a colour that has to stay' });
     const result = h('canvas', { class: 'prep-canvas', id: 'tex-result' });
@@ -320,6 +322,7 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
       timer = window.setTimeout(run, 120);
     }
     async function run() {
+      if (closed) return;
       const gen = ++generation;
       try {
         if (wantSuggest) {

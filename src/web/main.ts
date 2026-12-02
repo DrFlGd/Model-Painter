@@ -48,6 +48,8 @@ import { readStamp, type StampKind, type StampLayer as RecordLayer } from '../co
 import { freshSession, projectOf, sessionFromProject, SourceControl, type SourceSession } from './source.ts';
 import { PoseTab } from './pose-tab.ts';
 import { CleanTab } from './clean-tab.ts';
+import { ReliefTab, type ReliefState } from './relief-tab.ts';
+import type { FinishedModel } from '../core/finish-map.ts';
 import type { FacePaint } from '../core/clean/paint.ts';
 import { readInputs, writeInputs, type InputValues } from './inputs.ts';
 import { PaintTools } from './tools/paint-tools.ts';
@@ -266,6 +268,8 @@ function closeModel() {
   loaded = null;
   shown = 'original'; finishInfo = null; changes = 0;
   plan = null; lastPaint = null;
+  dropRelief();
+  reliefTab?.reset();
 }
 
 /** A model's textures, read (at most MAX_TEXTURE across); a material whose texture can't be read says why. */
@@ -294,6 +298,11 @@ async function openSource(src: FileSource) {
     status(`${src.name}: ${errorText(e)}`);
     return;
   }
+  await openModel(model, src.name);
+}
+
+/** Opens a model read from a file or made here (a lithophane), in place of the one open. */
+async function openModel(model: ImportedModel, fileName: string) {
   // the old model goes, and the one made watertight from it
   closeModel();
   project = { id: null, name: '', description: '', tags: [], named: false, keepLast: false };
@@ -331,7 +340,7 @@ async function openSource(src: FileSource) {
   active = Math.min(palette.length - 1, 1);
   applyTransform();
   stage.frame(new THREE.Box3().setFromObject(stage.content));
-  $<HTMLInputElement>('export-name').value = model.name || stem(src.name);
+  $<HTMLInputElement>('export-name').value = model.name || stem(fileName);
   $('export-info').textContent = '';
   $('paint-result').textContent = 'Each triangle is split where the texture\'s colours change across it, as the slicers paint, so the model needs no more triangles.';
   $('empty').classList.add('hidden');
@@ -892,20 +901,9 @@ async function runFinish() {
     const m = out.model;
     const materials = l.model.materials.slice(), pictures = l.pictures.slice(), use = l.use.slice();
     if (settings.base !== 'none' || settings.hollow > 0) { materials.push({ name: settings.base !== 'none' ? 'Base' : 'Inside', colour: [205, 205, 205] }); pictures.push(null); use.push('none'); }
-    const model: ImportedModel = {
-      name: l.model.name, format: `${l.model.format}, made watertight`, mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours,
-      faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, materials, units: 'mm', notes: [],
-    };
-    const fl: Loaded = { id: ++models, version: 0, model, original: model.mesh.positions.slice(), turn: IDENTITY.slice(), scale: 1, pictures, use, textured: null as unknown as TexturedView };
-    fl.textured = new TexturedView(model, looks(fl));
-    let fp: PaintView | null = null, fpick: Picker | null = null;
-    if (m.paint) {
-      fp = new PaintView(model.mesh, palette, names);
-      fp.restore(m.paint.colour, m.paint.codes);
-      fp.onChange = onPaintChange;
-      fpick = new Picker(stage.renderer, fp);
-    }
-    other = { loaded: fl, paint: fp, picker: fpick, look: fp ? look : 'original', palette: palette.slice(), names: names.slice() };
+    dropRelief();
+    other = makeSlot(m, { name: l.model.name, format: `${l.model.format}, made watertight`, materials, pictures, use, palette, names, look });
+    const model = other.loaded.model;
     const { model: _model, ...rest } = out;
     finishInfo = { request, from, out: rest, triangles: model.mesh.triangles.length / 3, before: l.model.mesh.triangles.length / 3 };
     show('finished');
@@ -921,6 +919,99 @@ async function runFinish() {
   }
 }
 $('finish-run').onclick = () => void runFinish();
+
+/** A watertight model as a slot to show: its view, paint (in `palette`) and picker. */
+function makeSlot(m: FinishedModel, o: { name: string; format: string; materials: ImportedModel['materials']; pictures: (Picture | null)[]; use: Use[]; palette: RGB[]; names: string[]; look: 'original' | 'painted' }): Slot {
+  const model: ImportedModel = {
+    name: o.name, format: o.format, mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours,
+    faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, materials: o.materials, units: 'mm', notes: [],
+  };
+  const fl: Loaded = { id: ++models, version: 0, model, original: model.mesh.positions.slice(), turn: IDENTITY.slice(), scale: 1, pictures: o.pictures, use: o.use, textured: null as unknown as TexturedView };
+  fl.textured = new TexturedView(model, looks(fl));
+  let fp: PaintView | null = null, fpick: Picker | null = null;
+  if (m.paint) {
+    fp = new PaintView(model.mesh, o.palette, o.names);
+    fp.restore(m.paint.colour, m.paint.codes);
+    fp.onChange = onPaintChange;
+    fpick = new Picker(stage.renderer, fp);
+  }
+  return { loaded: fl, paint: fp, picker: fpick, look: fp ? o.look : 'original', palette: o.palette.slice(), names: o.names.slice() };
+}
+
+// ---------- the Relief tab (relief-tab.ts) ----------
+// Each relief applied puts a new watertight model in place of the one shown;
+// the ones before are kept (the first always, the last few after it) so the
+// tab's Undo puts them back.
+const RELIEF_KEEP = 3;
+let reliefSteps: { what: string; before: Slot | null }[] = [];
+function dropRelief() {
+  for (const s of reliefSteps) dropSlot(s.before);
+  reliefSteps = [];
+}
+/** The watertight slot now (shown or put aside). */
+const finishedSlot = (): Slot | null => (shown === 'finished' && loaded ? { loaded, paint, picker, look, palette, names } : other);
+function putFinished(next: Slot): Slot | null {
+  if (shown === 'finished') show('original');
+  const before = other;
+  other = next;
+  show('finished');
+  return before;
+}
+function hideModel(hidden: boolean) {
+  if (!loaded) return;
+  loaded.textured.object.visible = !hidden;
+  if (paint) paint.object.visible = !hidden;
+  stage.render();
+}
+const reliefTab: ReliefTab = new ReliefTab({
+  stage, jobs,
+  watertight: () => (shown === 'finished' && loaded ? { id: loaded.id, model: loaded.model, paint, stamps: stamps.stackOf(paint) } : null),
+  hasWatertight: () => !!finishedSlot(),
+  showWatertight: () => { show('finished'); reliefTab.render(); },
+  goFinish: () => setTab('finish'),
+  palette: () => palette,
+  nameOf,
+  replace: (m, what) => {
+    const cur = finishedSlot()!;
+    const l = cur.loaded;
+    const next = makeSlot(m, { name: l.model.name, format: l.model.format.includes('relief') ? l.model.format : `${l.model.format}, with relief`, materials: l.model.materials, pictures: l.pictures, use: l.use, palette: cur.palette, names: cur.names, look: 'painted' });
+    hideModel(false);
+    const before = putFinished(next);
+    reliefSteps.push({ what, before });
+    // keep the first model and the last few
+    for (let i = 1; i < reliefSteps.length - RELIEF_KEEP; i++) if (reliefSteps[i].before) { dropSlot(reliefSteps[i].before); reliefSteps[i].before = null; }
+    edited();
+    updateButtons();
+    return next.loaded.id;
+  },
+  history: () => reliefSteps.map((s) => s.what),
+  undo: () => {
+    const last = reliefSteps[reliefSteps.length - 1];
+    if (!last) return false;
+    if (!last.before) { status('That step is too far back to undo; Back to the watertight model still works.'); return false; }
+    reliefSteps.pop();
+    hideModel(false);
+    dropSlot(putFinished(last.before));
+    edited();
+    updateButtons();
+    return true;
+  },
+  restart: () => {
+    const first = reliefSteps[0];
+    if (!first?.before) return false;
+    hideModel(false);
+    dropSlot(putFinished(first.before));
+    first.before = null;
+    dropRelief();
+    edited();
+    updateButtons();
+    return true;
+  },
+  openModel: async (model, name) => { await openModel(model, name); },
+  hideModel,
+  status,
+  progress,
+});
 loadFinishSettings();
 
 // ---------- cutting it into pieces ----------
@@ -1243,9 +1334,10 @@ window.addEventListener('blur', () => { if (spaceHeld) { spaceHeld = false; setM
 function setTab(name: string) {
   tab = name;
   for (const x of document.querySelectorAll<HTMLButtonElement>('.tabs button')) x.classList.toggle('active', x.dataset.tab === name);
-  for (const t of ['model', 'pose', 'clean', 'finish', 'cut', 'textures', 'paint', 'print']) $(`tab-${t}`).classList.toggle('hidden', t !== name);
+  for (const t of ['model', 'pose', 'clean', 'finish', 'cut', 'textures', 'paint', 'relief', 'print']) $(`tab-${t}`).classList.toggle('hidden', t !== name);
   if (name === 'finish') renderFinish();
   if (name !== 'textures') photoTool.close();
+  reliefTab.setActive(name === 'relief');
   smarts?.setTab(name);
   cut.setActive(name === 'cut');
   poseTab.setActive(name === 'pose');
@@ -2160,6 +2252,9 @@ $('export-split').onclick = async () => {
     progress('Writing the 3MF…', 0.8);
     await frame();
     const parts = split.parts.map((p) => ({ name: `Colour ${p.material + 1}`, mesh: p.mesh, colour: p.material }));
+    // inlays the Relief tab made for the sunk colours of this model
+    const inlays = loaded ? reliefTab.inlays(loaded.id) : [];
+    inlays.forEach((p, i) => parts.push({ name: `Inlay ${i + 1} (colour ${p.colour + 1})`, mesh: p.mesh, colour: p.colour }));
     const bytes = await parts3mf(name, parts, palette, await thumbnail(), names);
     progress(null);
     if (await save(`${name} by colour.3mf`, bytes)) {
@@ -2213,10 +2308,12 @@ interface PageState {
   stampKind?: StampKind;
   /** the text tool's font and its button choices (alignment, curve, outline) */
   text?: { font: string; label: string; align: string; curve: string; outline: string };
+  /** the Relief tab's colour heights (its other settings are among the inputs) */
+  relief?: ReliefState;
 }
 
 /** The panels whose inputs a project keeps (the Cut tab's own are kept with each cut). */
-const inputRoots = () => [$('tab-paint'), $('tab-textures'), $('tab-finish'), $('export-panel')];
+const inputRoots = () => [$('tab-paint'), $('tab-textures'), $('tab-finish'), $('tab-relief'), $('export-panel')];
 const NOT_KEPT = new Set(['autosave']);
 
 function pageState(): PageState {
@@ -2236,6 +2333,7 @@ function pageState(): PageState {
     stampSingle: stamp?.single ?? false,
     stampKind: stamp?.kind,
     text: { font: textFont, label: $('text-font').textContent ?? '', align: segmentValue('text-align', 'align'), curve: segmentValue('text-curve', 'curve'), outline: segmentValue('text-outline', 'outline') },
+    relief: reliefTab.getState(),
   };
 }
 
@@ -2502,7 +2600,8 @@ async function openProject(p: Project) {
   for (const id of ['size-height', 'size-width', 'turn-x', 'turn-y', 'turn-z', 'turn-reset']) $<HTMLInputElement>(id).disabled = false;
   sources.reset();
   poseTab.reset();
-  setTab(page.tab && ['model', 'pose', 'clean', 'finish', 'cut', 'textures', 'paint', 'print'].includes(page.tab) ? page.tab : 'model');
+  reliefTab.setState(page.relief);
+  setTab(page.tab && ['model', 'pose', 'clean', 'finish', 'cut', 'textures', 'paint', 'relief', 'print'].includes(page.tab) ? page.tab : 'model');
   if (page.tool) setTool(page.tool);
   if (page.camera?.position?.length === 3 && page.camera.target?.length === 3) {
     stage.camera.position.fromArray(page.camera.position);
