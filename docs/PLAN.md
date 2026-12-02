@@ -638,16 +638,25 @@ the heavy steps in the texture worker; `src/web/relief-tab.ts`).
 - Thickness view; lithophanes, flat or curved, framed (C2).
 - Each step previewed, then applied in place of the watertight model; Undo
   and Back to the watertight model; the settings kept in projects.
-
+- 0.14.1: Mesh and Displace, Simplify and Show thickness work on the model
+  as opened too (no Finish needed; its vertices at the same place joined
+  first, `weldSource`), applied in its place with its paint, UVs and
+  materials and undone by the tab's own steps for it; **Mesh only** (or a
+  strength of 0) evens out any model, maps or not; Displace says beside its
+  button why it is off. Only raised colours and texture ask for the
+  watertight model.
 - Tests: Mesh and Displace against Dark STL's own numbers (a Python
   fixture), displacing by each kind of map, the patterns and projections,
   lithophanes, raised and sunk colours (stamps, creases, inlays) and paint
   carried through simplifying. Smoke: colours raised with an inlay saved by
-  Split by colour, undone, knurling, simplifying, thickness, a lithophane.
+  Split by colour, undone, knurling, simplifying, thickness, a lithophane;
+  on a model as opened, Mesh only, Simplify and thickness, the result painted
+  from its texture, by hand, saved and made watertight, then undone; a GLB
+  plate with a height map displaced as opened and kept by a project.
 
 Not verified yet:
-- Displace in the app (only in tests: no smoke model has maps), and inlays
-  printed for fit. Inlays are not kept in projects, and an inlay's pocket
+- Displace on a real Dark STL export in the app (the smoke's plate is made
+  up), and inlays printed for fit. Inlays are not kept in projects, and an inlay's pocket
   takes colour 1.
 - Relief on a model painted in colour mixes saved as a P3C project.
 
