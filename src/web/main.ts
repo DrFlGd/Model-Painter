@@ -14,7 +14,7 @@ import { Picker } from './pick.ts';
 import { TexturedView, type MaterialLook } from './textured.ts';
 import { TextureJobs, Cancelled, type FinishOutput } from './texture-jobs.ts';
 import { CutTab, type CutSource, type PieceFormat } from './cut-tab.ts';
-import { prepareTexture, planPalette, type TexturePlan } from './prepare-texture.ts';
+import { prepareTexture, planNames, planPalette, type TexturePlan } from './prepare-texture.ts';
 import { prepareImage, tracedPreview, dialog, h, hex, type ImageSettings } from './prepare-image.ts';
 import { registerThreeImporters } from './import-three.ts';
 import { browserDecoder } from './decode.ts';
@@ -24,8 +24,9 @@ import { importModel, modelExtensions } from '../core/import/index.ts';
 import { decodePicture, setBrowserDecoder } from '../core/images/index.ts';
 import { baseName, isPicture, PICTURE_EXTENSIONS, stem, type FileSource, type ImportedModel } from '../core/model.ts';
 import { DEFAULT_SETTINGS, MANY_LEAVES, type ColourSource, type PaintInput, type PaintResult, type Picture, type TextureSettings } from '../core/texpaint.ts';
-import { MAX_COLOURS } from '../core/paint-model.ts';
-import { painted3mf, parts3mf, stl } from '../core/export.ts';
+import { MAX_COLOURS, MAX_PAINT } from '../core/paint-model.ts';
+import { isMixPalette, mixing3mf, painted3mf, parts3mf, stl, type MixLayer } from '../core/export.ts';
+import { DEFAULT_SPOOLS } from '../core/mixing/recipes.ts';
 import { filamentName } from '../core/colour-name.ts';
 import { join } from '../core/zip-write.ts';
 import { insidePolygon, type FillMode, type FillRule } from '../core/paint-fill.ts';
@@ -641,8 +642,11 @@ function textureSettings(): Partial<TextureSettings> {
 function renderPlan() {
   const box = $('plan-colours');
   const colours = plan ? planPalette(plan.entries) : [];
-  box.replaceChildren(...colours.map((c) => h('span', { class: 'plan-colour' }, h('i', { style: { background: hex(c) } }), hex(c).toUpperCase())));
-  $('plan-info').textContent = plan
+  const ids = plan?.mixing ? planNames(plan.entries) : [];
+  box.replaceChildren(...colours.map((c, i) => h('span', { class: 'plan-colour', title: ids[i] ? `${ids[i]}, shown as ${hex(c).toUpperCase()}` : '' }, h('i', { style: { background: hex(c) } }), ids[i] || hex(c).toUpperCase())));
+  $('plan-info').textContent = plan?.mixing
+    ? `${plural(colours.length, 'colour mix', 'colour mixes')} of cyan, magenta, yellow, black and white from Prepare texture (recipes from Bambu Studio); smallest feature ${plan.settings.feature} mm. Save it as a Bambu mixing 3MF (P3C). Changing the count above goes back to a plain palette.`
+    : plan
     ? `${plural(colours.length, 'colour')} from Prepare texture; smallest feature ${plan.settings.feature} mm. Changing the count above chooses afresh.`
     : 'The colours are chosen from the textures, by how much of the model each covers. Prepare texture shows them and lets you change them.';
 }
@@ -681,8 +685,9 @@ async function paintFromTextures() {
     const r = await jobs.paint(settings, null, (f, m) => progress(m, f));
     progress('Showing the paint…', 0.98);
     await frame();
-    palette = r.palette.slice(0, MAX_COLOURS);
-    names = [];
+    palette = r.palette.slice(0, MAX_PAINT);
+    // painted in mixes: each colour is named for its recipe, which is how it is saved for colour mixing
+    names = plan?.mixing ? planNames(plan.entries).slice(0, palette.length) : [];
     ensurePaint();
     // the paint before and its colours come back together on undo
     paint!.restore(r.faceMaterial, r.codes, true);
@@ -694,12 +699,12 @@ async function paintFromTextures() {
     renderPalette();
     const secs = (performance.now() - t0) / 1000;
     const total = r.faceMaterial.length;
-    let text = `Painted in ${plural(r.palette.length, 'colour')}: ${plural(r.splitFaces, 'triangle')} of ${total.toLocaleString()} split where colours meet, into ${plural(r.leaves, 'piece')} (${secs.toFixed(1)} s).`;
+    let text = `Painted in ${plural(r.palette.length, plan?.mixing ? 'colour mix' : 'colour', plan?.mixing ? 'colour mixes' : 'colours')}: ${plural(r.splitFaces, 'triangle')} of ${total.toLocaleString()} split where colours meet, into ${plural(r.leaves, 'piece')} (${secs.toFixed(1)} s).`;
     if (r.leaves > MANY_LEAVES) text += ` That is a lot of paint for a slicer to read; a bigger smallest feature (Prepare texture) makes less.`;
     if (r.unpainted) text += ` ${plural(r.unpainted, 'triangle')} had nothing to paint from and took colour 1.`;
     if (r.notes.length) text += ' ' + r.notes.join(' ');
     $('paint-result').textContent = text;
-    status(`Painted from the textures. Save it as a painted 3MF, or touch it up on the Paint tab.`);
+    status(plan?.mixing ? 'Painted from the textures in colour mixes. Save it as a Bambu mixing 3MF (P3C), or touch it up on the Paint tab.' : `Painted from the textures. Save it as a painted 3MF, or touch it up on the Paint tab.`);
   } catch (e) {
     status(e instanceof Cancelled ? 'Painting stopped.' : `Painting from the textures failed: ${errorText(e)}`);
   } finally {
@@ -1098,6 +1103,7 @@ function updateButtons() {
   what.disabled = !pieces;
   what.title = pieces ? 'Every piece of the cut model: each in its own file in a new folder, or all in one file' : 'Cut it first (Cut tab)';
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
+  updateMixExport();
   updateHistory();
   recipePanel?.update();
 }
@@ -1139,6 +1145,7 @@ function renderPalette() {
   renderStamps();
   $<HTMLButtonElement>('palette-add').disabled = palette.length >= MAX_COLOURS;
   $<HTMLButtonElement>('palette-remove').disabled = palette.length <= 1;
+  updateMixExport();
 }
 const parseColour = (s: string): RGB => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
 
@@ -2081,6 +2088,38 @@ $('export-3mf').onclick = async () => {
   } finally { progress(null); }
 };
 
+// ---------- colour mixing: a Bambu Studio project for the P3C ----------
+// Painted in colour mixes (Prepare texture's Colour mixing), each colour is
+// named for its recipe: saved as a project whose five spools are filaments 1
+// to 5 and whose mixes follow, the paint renumbered to them (export.ts).
+function updateMixExport() {
+  const b = $<HTMLButtonElement>('export-mixing');
+  const ok = !!loaded && !!paint && isMixPalette(palette, names);
+  b.disabled = !ok;
+  b.title = ok ? 'A Bambu Studio project for the P3C: the five spools, then a mixed filament per colour (the whole model)'
+    : 'Paint the model in colour mixes first: Textures tab, Prepare texture, Colour mixing (CMYK + white)';
+}
+
+$('export-mixing').onclick = async () => {
+  if (!loaded || !paint) return;
+  const name = exportName();
+  const layer = ($<HTMLSelectElement>('export-mix-layer').value === '0.16' ? '0.16' : '0.20') as MixLayer;
+  progress('Writing the colour mixing 3MF…', 0.3);
+  await frame();
+  try {
+    const spools = plan?.mixing?.spools ?? DEFAULT_SPOOLS;
+    const parts = await mixing3mf({ name, mesh: loaded.model.mesh, codes: paint.paintCodes(), faceMaterial: paint.faceMaterial, palette, names, spools, layer, thumbnail: await thumbnail() });
+    progress(null);
+    if (await save(`${name} P3C mixing.3mf`, parts)) {
+      const mixes = new Set(names.filter((n) => /-/.test(n))).size;
+      $('export-info').textContent = `${name} P3C mixing.3mf: a Bambu Studio project for the P3C at ${layer} mm, 5 spools (cyan, magenta, yellow, black, white as filaments 1 to 5) and ${plural(mixes, 'mixed filament')}. `
+        + 'Open it as a project, check the five spools match yours, then slice. Mix recipes from Bambu Studio.';
+    }
+  } catch (e) {
+    status(`The colour mixing 3MF couldn't be written: ${errorText(e)}`);
+  } finally { progress(null); }
+};
+
 $('export-stl').onclick = async () => {
   if (!loaded || await savePieces('stl')) return;
   const name = exportName();
@@ -2626,7 +2665,7 @@ setCount(4);
 if (desktop) $('subtitle').textContent = 'get 3D models ready to print';
 renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
-  get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, stage, jobs, cut, tools,
+  get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, get names() { return names; }, get plan() { return plan; }, stage, jobs, cut, tools,
   sources, poseTab, cleanTab,
   get shown() { return shown; }, get project() { return project; }, library,
   /** Paint from photos */

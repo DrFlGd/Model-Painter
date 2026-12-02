@@ -32,6 +32,8 @@ import type { IndexedMesh } from './mesh.ts';
 import { CUBE_CELLS, cube, cubeKey, oklab, parseHex, type RGB } from './colour.ts';
 import { CodeWriter, codeMajority } from './paint-tree.ts';
 import { pixelArea, pixelAt, seenAt, type PhotoLayer } from './photo/project.ts';
+import { deltaE2000, labOf } from './mixing/cielab.ts';
+import { MAX_SLOTS } from './mixing/recipes.ts';
 
 export const MAX_COLOURS = 16;
 /** textures are read at most this big: a 0.5 mm feature on a 150 mm print is 300 texels */
@@ -108,6 +110,12 @@ export interface TextureSettings {
   feature: number;
   /** levels of splits of a triangle */
   maxDepth: number;
+  /**
+   * CIELAB of each palette colour, when the palette is colour mixes (a
+   * mixing printer's, mixing/): texels then go to the nearest by CIEDE2000,
+   * as the mixes were chosen, and the palette may hold up to MAX_SLOTS
+   */
+  labs?: [number, number, number][] | null;
 }
 
 export const DEFAULT_SETTINGS: TextureSettings = {
@@ -200,6 +208,7 @@ function inVividSpace(lab: Float32Array, vivid: number): Float32Array {
 }
 
 function lutFor(palette: RGB[], s: TextureSettings): Uint8Array {
+  if (s.labs && s.labs.length === palette.length) return mixLut(s.labs, s);
   const lab = inVividSpace(adjustedCube(s).lab, s.vivid);
   const k = palette.length;
   const plab = new Float32Array(k * 3);
@@ -211,6 +220,52 @@ function lutFor(palette: RGB[], s: TextureSettings): Uint8Array {
     for (let i = 0; i < k; i++) {
       const d = (L - plab[i * 3]) ** 2 + (A - plab[i * 3 + 1]) ** 2 + (B - plab[i * 3 + 2]) ** 2;
       if (d < bestD) { bestD = d; best = i; }
+    }
+    lut[c] = best;
+  }
+  return lut;
+}
+
+/** The cube's colours (after the adjustments) in CIELAB. */
+function cielabCube(s: TextureSettings): Float32Array {
+  const c = adjustedCube(s);
+  let lab = cielabCache.get(c);
+  if (!lab) {
+    lab = new Float32Array(CUBE_CELLS * 3);
+    for (let i = 0; i < CUBE_CELLS; i++) labOf(c.rgb[i * 3], c.rgb[i * 3 + 1], c.rgb[i * 3 + 2], lab, i * 3);
+    cielabCache.set(c, lab);
+  }
+  return lab;
+}
+const cielabCache = new WeakMap<object, Float32Array>();
+
+/**
+ * The nearest mix (CIEDE2000) of every cube cell: the three nearest in plain
+ * CIELAB distance first, then the closest of them by CIEDE2000, which is
+ * near enough the same as trying them all and far quicker.
+ */
+function mixLut(labs: [number, number, number][], s: TextureSettings): Uint8Array {
+  const lab = cielabCube(s);
+  const k = labs.length;
+  const lut = new Uint8Array(CUBE_CELLS);
+  const top = [0, 0, 0], topD = [0, 0, 0];
+  for (let c = 0; c < CUBE_CELLS; c++) {
+    const L = lab[c * 3], A = lab[c * 3 + 1], B = lab[c * 3 + 2];
+    topD[0] = topD[1] = topD[2] = Infinity;
+    for (let i = 0; i < k; i++) {
+      const p = labs[i];
+      const d = (L - p[0]) ** 2 + (A - p[1]) ** 2 + (B - p[2]) ** 2;
+      if (d < topD[2]) {
+        let j = 2;
+        while (j > 0 && d < topD[j - 1]) { topD[j] = topD[j - 1]; top[j] = top[j - 1]; j--; }
+        topD[j] = d; top[j] = i;
+      }
+    }
+    let best = top[0], bd = Infinity;
+    for (let j = 0; j < 3 && j < k; j++) {
+      const p = labs[top[j]];
+      const d = deltaE2000(L, A, B, p[0], p[1], p[2]);
+      if (d < bd) { bd = d; best = top[j]; }
     }
     lut[c] = best;
   }
@@ -576,7 +631,7 @@ function photoHistogram(layers: PhotoLayer[], faces: number[], P: Float32Array, 
  * stalk on a mostly brown model get a colour of their own instead of being
  * averaged into a muddy brown. 0 leaves the areas as they are.
  */
-function vividWeights(pts: Float32Array, wts: Float64Array, vivid: number) {
+function vividWeights(pts: Float32Array, wts: Float64Array, vivid: number, move = true) {
   const v = Math.min(Math.max(vivid, 0), 1);
   if (!(v > 0)) return;
   let total = 0;
@@ -586,7 +641,7 @@ function vividWeights(pts: Float32Array, wts: Float64Array, vivid: number) {
   for (let i = 0; i < wts.length; i++) {
     const chroma = Math.hypot(pts[i * 3 + 1], pts[i * 3 + 2]);
     wts[i] = (wts[i] / total) ** power * (1 + VIVID_CHROMA * v * chroma);
-    vividSpace(pts, i, v);
+    if (move) vividSpace(pts, i, v);
   }
 }
 
@@ -619,6 +674,50 @@ function brighten(pts: Float32Array, wts: Float64Array, centres: Float32Array, v
   }
 }
 
+/** The histogram colours are learned from: the flat texels' when `flatEnough`, and the others' too by vivid. */
+function learnFrom(hist: Float64Array, flat: Float64Array, vivid: number, flatEnough: boolean): Float64Array {
+  if (!flatEnough) return hist;
+  const v = Math.min(Math.max(vivid, 0), 1);
+  return v > 0 ? hist.map((all, c) => flat[c] + v * (all - flat[c])) : flat;
+}
+
+/** The model's surface colours, for choosing colours some other way than k-means (the mixes, mixing/palette.ts). */
+export interface SurfaceColours {
+  /** sRGB 0..1 of each colour (a cube cell, after the adjustments), 3 per colour */
+  rgb: Float32Array;
+  /** the share of the surface each covers */
+  area: Float64Array;
+  /** how much each counts when colours are chosen: flat texels first, small and colourful areas raised by vivid */
+  weight: Float64Array;
+}
+
+/**
+ * The colours of the model's surface as suggestPalette sees them, each with
+ * its area and the weight it is chosen by (the same flat texels and vivid
+ * weighting, without the vivid colour space: mixes are matched in CIELAB).
+ */
+export function surfaceColours(input: PaintInput, settings: Partial<TextureSettings> = {}, progress?: Progress): SurfaceColours {
+  const s = { ...DEFAULT_SETTINGS, ...settings };
+  const { hist, flat } = surfaceHistogram(input, s, progress);
+  let sumAll = 0, sumFlat = 0, flatCells = 0;
+  for (let c = 0; c < CUBE_CELLS; c++) { sumAll += hist[c]; sumFlat += flat[c]; if (flat[c] > 0) flatCells++; }
+  if (sumAll <= 0) throw new Error('Nothing on this model has a colour to paint from: give its materials a texture or a colour.');
+  const learn = learnFrom(hist, flat, s.vivid, sumFlat >= FLAT_SHARE * sumAll && flatCells >= 8);
+  const { rgb, lab } = adjustedCube(s);
+  const used: number[] = [];
+  for (let c = 0; c < CUBE_CELLS; c++) if (hist[c] > 0 || learn[c] > 0) used.push(c);
+  const out = new Float32Array(used.length * 3), area = new Float64Array(used.length), weight = new Float64Array(used.length);
+  const pts = new Float32Array(used.length * 3);
+  used.forEach((c, i) => {
+    out.set(rgb.subarray(c * 3, c * 3 + 3), i * 3);
+    pts.set(lab.subarray(c * 3, c * 3 + 3), i * 3);
+    area[i] = hist[c] / sumAll;
+    weight[i] = learn[c];
+  });
+  vividWeights(pts, weight, s.vivid, false);
+  return { rgb: out, area, weight };
+}
+
 /**
  * The colours that best stand for the model's textures over its surface:
  * k-means in Oklab over the texels the surface covers, each weighted by the
@@ -642,11 +741,7 @@ export function suggestPalette(input: PaintInput, settings: Partial<TextureSetti
   // learn from the flat texels when there are enough of them (a noisy texture has few, and then all count)
   // (with vivid, the texels that aren't flat count too, by vivid: a bright spot shaded into its
   // surroundings has few flat texels, and would otherwise go unseen)
-  let learn = hist;
-  if (sumFlat >= FLAT_SHARE * sumAll && flatCells >= colours) {
-    const v = Math.min(Math.max(s.vivid, 0), 1);
-    learn = v > 0 ? hist.map((all, c) => flat[c] + v * (all - flat[c])) : flat;
-  }
+  const learn = learnFrom(hist, flat, s.vivid, sumFlat >= FLAT_SHARE * sumAll && flatCells >= colours);
   const { rgb, lab } = adjustedCube(s);
   const used: number[] = [];
   for (let c = 0; c < CUBE_CELLS; c++) if (learn[c] > 0) used.push(c);
@@ -707,7 +802,7 @@ export function suggestPalette(input: PaintInput, settings: Partial<TextureSetti
 
 /** The palette the settings paint with: theirs, or the suggestion without the colours left out. */
 export function chosenPalette(s: TextureSettings, suggestion: Suggestion | null): RGB[] {
-  if (s.palette && s.palette.length) return s.palette.slice(0, MAX_COLOURS).map(parseHex);
+  if (s.palette && s.palette.length) return s.palette.slice(0, s.labs?.length ? MAX_SLOTS : MAX_COLOURS).map(parseHex);
   if (!suggestion) throw new Error('No colours to paint with');
   const drop = new Set(s.drop);
   const kept = suggestion.palette.filter((_, i) => !drop.has(i));

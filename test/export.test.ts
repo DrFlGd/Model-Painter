@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { manifold, fromManifold } from '../src/core/solid.ts';
 import { PaintModel } from '../src/core/paint-model.ts';
-import { groups3mf, layOut, mergeMeshes, objects3mf, painted3mf, parts3mf, stl } from '../src/core/export.ts';
+import { groups3mf, isMixPalette, layOut, mergeMeshes, mixing3mf, mixProjectSettings, mixSlots, objects3mf, painted3mf, parts3mf, stl } from '../src/core/export.ts';
+import { DEFAULT_SPOOLS } from '../src/core/mixing/recipes.ts';
+import { CORNERS, forEachLeaf } from '../src/core/paint-tree.ts';
 import { colourName, filamentName } from '../src/core/colour-name.ts';
 import { join } from '../src/core/zip-write.ts';
 import { unzip } from '../src/core/zip-read.ts';
@@ -184,4 +186,68 @@ test('pieces split by colour in one 3MF: an object of colour parts per piece', a
   assert.ok(xml.includes('pindex="1"') && xml.includes('pindex="2"'));
   const back = await import3mf(memorySource('cut.3mf', { 'cut.3mf': bytes }));
   assert.deepEqual([...new Set(back.paint!.faceMaterial)].sort(), [0, 1, 2]);
+});
+
+// ---------- colour mixing (P3C) ----------
+
+const MIX_PALETTE: RGB[] = [[0x7a, 0x7e, 0x82], [0, 0, 0], [0x70, 0xa8, 0x48], [0x7a, 0x7e, 0x82]];
+const MIX_NAMES = ['K40-W60', 'K100', 'C40-Y45-W15', 'K40-W60'];
+
+test('a mixing palette numbers its filaments: the spools 1 to 5, then each mix once', () => {
+  const { slots, mixes } = mixSlots(MIX_PALETTE, MIX_NAMES);
+  assert.deepEqual(slots, [6, 4, 7, 6]);
+  assert.deepEqual(mixes.map((m) => m.id), ['K40-W60', 'C40-Y45-W15']);
+  assert.ok(isMixPalette(MIX_PALETTE, MIX_NAMES));
+  assert.ok(!isMixPalette(PALETTE, []));
+  assert.throws(() => mixSlots(PALETTE, ['K40-W60', '', 'C100']), /Colour 2 \(#C81E1E\) is not a colour mix/);
+});
+
+test('the P3C project settings: five physical filaments, then the mixes, every array one per filament', () => {
+  const { mixes } = mixSlots(MIX_PALETTE, MIX_NAMES);
+  const s = mixProjectSettings(DEFAULT_SPOOLS, mixes, '0.16') as Record<string, unknown>;
+  // the keys of the P3C reference projects
+  assert.deepEqual(Object.keys(s), ['from', 'version', 'printer_model', 'printer_variant', 'printer_settings_id', 'print_settings_id', 'nozzle_diameter', 'layer_height',
+    'enable_mixed_color_sublayer', 'different_settings_to_system', 'filament_settings_id', 'filament_ids', 'filament_self_index', 'filament_diameter', 'filament_diameter_map',
+    'filament_extruder_variant', 'filament_colour', 'filament_is_mixed', 'filament_mixed_components', 'filament_mixed_sublayer_ratios', 'filament_mixed_gradient',
+    'filament_mixed_gradient_range', 'filament_mixed_gradient_per_part', 'filament_mixed_gradient_curve']);
+  assert.equal(s.print_settings_id, '0.16mm High Quality @BBL P3C');
+  assert.equal(s.layer_height, '0.16');
+  assert.equal(s.enable_mixed_color_sublayer, '1');
+  assert.equal(mixProjectSettings(DEFAULT_SPOOLS, mixes, '0.20').print_settings_id, '0.20mm Standard @BBL P3C');
+  for (const [k, v] of Object.entries(s)) if (k.startsWith('filament_')) assert.equal((v as string[]).length, 7, k);
+  assert.equal((s.different_settings_to_system as string[]).length, 9);
+  assert.deepEqual(s.filament_colour, ['#0090DA', '#E24585', '#FCE300', '#000000', '#FFFFFF', '#7A7E82', '#70A848']);
+  assert.deepEqual(s.filament_is_mixed, ['0', '0', '0', '0', '0', '1', '1']);
+  assert.deepEqual(s.filament_mixed_components, ['', '', '', '', '', '4,5', '1,3,5']);
+  assert.deepEqual(s.filament_mixed_sublayer_ratios, ['', '', '', '', '', '0.4000,0.6000', '0.4000,0.4500,0.1500']);
+  assert.deepEqual(s.filament_self_index, ['1', '2', '3', '4', '5', '6', '7']);
+});
+
+test('a mixing 3MF: Bambu Studio project, paint renumbered to the filaments with its splits kept, and read back', async () => {
+  const model = await paintedCube();
+  model.paintFaces([5, 6], 3); // colour 4 is the same mix as colour 1
+  const codes = model.paintCodes();
+  const bytes = join(await mixing3mf({ name: 'cube & co', mesh: model.mesh, codes, faceMaterial: model.faceMaterial, palette: MIX_PALETTE, names: MIX_NAMES, spools: DEFAULT_SPOOLS, layer: '0.20' }));
+  const files = await unzip(bytes);
+  assert.deepEqual([...files.keys()].sort(), ['3D/3dmodel.model', 'Metadata/model_settings.config', 'Metadata/project_settings.config', '[Content_Types].xml', '_rels/.rels']);
+  const xml = new TextDecoder().decode(files.get('3D/3dmodel.model'));
+  assert.ok(xml.includes('<metadata name="Application">BambuStudio-2.9.2.62</metadata>') && xml.includes('<metadata name="BambuStudio:3mfVersion">1</metadata>'));
+  assert.ok(xml.includes('<metadata name="Title">cube &amp; co</metadata>'));
+  // every triangle carries its paint, on the plate's middle
+  assert.equal((xml.match(/paint_color="/g) ?? []).length, model.count);
+  assert.match(xml, /<item objectid="1" transform="1 0 0 0 1 0 0 0 1 128 128 10" printable="1"\/>/);
+  const settings = JSON.parse(new TextDecoder().decode(files.get('Metadata/project_settings.config')));
+  assert.equal(settings.filament_colour.length, 7);
+  assert.equal(settings.layer_height, '0.20');
+  const cfg = new TextDecoder().decode(files.get('Metadata/model_settings.config'));
+  assert.ok(cfg.includes('<part id="1" subtype="normal_part">') && cfg.includes('<metadata key="plater_id" value="1"/>'));
+  // read back: the filaments are the project's, the paint each colour's filament
+  const back = await import3mf(memorySource('cube.3mf', { 'cube.3mf': bytes }));
+  assert.equal(back.paint!.palette.length, 7);
+  assert.deepEqual(back.paint!.palette[6], [0x70, 0xa8, 0x48]);
+  const again = new PaintModel(back.mesh);
+  again.restore(back.paint!.faceMaterial, back.paint!.codes);
+  const slot = [6, 4, 7, 6];
+  const leaves = (m: PaintModel, map = (c: number) => c) => Array.from({ length: m.count }, (_, f) => { const t = m.treeOf(f) ?? { v: CORNERS, material: m.faceMaterial[f] }; const l: string[] = []; forEachLeaf(t, (x) => l.push(`${x.v.join('/')}:${map(x.material)}`)); return l.join(' '); });
+  assert.deepEqual(leaves(again), leaves(model, (c) => slot[c] - 1));
 });

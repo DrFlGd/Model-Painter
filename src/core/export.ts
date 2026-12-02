@@ -14,13 +14,16 @@
 // project and puts its settings in place of the person's printer and
 // filaments (Print Factory found every part came in grey). Without them it
 // loads the paint, or, for a file with colours and no paint, asks which of
-// the person's filaments prints each colour.
+// the person's filaments prints each colour. The one exception is the
+// colour mixing 3MF (`mixing3mf`): its mixed filaments exist only in the
+// project settings, so it is written as a Bambu Studio project for the P3C.
 
 import type { IndexedMesh } from './mesh.ts';
-import { toHex, type RGB } from './colour.ts';
+import { parseHex, toHex, type RGB } from './colour.ts';
 import { filamentName } from './colour-name.ts';
 import { ZipWriter } from './zip-write.ts';
-import { codeShares, leafCode } from './paint-tree.ts';
+import { CodeWriter, codeShares, leafCode, remapCode } from './paint-tree.ts';
+import { MAX_MIXES, ROLES, parseRecipeId, sublayerRatios, type Role, type Spools } from './mixing/recipes.ts';
 
 const MODEL_OPEN = '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">\n';
 const BLOCK = 8192;
@@ -279,4 +282,167 @@ export function stl(mesh: IndexedMesh, header = 'Model Workshop'): Uint8Array {
     o += 2;
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// colour mixing: a Bambu Studio project for the P3C (mixing/)
+
+/** The Bambu Studio version the P3C reference projects were made for. */
+export const MIX_BAMBU_VERSION = '2.9.2.62';
+/** The P3C process profile for each layer height. */
+export const MIX_PROFILES = { '0.16': '0.16mm High Quality @BBL P3C', '0.20': '0.20mm Standard @BBL P3C' } as const;
+export type MixLayer = keyof typeof MIX_PROFILES;
+const MIX_FILAMENT = 'Bambu PLA Palette @BBL P3C 0.4 nozzle';
+const MIX_FILAMENT_ID = 'GFA20';
+/** the P3C plate's middle, where the model is put (Bambu Studio keeps a project's placement) */
+const MIX_PLATE_MIDDLE = 128;
+
+export interface MixedFilament { id: string; roles: Role[]; weights: number[]; hex: string }
+
+/** How a mixing palette goes into the project: each palette colour's filament number (1 to 5 a spool, 6 on a mix), and the mixes in order. */
+export interface MixSlots { slots: number[]; mixes: MixedFilament[] }
+
+/**
+ * Each palette colour's filament in the project, from its name (a recipe id,
+ * or a spool's "C100"): the five spools are filaments 1 to 5, the mixes
+ * follow in palette order, a mix named twice taking one filament. Throws for
+ * a colour that is neither.
+ */
+export function mixSlots(palette: RGB[], names: string[]): MixSlots {
+  const mixes: MixedFilament[] = [];
+  const slots = palette.map((c, i) => {
+    const r = parseRecipeId(names[i] ?? '');
+    if (!r) throw new Error(`Colour ${i + 1} (${toHex(c)}) is not a colour mix or a spool: paint it in a mix (or remove it) to save for colour mixing.`);
+    if (r.roles.length === 1) return ROLES.indexOf(r.roles[0]) + 1;
+    const id = names[i].trim();
+    let at = mixes.findIndex((m) => m.id === id);
+    if (at < 0) { at = mixes.length; mixes.push({ id, roles: r.roles, weights: r.weights, hex: toHex(c) }); }
+    return ROLES.length + 1 + at;
+  });
+  if (mixes.length > MAX_MIXES) throw new Error(`${mixes.length} mixes: a mixing project holds at most ${MAX_MIXES}.`);
+  return { slots, mixes };
+}
+
+/** True when every colour of a palette is a mix or a spool (it can be saved for colour mixing). */
+export const isMixPalette = (palette: RGB[], names: string[]) => palette.length > 0 && palette.every((_, i) => !!parseRecipeId(names[i] ?? ''));
+
+/**
+ * Bambu Studio's project settings for a P3C printing mixes: the five spools
+ * first, then a mixed filament per mix (its spools as filament numbers, its
+ * shares of each layer summing to 1, its display colour), mixed-colour
+ * sublayers on, the P3C printer and process for the layer height, and Bambu
+ * PLA Palette for every filament, as in the P3C reference projects.
+ */
+export function mixProjectSettings(spools: Spools, mixes: MixedFilament[], layer: MixLayer = '0.20'): Record<string, unknown> {
+  const n = ROLES.length + mixes.length;
+  const pad = (v: string[], fill: string) => [...v, ...new Array<string>(n - v.length).fill(fill)];
+  const physical = (fill: string) => new Array<string>(ROLES.length).fill(fill);
+  return {
+    from: 'project',
+    version: MIX_BAMBU_VERSION,
+    printer_model: 'Bambu Lab P3C',
+    printer_variant: '0.4',
+    printer_settings_id: 'Bambu Lab P3C 0.4 nozzle',
+    print_settings_id: MIX_PROFILES[layer],
+    nozzle_diameter: ['0.4'],
+    layer_height: layer,
+    enable_mixed_color_sublayer: '1',
+    // the process (changed from its profile: sublayers on), each filament, the printer
+    different_settings_to_system: ['enable_mixed_color_sublayer', ...new Array<string>(n + 1).fill('')],
+    filament_settings_id: new Array<string>(n).fill(MIX_FILAMENT),
+    filament_ids: new Array<string>(n).fill(MIX_FILAMENT_ID),
+    filament_self_index: Array.from({ length: n }, (_, i) => String(i + 1)),
+    filament_diameter: new Array<string>(n).fill('1.75'),
+    filament_diameter_map: new Array<string>(n).fill('0.4'),
+    filament_extruder_variant: new Array<string>(n).fill('Direct Drive Standard'),
+    filament_colour: [...ROLES.map((r) => toHex(parseHex(spools[r]))), ...mixes.map((m) => m.hex)],
+    filament_is_mixed: pad(physical('0'), '1'),
+    filament_mixed_components: [...physical(''), ...mixes.map((m) => m.roles.map((r) => ROLES.indexOf(r) + 1).join(','))],
+    filament_mixed_sublayer_ratios: [...physical(''), ...mixes.map((m) => sublayerRatios(m.weights).map((v) => v.toFixed(4)).join(','))],
+    filament_mixed_gradient: new Array<string>(n).fill('0'),
+    filament_mixed_gradient_range: new Array<string>(n).fill(''),
+    filament_mixed_gradient_per_part: new Array<string>(n).fill('0'),
+    filament_mixed_gradient_curve: new Array<string>(n).fill(''),
+  };
+}
+
+export interface MixingModel {
+  name: string;
+  /** at print size, in millimetres, Z up */
+  mesh: IndexedMesh;
+  /** every triangle's slicer code (state = colour + 1); '' or none for a triangle all one colour, which `faceMaterial` gives */
+  codes: ArrayLike<string | undefined>;
+  faceMaterial: ArrayLike<number>;
+  /** the paint's colours, each named for its mix or spool (`mixSlots`) */
+  palette: RGB[];
+  names: string[];
+  spools: Spools;
+  layer: MixLayer;
+  thumbnail?: Uint8Array | null;
+}
+
+/**
+ * A Bambu Studio project for printing the paint in colour mixes on a P3C:
+ * the model with every triangle's paint (its splits kept, each leaf's
+ * colour renumbered to its filament), the project settings above, and the
+ * object on plate 1, laid out as the P3C reference projects are. Bambu
+ * Studio reads it as a project, so its printer and filaments are these.
+ */
+export async function mixing3mf(m: MixingModel): Promise<Uint8Array[]> {
+  const { slots, mixes } = mixSlots(m.palette, m.names);
+  const settings = mixProjectSettings(m.spools, mixes, m.layer);
+  const name = m.name || 'model';
+  const slotOf = (colour: number) => slots[colour] ?? slots[0] ?? 1;
+  const state = (s: number) => slotOf(Math.max(0, s - 1));
+  const P = m.mesh.positions, T = m.mesh.triangles;
+  // standing on the plate, in its middle
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < P.length; i += 3) for (let d = 0; d < 3; d++) { if (P[i + d] < lo[d]) lo[d] = P[i + d]; if (P[i + d] > hi[d]) hi[d] = P[i + d]; }
+  const at = P.length ? [MIX_PLATE_MIDDLE - (lo[0] + hi[0]) / 2, MIX_PLATE_MIDDLE - (lo[1] + hi[1]) / 2, -lo[2]] : [0, 0, 0];
+  const zip = new ZipWriter();
+  await zip.add('[Content_Types].xml', ['<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+    + ' <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
+    + ' <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n'
+    + ' <Default Extension="png" ContentType="image/png"/>\n'
+    + ' <Default Extension="config" ContentType="application/octet-stream"/>\n</Types>\n']);
+  await zip.add('_rels/.rels', [rels(!!m.thumbnail)]);
+  async function* model() {
+    yield '<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">\n'
+      + ` <metadata name="Application">BambuStudio-${MIX_BAMBU_VERSION}</metadata>\n`
+      + ' <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
+      + ` <metadata name="Title">${escapeXml(name)}</metadata>\n`
+      + ' <metadata name="Generator">Model Workshop</metadata>\n'
+      + ' <resources>\n  <object id="1" type="model">\n   <mesh>\n    <vertices>\n';
+    yield* vertices(P);
+    yield '    </vertices>\n    <triangles>\n';
+    const w = new CodeWriter();
+    const whole = new Map<number, string>();
+    for (let s = 0; s < T.length; s += BLOCK * 3) {
+      let out = '';
+      const e = Math.min(T.length, s + BLOCK * 3);
+      for (let i = s; i < e; i += 3) {
+        const f = i / 3, code = m.codes[f];
+        let c: string;
+        if (code) c = remapCode(code, state, w);
+        else { const slot = slotOf(m.faceMaterial[f] ?? 0); c = whole.get(slot) ?? leafCode(slot); whole.set(slot, c); }
+        out += `     <triangle v1="${T[i]}" v2="${T[i + 1]}" v3="${T[i + 2]}" paint_color="${c}"/>\n`;
+      }
+      yield out;
+    }
+    yield '    </triangles>\n   </mesh>\n  </object>\n </resources>\n <build>\n'
+      + `  <item objectid="1" transform="1 0 0 0 1 0 0 0 1 ${num(at[0])} ${num(at[1])} ${num(at[2])}" printable="1"/>\n </build>\n</model>\n`;
+  }
+  await zip.add('3D/3dmodel.model', model());
+  await zip.add('Metadata/model_settings.config', ['<?xml version="1.0" encoding="UTF-8"?>\n<config>\n'
+    + '  <object id="1">\n'
+    + `    <metadata key="name" value="${escapeXml(name)}"/>\n`
+    + '    <metadata key="extruder" value="1"/>\n'
+    + '    <part id="1" subtype="normal_part">\n'
+    + `      <metadata key="name" value="${escapeXml(name)}"/>\n`
+    + '    </part>\n  </object>\n  <plate>\n    <metadata key="plater_id" value="1"/>\n    <model_instance>\n'
+    + '      <metadata key="object_id" value="1"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="1"/>\n'
+    + '    </model_instance>\n  </plate>\n</config>\n']);
+  await zip.add('Metadata/project_settings.config', [JSON.stringify(settings, null, 4) + '\n']);
+  if (m.thumbnail) await zip.add('Metadata/thumbnail.png', [m.thumbnail], true);
+  return zip.finish();
 }

@@ -18,6 +18,13 @@ Data
   filament-catalogue.json (1.75 mm filaments only) by
   scripts/refresh-filaments.mjs. LICENSE-SpoolmanDB.txt.
   https://github.com/Donkie/SpoolmanDB
+- Bambu Studio (Bambu Lab), AGPL-3.0: the colour mixing recipes, the 290
+  CMYKW mixes measured with Bambu PLA Palette (which spools, their shares
+  and the colour each prints), from
+  resources/filament_mixing/standard_color_recipes.json at v02.09.02.62, as
+  id, display colour and measured CIELAB in src/core/mixing/cmykw-290.ts;
+  and the layout of its mixed-filament project settings.
+  https://github.com/bambulab/BambuStudio
 
 Icons (icons/)
 

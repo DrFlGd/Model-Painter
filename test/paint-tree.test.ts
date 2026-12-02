@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { manifold, fromManifold, toManifold } from '../src/core/solid.ts';
 import {
-  CORNERS, areaShare, bakePaint, codeSplits, collapse, decodePaint, encodePaint, forEachLeaf, majority, splitNode,
+  CORNERS, areaShare, bakePaint, codeSplits, collapse, decodePaint, encodePaint, forEachLeaf, leafCode, majority, remapCode, splitNode, walkCode,
   type PaintNode,
 } from '../src/core/paint-tree.ts';
 import type { IndexedMesh } from '../src/core/mesh.ts';
@@ -174,4 +174,37 @@ test('walking a code gives the same leaves as decoding it, without a tree', asyn
   assert.equal(leafCode(1), '4');
   assert.equal(leafCode(3), '0C');
   assert.equal(leafCode(16), 'DC');
+});
+
+test('whole-triangle codes above filament 16, as Bambu Studio writes them', () => {
+  const want: Record<number, string> = { 1: '4', 2: '8', 3: '0C', 5: '2C', 16: 'DC', 17: 'EC', 18: '0FC', 32: 'EFC', 33: '0FFC', 37: '4FFC', 69: '6FFFFC' };
+  for (const [state, code] of Object.entries(want)) {
+    assert.equal(leafCode(Number(state)), code, `state ${state}`);
+    let got = -1;
+    walkCode(code, (_w, s) => { got = s; });
+    assert.equal(got, Number(state), `read back ${code}`);
+    assert.equal(decodePaint(code)!.material, Number(state));
+  }
+  // the P3C kit's generator: a digit, F per 15 more, then C
+  const kit = (slot: number) => (slot < 3 ? (4 * slot).toString(16).toUpperCase() : ((slot - 3) % 15).toString(16).toUpperCase() + 'F'.repeat(Math.floor((slot - 3) / 15)) + 'C');
+  for (let s = 1; s <= 69; s++) assert.equal(leafCode(s), kit(s), `slot ${s}`);
+});
+
+test('renumbering a code\'s leaves keeps its splits', () => {
+  const tree: PaintNode = { v: CORNERS, material: 1 };
+  splitNode(tree, 3);
+  splitNode(tree.children![1], 1, 2);
+  splitNode(tree.children![3], 2, 1);
+  tree.children![0].material = 2;
+  tree.children![1].children![0].material = 3;
+  tree.children![3].children![2].material = 0;
+  const code = encodePaint(tree);
+  const map = (s: number) => [40, 6, 17, 33][s];
+  const out = remapCode(code, map);
+  const back = decodePaint(out)!;
+  const want = decodePaint(code)!;
+  const leaves = (n: PaintNode) => { const l: [number[][], number][] = []; forEachLeaf(n, (x) => l.push([x.v, x.material])); return l; };
+  assert.deepEqual(leaves(back), leaves(want).map(([v, m]) => [v, map(m)]));
+  assert.equal(remapCode('', map), '');
+  assert.equal(remapCode(leafCode(2), (s) => s + 35), leafCode(37));
 });
