@@ -160,7 +160,8 @@ test('a photo turned about its camera still lands where it should', () => {
 });
 
 test('the suggested colours join the palette the model has', () => {
-  const j = joinPalettes([WHITE, [20, 20, 20]], [RED, [241, 239, 240], BLUE]);
+  // a near white, and a shaded white (darker, as a photo has it), are the white there already
+  const j = joinPalettes([WHITE, [20, 20, 20]], [RED, [241, 239, 240], [215, 215, 215], BLUE]);
   assert.deepEqual(j.palette, [WHITE, [20, 20, 20], RED, BLUE]);
   assert.equal(j.added, 2);
   const full = joinPalettes(Array.from({ length: 15 }, (_, i): RGB => [i * 16, 0, 0]), [[0, 200, 0], [0, 0, 250]]);
