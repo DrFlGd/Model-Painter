@@ -3,7 +3,8 @@
 // texture (or vertex colours) and saved as a painted 3MF, which is read back.
 // Then a model of overlapping parts made watertight on the Finish tab, cut
 // into pieces with joints on the Cut tab and each piece saved, and the hand
-// tools on a cube. Run with `npm run smoke` (it builds first); it needs
+// tools on a cube, the views, and the Save choices (baked paint, every piece
+// in one file). Run with `npm run smoke` (it builds first); it needs
 // Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -230,7 +231,7 @@ async function paintAndSave(name, colours = 4) {
   await download.saveAs(file);
   const xml = unzip(readFileSync(file)).get('3D/3dmodel.model').toString();
   const palette = /ModelPainter:Palette">([^<]*)</.exec(xml)?.[1] ?? '';
-  return { result, palette, painted: (xml.match(/paint_color="/g) ?? []).length, thumbnail: unzip(readFileSync(file)).has('Metadata/thumbnail.png') };
+  return { result, palette, xml, painted: (xml.match(/paint_color="/g) ?? []).length, thumbnail: unzip(readFileSync(file)).has('Metadata/thumbnail.png') };
 }
 
 for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']], ['Collada', ['cube.dae', 'quarters.png']], ['FBX', ['cube.fbx', 'quarters.png']]]) {
@@ -242,6 +243,8 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const colours = r.palette.split(';');
   check(colours.length === 4, `${label} painted in 4 colours: ${r.palette} (${r.result})`);
   check(r.painted > 0 && r.thumbnail, `${label} 3MF has paint on ${r.painted} triangles and a thumbnail`);
+  const bases = [...r.xml.matchAll(/<base name="([^"]+)" displaycolor="(#[0-9A-F]{8})"\/>/g)];
+  check(bases.length === 4 && bases.every((b) => b[1].length > 0) && /<triangle [^>]*pid="1" p1="\d+"/.test(r.xml), `${label} 3MF names its colours in a colour list: ${bases.map((b) => `${b[1]} ${b[2]}`).join(', ')}`);
 }
 {
   const info = await open(['cube.ply']);
@@ -363,6 +366,19 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await stls.saveAs(join(out, 'pieces-stl.zip'));
   const stlNames = [...unzip(readFileSync(join(out, 'pieces-stl.zip'))).keys()];
   check(stlNames.length === 2 && stlNames.every((n) => n.endsWith('.stl')), `and as STLs: ${stlNames.join(', ')}`);
+  // all in one file: each piece its own object, side by side
+  await page.check('#export-one');
+  const [one] = await Promise.all([page.waitForEvent('download'), page.click('#export-3mf')]);
+  check(one.suggestedFilename() === 'parts_pieces.3mf', `all in one file: ${one.suggestedFilename()}`);
+  await one.saveAs(join(out, 'parts_pieces.3mf'));
+  {
+    const xml = unzip(readFileSync(join(out, 'parts_pieces.3mf'))).get('3D/3dmodel.model').toString();
+    const items = [...xml.matchAll(/<item objectid="\d+" transform="([^"]+)"/g)].map((m) => m[1].split(' ').slice(9).map(Number));
+    check((xml.match(/<object /g) ?? []).length === 2 && items.length === 2 && Math.hypot(items[0][0] - items[1][0], items[0][1] - items[1][1]) > 5 && (xml.match(/paint_color="/g) ?? []).length > 0,
+      `the pieces are two painted objects set apart: ${JSON.stringify(items)}`);
+    check(/2 pieces in parts_pieces\.3mf, each its own object/.test(await page.textContent('#export-info')), `the save says so: ${await page.textContent('#export-info')}`);
+  }
+  await page.uncheck('#export-one');
   // dowels: the joint changed shows the pieces out of date until cut again
   await page.click('#cut-show button[data-show="model"]');
   await page.click('#cut-joint button[data-joint="dowels"]');
@@ -481,6 +497,81 @@ await drag('left', 30, 0);
 check(JSON.stringify(await paintState()) !== JSON.stringify(before), 'after Space is let go, a left drag paints again');
 await undo();
 await page.screenshot({ path: join(out, 'paint.png') });
+
+// the views: each looks at the model from its side, by button and by the keypad
+{
+  const looking = () => page.evaluate(() => { const st = window.modelPainter.stage; const d = st.camera.position.clone().sub(st.controls.target).normalize(); return [d.x, d.y, d.z].map((v) => Math.round(v * 100) / 100); });
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.02);
+  const want = { front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 0, 1] };
+  for (const [view, dir] of Object.entries(want)) {
+    await page.click(`#views button[data-view="${view}"]`);
+    await page.waitForTimeout(100);
+    const got = await looking();
+    check(near(got, dir), `${view} looks from ${JSON.stringify(dir)}: ${JSON.stringify(got)}`);
+  }
+  await page.keyboard.press('Numpad1');
+  await page.waitForTimeout(100);
+  check(near(await looking(), want.front), 'numpad 1 looks from the front');
+  await page.keyboard.press('Control+Numpad3');
+  await page.waitForTimeout(100);
+  check(near(await looking(), want.left), 'Ctrl + numpad 3 looks from the left');
+  await page.click('#views button[data-view="iso"]');
+}
+
+// number boxes: a typed value is held to the box's range and rounded
+await page.fill('#brush-num', '999');
+await page.dispatchEvent('#brush-num', 'change');
+const brushMax = await page.getAttribute('#brush-num', 'max');
+check((await page.inputValue('#brush-num')) === brushMax && (await page.inputValue('#brush')) === brushMax, `a brush of 999 mm is held to ${brushMax}: ${await page.inputValue('#brush-num')}`);
+await page.fill('#brush-num', '2.3456');
+await page.dispatchEvent('#brush-num', 'change');
+check((await page.inputValue('#brush-num')) === '2.35', `typed values are rounded to 0.01: ${await page.inputValue('#brush-num')}`);
+await page.fill('#brush-num', '');
+await page.focus('#brush-num');
+await page.keyboard.type('-3');
+check((await page.inputValue('#brush-num')) === '3', `no minus sign where it cannot go below zero: ${await page.inputValue('#brush-num')}`);
+await page.fill('#brush-num', '3');
+await page.dispatchEvent('#brush-num', 'change');
+
+// Remove colour, then undo: the palette and the paint come back together
+{
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await fillMode('part');
+  await page.keyboard.press('3');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  const palette0 = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '));
+  const faces0 = (await paintState()).faces;
+  await page.keyboard.press('2');
+  await page.click('#palette-remove');
+  await page.click('dialog[open] button.primary');
+  await page.waitForTimeout(200);
+  const removed = await page.evaluate(() => window.modelPainter.palette.length);
+  await undo();
+  const palette1 = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '));
+  check(removed === palette0.split(' ').length - 1 && palette1 === palette0 && (await paintState()).faces === faces0 && (await page.locator('#palette .swatch').count()) === removed + 1,
+    `undo after Remove brings the colour back with the paint: ${palette1} (${(await paintState()).faces})`);
+}
+
+// paint baked into triangles: a 3MF with no slicer paint, every triangle its colour from the colour list
+{
+  await page.click('#paint-tools button[data-tool="brush"]');
+  await page.keyboard.press('4');
+  await page.mouse.move(mid[0] - 20, mid[1]);
+  await page.mouse.down();
+  for (let i = 0; i < 6; i++) await page.mouse.move(mid[0] - 20 + i * 6, mid[1] + i);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  await page.uncheck('#export-keep');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#export-3mf')]);
+  await download.saveAs(join(out, 'baked.3mf'));
+  const xml = unzip(readFileSync(join(out, 'baked.3mf'))).get('3D/3dmodel.model').toString();
+  const tris = (xml.match(/<triangle /g) ?? []).length;
+  const colours = new Set([...xml.matchAll(/ p1="(\d+)"/g)].map((m) => m[1]));
+  check(tris > 12 && !xml.includes('paint_color') && colours.has('3') && colours.has('2'), `baked: ${tris} triangles, colours ${[...colours].join(', ')}, no slicer paint`);
+  check(/cut into .* triangles of its own colours/.test(await page.textContent('#export-info')), `the save says what baking did: ${await page.textContent('#export-info')}`);
+  await page.check('#export-keep');
+}
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

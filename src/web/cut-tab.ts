@@ -4,7 +4,7 @@
 // own joint and clearance. The pieces keep the paint, UVs and materials of
 // the model they were cut from (the cut faces and joints colour 1), show in
 // colours or in their paint, spread apart by a slider, and are saved each to
-// its own file, laid flat on a cut face to print.
+// its own file or all in one, side by side, laid flat on a cut face to print.
 
 import * as THREE from 'three';
 import type { Stage } from './stage.ts';
@@ -14,10 +14,10 @@ import { PiecesView, pieceColour } from './pieces-view.ts';
 import { PaintView } from './paint-view.ts';
 import { TexturedView, type MaterialLook } from './textured.ts';
 import { h, hex } from './prepare-image.ts';
-import { desktop, makeFolder, pickFolder, writeFile } from './desktop.ts';
+import { desktop, makeFolder, pickFolder, saveFile, writeFile } from './desktop.ts';
 import { CUT_DEFAULTS, JOINT_DEFAULTS, printPose, type CutSettings, type Joint, type JointKind } from '../core/cut.ts';
 import { PaintModel } from '../core/paint-model.ts';
-import { painted3mf, parts3mf, stl } from '../core/export.ts';
+import { groups3mf, layOut, mergeMeshes, objects3mf, parts3mf, stl, type PaintedObject, type PartGroup } from '../core/export.ts';
 import { splitByMaterial } from '../core/split-colours.ts';
 import { join, ZipWriter } from '../core/zip-write.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
@@ -37,6 +37,8 @@ export interface CutSource {
   target: THREE.Object3D;
   paint: { faceMaterial: Uint8Array; codes: Map<number, string> } | null;
   palette: RGB[];
+  /** the palette's names ('' for a colour named from itself) */
+  names: string[];
   looks: MaterialLook[];
   /** open surfaces are made this thick when the model is made solid to cut, mm */
   sheet: number;
@@ -554,73 +556,127 @@ export class CutTab {
 
   // ---------- saving ----------
   /**
-   * Saves every piece to its own file in a new folder `<name>_pieces` (a zip
-   * of it in a browser): a painted 3MF, a 3MF split by colour or an STL,
-   * laid flat to print unless that is turned off. Cuts again first when the
-   * pieces are out of date.
+   * Saves every piece, laid flat to print unless that is turned off: each to
+   * its own file in a new folder `<name>_pieces` (a zip of it in a browser),
+   * or all in one file, each piece its own object, side by side on the plate.
+   * A painted 3MF, a 3MF split by colour or an STL; `baked`: a painted 3MF's
+   * paint cut into triangles of its own. Cuts again first when the pieces are
+   * out of date.
    */
-  async save(format: PieceFormat, name: string, options: { thumbnail: boolean; depth: number }): Promise<string | null> {
+  async save(format: PieceFormat, name: string, options: { thumbnail: boolean; depth: number; baked?: boolean; oneFile?: boolean }): Promise<string | null> {
     if (this.stale() && !(await this.run())) return null;
     const r = this.result;
     const s = this.host.source();
     if (!r || !s) return null;
     const flat = $<HTMLInputElement>('export-flat').checked;
+    const palette = s.palette, names = s.names;
+    // each piece as it is saved: turned to print, with its paint
+    const pieces = r.out.pieces.map((p) => {
+      const mesh: IndexedMesh = { positions: flat ? printPose({ mesh: p.model.mesh, kind: p.kind, faces: p.faces, axis: p.axis }) : p.model.mesh.positions, triangles: p.model.mesh.triangles };
+      const paint = p.model.paint ? new PaintModel(mesh) : null;
+      paint?.restore(p.model.paint!.colour, p.model.paint!.codes);
+      return { name: p.name, mesh, paint };
+    });
+    const painted = (p: (typeof pieces)[number]): PaintedObject => {
+      if (p.paint && options.baked) { const b = p.paint.baked(); return { name: p.name, mesh: b.mesh, codes: [], faceMaterial: b.faceMaterial }; }
+      return { name: p.name, mesh: p.mesh, codes: p.paint ? p.paint.paintCodes() : [], faceMaterial: p.paint?.faceMaterial };
+    };
+    const split = async (p: (typeof pieces)[number], warnings: string[]) => {
+      const baked = p.paint ? p.paint.baked() : { mesh: p.mesh, faceMaterial: new Uint8Array(p.mesh.triangles.length / 3) };
+      const out = await splitByMaterial(baked.mesh, baked.faceMaterial, palette.length, { depth: options.depth });
+      warnings.push(...out.warnings.map((w) => `${p.name}: ${w}`));
+      return out.parts.map((q) => ({ name: `Colour ${q.material + 1}`, mesh: q.mesh, colour: q.material }));
+    };
+    const how = flat ? 'each laid flat on a cut face to print (dowels on end)' : 'each turned as it is in the model';
+    const warnings: string[] = [];
+    if (options.oneFile) {
+      // every piece its own object, side by side on the plate
+      const offsets = layOut(pieces.map((p) => p.mesh), 5);
+      const file = `${name}_pieces${format === 'split' ? ' by colour' : ''}.${format === 'stl' ? 'stl' : '3mf'}`;
+      let bytes: Uint8Array[];
+      this.host.progress(`Writing ${file}…`, 0.2);
+      await frame();
+      try {
+        if (format === 'stl') bytes = [stl(mergeMeshes(pieces.map((p, i) => ({ mesh: p.mesh, offset: offsets[i] }))), name)];
+        else {
+          const thumb = options.thumbnail ? await this.thumbnailOfAll(pieces, offsets, palette) : null;
+          if (format === '3mf') bytes = await objects3mf(`${name} pieces`, pieces.map((p, i) => ({ ...painted(p), offset: offsets[i] })), palette, { names, thumbnail: thumb });
+          else {
+            const groups: PartGroup[] = [];
+            for (const [i, p] of pieces.entries()) {
+              this.host.progress(`Splitting ${p.name.toLowerCase()} by colour…`, 0.2 + (0.7 * i) / pieces.length);
+              await frame();
+              groups.push({ name: p.name, parts: await split(p, warnings), offset: offsets[i] });
+            }
+            bytes = await groups3mf(`${name} pieces`, groups, palette, { names, thumbnail: thumb });
+          }
+        }
+      } finally {
+        this.host.progress(null);
+      }
+      let place: string | null = file;
+      if (desktop) place = await saveFile(file, join(bytes));
+      else download(file, bytes);
+      if (!place) return null;
+      this.host.status(`Saved ${place}.`);
+      return `${plural(pieces.length, 'piece')} in ${file}, each its own object, side by side 5 mm apart, ${how}.` + (warnings.length ? ` ${warnings.join('; ')}.` : '');
+    }
     const folder = `${name}_pieces`;
     let where: { folder: string } | null = null;
     if (desktop) {
-      const parent = await pickFolder(`Save the ${plural(r.out.pieces.length, 'piece')} in (a new folder ${folder} is made there)`);
+      const parent = await pickFolder(`Save the ${plural(pieces.length, 'piece')} in (a new folder ${folder} is made there)`);
       if (!parent) return null;
       where = { folder: await makeFolder(parent, folder) };
     }
     const zip = desktop ? null : new ZipWriter();
-    const palette = s.palette;
     const ext = format === 'stl' ? 'stl' : '3mf';
     const files: string[] = [];
-    let warnings: string[] = [];
     try {
-      for (const [i, p] of r.out.pieces.entries()) {
+      for (const [i, p] of pieces.entries()) {
         const file = `${name}_${p.name.toLowerCase().replace(/\s+/g, '')}${format === 'split' ? ' by colour' : ''}.${ext}`;
-        this.host.progress(`Writing ${file}…`, i / r.out.pieces.length);
+        this.host.progress(`Writing ${file}…`, i / pieces.length);
         await frame();
-        const mesh: IndexedMesh = { positions: flat ? printPose({ mesh: p.model.mesh, kind: p.kind, faces: p.faces, axis: p.axis }) : p.model.mesh.positions, triangles: p.model.mesh.triangles };
-        const paint = p.model.paint ? new PaintModel(mesh) : null;
-        paint?.restore(p.model.paint!.colour, p.model.paint!.codes);
         let bytes: Uint8Array[];
         const stem = `${name} ${p.name.toLowerCase()}`;
-        if (format === 'stl') bytes = [stl(mesh, stem)];
+        if (format === 'stl') bytes = [stl(p.mesh, stem)];
         else {
-          const thumb = options.thumbnail ? await this.thumbnailOf(mesh, paint, palette) : null;
-          if (format === '3mf') bytes = await painted3mf({ name: stem, mesh, codes: paint ? paint.paintCodes() : [], palette, thumbnail: thumb });
-          else {
-            const baked = paint ? paint.baked() : { mesh, faceMaterial: new Uint8Array(mesh.triangles.length / 3) };
-            const split = await splitByMaterial(baked.mesh, baked.faceMaterial, palette.length, { depth: options.depth });
-            warnings = warnings.concat(split.warnings.map((w) => `${p.name}: ${w}`));
-            bytes = await parts3mf(stem, split.parts.map((q) => ({ name: `Colour ${q.material + 1}`, mesh: q.mesh, colour: q.material })), palette, thumb);
-          }
+          const thumb = options.thumbnail ? await this.thumbnailOf(p.mesh, p.paint, palette) : null;
+          if (format === '3mf') bytes = await objects3mf(stem, [{ ...painted(p), name: stem }], palette, { names, thumbnail: thumb });
+          else bytes = await parts3mf(stem, await split(p, warnings), palette, thumb, names);
         }
         if (where) await writeFile(where.folder, file, join(bytes));
         else await zip!.add(`${folder}/${file}`, bytes, format !== 'stl'); // a 3MF is a zip already
         files.push(file);
       }
-      if (zip) {
-        const url = URL.createObjectURL(new Blob(zip.finish() as BlobPart[], { type: 'application/zip' }));
-        const a = h('a', { href: url, download: `${folder}.zip` });
-        document.body.append(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      }
+      if (zip) download(`${folder}.zip`, zip.finish(), 'application/zip');
     } finally {
       this.host.progress(null);
     }
     const place = where ? where.folder : `${folder}.zip`;
     this.host.status(`Saved ${plural(files.length, 'file')} in ${place}.`);
-    const how = flat ? 'each laid flat on a cut face to print (dowels on end)' : 'each where it is in the model';
-    return `${plural(files.length, 'file')} in ${place}, ${how}.` + (warnings.length ? ` ${warnings.join('; ')}.` : '');
+    return `${plural(files.length, 'file')} in ${place}, ${flat ? how : 'each where it is in the model'}.` + (warnings.length ? ` ${warnings.join('; ')}.` : '');
+  }
+
+  /** A picture of all the pieces side by side, as saved in one file. */
+  private async thumbnailOfAll(pieces: { mesh: IndexedMesh; paint: PaintModel | null }[], offsets: number[][], palette: RGB[]): Promise<Uint8Array | null> {
+    const mesh = mergeMeshes(pieces.map((p, i) => ({ mesh: p.mesh, offset: offsets[i] })));
+    let paint: PaintModel | null = null;
+    if (pieces.some((p) => p.paint)) {
+      const colour = new Uint8Array(mesh.triangles.length / 3);
+      const codes = new Map<number, string>();
+      let at = 0;
+      for (const p of pieces) {
+        if (p.paint) { colour.set(p.paint.faceMaterial, at); for (const [f, c] of p.paint.codes) codes.set(at + f, c); }
+        at += p.mesh.triangles.length / 3;
+      }
+      paint = new PaintModel(mesh);
+      paint.restore(colour, codes);
+    }
+    return this.thumbnailOf(mesh, paint, palette, 512);
   }
 
   /** A small picture of a piece as it is saved, for the slicer's file list. */
-  private async thumbnailOf(mesh: IndexedMesh, paint: PaintModel | null, palette: RGB[]): Promise<Uint8Array | null> {
+  private async thumbnailOf(mesh: IndexedMesh, paint: PaintModel | null, palette: RGB[], size = 256): Promise<Uint8Array | null> {
     let object: THREE.Object3D, dispose: () => void;
     if (paint) {
       const v = new PaintView(mesh, palette);
@@ -633,8 +689,18 @@ export class CutTab {
       const m = new THREE.MeshStandardMaterial({ color: hex(palette[0] ?? [236, 236, 232]), flatShading: true, roughness: 0.75 });
       object = new THREE.Mesh(g, m); dispose = () => { g.dispose(); m.dispose(); };
     }
-    try { return await this.host.stage.thumbnail(256, object); } finally { dispose(); }
+    try { return await this.host.stage.thumbnail(size, object); } finally { dispose(); }
   }
+}
+
+/** Hands the browser a file to save. */
+function download(name: string, parts: Uint8Array[], type?: string) {
+  const url = URL.createObjectURL(new Blob(parts as BlobPart[], type ? { type } : undefined));
+  const a = h('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /** The coloured part of a slider's track. */

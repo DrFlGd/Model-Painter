@@ -7,7 +7,7 @@
 // each piece. The same page runs in a browser and in the desktop app.
 
 import * as THREE from 'three';
-import { Stage } from './stage.ts';
+import { Stage, VIEWS, type ViewName } from './stage.ts';
 import { PaintView } from './paint-view.ts';
 import { Picker } from './pick.ts';
 import { TexturedView, type MaterialLook } from './textured.ts';
@@ -25,13 +25,14 @@ import { baseName, isPicture, PICTURE_EXTENSIONS, stem, type FileSource, type Im
 import { DEFAULT_SETTINGS, MANY_LEAVES, type ColourSource, type PaintInput, type PaintResult, type Picture, type TextureSettings } from '../core/texpaint.ts';
 import { MAX_COLOURS } from '../core/paint-model.ts';
 import { painted3mf, parts3mf, stl } from '../core/export.ts';
+import { filamentName } from '../core/colour-name.ts';
 import { join } from '../core/zip-write.ts';
 import { splitByMaterial } from '../core/split-colours.ts';
 import { insidePolygon, type FillMode, type FillRule } from '../core/paint-fill.ts';
 import { FINISH_DEFAULTS, type FinishSettings } from '../core/finish.ts';
 import { openEdges } from '../core/mesh.ts';
 import type { StampView } from '../core/paint-model.ts';
-import type { RGB } from '../core/colour.ts';
+import { oklab, type RGB } from '../core/colour.ts';
 import { parseSvg } from '../vendor/svg.ts';
 import { bounds as contourBounds, type Contour } from '../vendor/contour.ts';
 import { downscale, type Raster } from '../vendor/trace.ts';
@@ -104,6 +105,10 @@ let loaded: Loaded | null = null;
 let paint: PaintView | null = null;
 let picker: Picker | null = null;
 let palette: RGB[] = DEFAULT_PALETTE.slice(0, 4);
+/** each colour's name ('' for one named from its colour), beside the palette */
+let names: string[] = [];
+/** colour i's name, as shown and written into a 3MF */
+const nameOf = (i: number) => filamentName(palette[i] ?? [128, 128, 128], names[i]);
 let active = 1;
 let look: 'original' | 'painted' = 'original';
 let tab = 'model';
@@ -196,11 +201,13 @@ async function openSource(src: FileSource) {
     while (colours.length <= most && colours.length < MAX_COLOURS) colours.push(SPARE[colours.length]);
     if (!colours.length) colours = DEFAULT_PALETTE.slice(0, 4);
     palette = colours;
+    names = colours.map((_, i) => model.paint!.names?.[i] ?? '');
     ensurePaint();
     paint!.restore(model.paint.faceMaterial, model.paint.codes);
     setLook('painted');
   } else {
     palette = DEFAULT_PALETTE.slice(0, 4);
+    names = [];
     setLook('original');
   }
   active = Math.min(palette.length - 1, 1);
@@ -324,6 +331,14 @@ $('turn-z').onclick = () => turn('z');
 $('turn-reset').onclick = () => { if (loaded) { loaded.turn = IDENTITY.slice(); applyTransform(); stage.frame(new THREE.Box3().setFromObject(stage.content), true); } };
 
 $('view-fit').onclick = () => stage.frame(cut.frameBox() ?? new THREE.Box3().setFromObject(stage.content), true);
+
+/** Looks at the model (or the pieces, while they show) from a side, all of it in view. */
+function lookFrom(view: ViewName) {
+  stage.frame(cut.frameBox() ?? new THREE.Box3().setFromObject(stage.content), VIEWS[view]);
+}
+for (const b of $('views').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => lookFrom(b.dataset.view as ViewName);
+/** The numeric keypad's views, as Blender has them: 1 front, 3 right, 7 top (with Ctrl the opposite side), 0 the slanted view. */
+const NUMPAD_VIEWS: Record<string, [ViewName, ViewName]> = { Numpad1: ['front', 'back'], Numpad3: ['right', 'left'], Numpad7: ['top', 'top'], Numpad0: ['iso', 'iso'] };
 
 // ---------- opening files ----------
 async function chooseModel(models: GivenFile[]): Promise<GivenFile | null> {
@@ -534,9 +549,11 @@ async function paintFromTextures() {
     progress('Showing the paint…', 0.98);
     await frame();
     palette = r.palette.slice(0, MAX_COLOURS);
+    names = [];
     ensurePaint();
-    paint!.setPalette(palette);
+    // the paint before and its colours come back together on undo
     paint!.restore(r.faceMaterial, r.codes, true);
+    paint!.usePalette(palette, names, true);
     lastPaint = r;
     active = Math.min(active, palette.length - 1);
     setLook('painted');
@@ -563,7 +580,7 @@ $('paint-textures').onclick = () => void paintFromTextures();
 // the worker), its paint, UVs and materials carried over (finish-map.ts).
 // Both are kept, each with its own paint, colours, view and size; the one
 // shown is the one painted and saved. Making it again always starts from the original.
-interface Slot { loaded: Loaded; paint: PaintView | null; picker: Picker | null; look: 'original' | 'painted'; palette: RGB[] }
+interface Slot { loaded: Loaded; paint: PaintView | null; picker: Picker | null; look: 'original' | 'painted'; palette: RGB[]; names: string[] }
 let shown: 'original' | 'finished' = 'original';
 /** the model not shown just now */
 let other: Slot | null = null;
@@ -592,16 +609,17 @@ function show(which: 'original' | 'finished') {
 }
 function swap(which: 'original' | 'finished') {
   if (!loaded || !other) return;
-  const now: Slot = { loaded, paint, picker, look, palette };
+  const now: Slot = { loaded, paint, picker, look, palette, names };
   stage.content.remove(loaded.textured.object);
   if (paint) stage.content.remove(paint.object);
   const s = other;
   other = now;
   loaded = s.loaded; paint = s.paint; picker = s.picker;
   palette = s.palette;
+  names = s.names;
   active = Math.min(active, palette.length - 1);
   stage.content.add(loaded.textured.object);
-  if (paint) { stage.content.add(paint.object); paint.setPalette(palette); }
+  if (paint) { stage.content.add(paint.object); paint.setPalette(palette, names); }
   loaded.textured.setLooks(looks(loaded));
   shown = which;
   faceMapCache = null;
@@ -736,12 +754,12 @@ async function runFinish() {
     fl.textured = new TexturedView(model, looks(fl));
     let fp: PaintView | null = null, fpick: Picker | null = null;
     if (m.paint) {
-      fp = new PaintView(model.mesh, palette);
+      fp = new PaintView(model.mesh, palette, names);
       fp.restore(m.paint.colour, m.paint.codes);
       fp.onChange = onPaintChange;
       fpick = new Picker(stage.renderer, fp);
     }
-    other = { loaded: fl, paint: fp, picker: fpick, look: fp ? look : 'original', palette: palette.slice() };
+    other = { loaded: fl, paint: fp, picker: fpick, look: fp ? look : 'original', palette: palette.slice(), names: names.slice() };
     const { model: _model, ...rest } = out;
     finishInfo = { request, from, out: rest, triangles: model.mesh.triangles.length / 3, before: l.model.mesh.triangles.length / 3 };
     show('finished');
@@ -765,7 +783,7 @@ function cutSource(): CutSource | null {
     key: `${loaded.id}:${loaded.version}`, edits: paintEdits, watertight: shown === 'finished',
     model: loaded.model, target: loaded.textured.object,
     paint: paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null,
-    palette, looks: looks(loaded), sheet: finishSettings().sheet,
+    palette, names: palette.map((_, i) => names[i] ?? ''), looks: looks(loaded), sheet: finishSettings().sheet,
   };
 }
 const cut = new CutTab({ stage, jobs, source: cutSource, status, progress, changed: () => updateButtons() });
@@ -773,7 +791,7 @@ const cut = new CutTab({ stage, jobs, source: cutSource, status, progress, chang
 // ---------- the paint ----------
 function ensurePaint() {
   if (paint || !loaded) return;
-  paint = new PaintView(loaded.model.mesh, palette);
+  paint = new PaintView(loaded.model.mesh, palette, names);
   paint.object.visible = look === 'painted';
   paint.onChange = onPaintChange;
   stage.content.add(paint.object);
@@ -818,9 +836,19 @@ function updatePaintInfo() {
     + (leaves > MANY_LEAVES ? ' That is a lot of paint for a slicer to read.' : '');
   const areas = paint.colourAreas(palette.length);
   const total = areas.reduce((a, b) => a + b, 0) || 1;
-  list.replaceChildren(...palette.map((c, i) => h('li', null,
-    h('i', { style: { background: hex(c) } }), h('b', null, `Filament ${i + 1}`), h('span', null, hex(c).toUpperCase()),
-    h('span', { class: 'share' }, `${((areas[i] / total) * 100).toFixed(areas[i] / total < 0.01 ? 2 : 1)} %`))));
+  list.replaceChildren(...palette.map((c, i) => {
+    // the name written into the 3MF: typed here, or the colour in words
+    const name = h('input', { type: 'text', class: 'filament-name', value: names[i] ?? '', placeholder: filamentName(c), 'aria-label': `Name of filament ${i + 1}`, title: 'The name written into the 3MF for this filament; empty: its colour in words', maxlength: '40' });
+    name.addEventListener('change', () => {
+      while (names.length < palette.length) names.push('');
+      names[i] = name.value.trim();
+      paint?.setPalette(palette, names);
+      renderPalette();
+    });
+    return h('li', null,
+      h('i', { style: { background: hex(c) } }), h('b', null, `Filament ${i + 1}`), h('span', null, hex(c).toUpperCase()),
+      h('span', { class: 'share' }, `${((areas[i] / total) * 100).toFixed(areas[i] / total < 0.01 ? 2 : 1)} %`), name);
+  }));
 }
 
 function updateHistory() {
@@ -838,7 +866,7 @@ function updateButtons() {
   if (!pieces && exportWhat === 'pieces') setExportWhat('model');
   const what = $<HTMLButtonElement>('export-what-pieces');
   what.disabled = !pieces;
-  what.title = pieces ? 'Every piece of the cut model in its own file, in a new folder' : 'Cut it first (Cut tab)';
+  what.title = pieces ? 'Every piece of the cut model: each in its own file in a new folder, or all in one file' : 'Cut it first (Cut tab)';
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateHistory();
 }
@@ -855,7 +883,7 @@ function renderPalette() {
       h('span', { 'aria-hidden': 'true' }, '\u25be'));
     const show = () => {
       colour.style.background = hex(palette[i]);
-      pick.title = `Paint with colour ${i + 1} (${hex(palette[i]).toUpperCase()}), filament ${i + 1}`;
+      pick.title = `Paint with colour ${i + 1}, ${nameOf(i)} (${hex(palette[i]).toUpperCase()}), filament ${i + 1}${i < 9 ? `: key ${i + 1}` : i === 9 ? ': key 0' : `: Shift + ${i - 9}`}`;
     };
     show();
     pick.addEventListener('click', () => { if (active !== i) { active = i; renderPalette(); updateHover(); } });
@@ -866,7 +894,7 @@ function renderPalette() {
     input.addEventListener('input', () => {
       palette[i] = parseColour(input.value);
       show();
-      paint?.setPalette(palette);
+      paint?.setPalette(palette, names);
       stage.render();
       updatePaintInfo();
       if (tab === 'paint') updateHover();
@@ -882,8 +910,9 @@ $('palette-add').onclick = () => {
   if (palette.length >= MAX_COLOURS) return;
   const used = new Set(palette.map(hex));
   palette.push(SPARE.find((c) => !used.has(hex(c))) ?? [128, 128, 128]);
+  while (names.length < palette.length) names.push('');
   active = palette.length - 1;
-  paint?.setPalette(palette);
+  paint?.setPalette(palette, names);
   renderPalette();
   updatePaintInfo();
 };
@@ -891,8 +920,8 @@ $('palette-add').onclick = () => {
 $('palette-remove').onclick = () => {
   if (palette.length <= 1) return;
   const gone = active;
-  const select = h('select', null, ...palette.map((c, i) => (i === gone ? null : h('option', { value: String(i) }, `Colour ${i + 1} (${hex(c).toUpperCase()})`))));
-  const d = dialog(`Remove colour ${gone + 1}`, false, () => {});
+  const select = h('select', null, ...palette.map((c, i) => (i === gone ? null : h('option', { value: String(i) }, `Colour ${i + 1}, ${nameOf(i)} (${hex(c).toUpperCase()})`))));
+  const d = dialog(`Remove colour ${gone + 1}, ${nameOf(gone)}`, false, () => {});
   d.body.append(h('p', null, `What is painted in colour ${gone + 1} is painted in:`), select);
   d.footer.append(
     h('button', { type: 'button', onclick: () => d.close() }, 'Cancel'),
@@ -902,10 +931,12 @@ $('palette-remove').onclick = () => {
         const map = palette.map((_, i) => (i === gone ? into : i));
         // close up the palette: the colours after the one removed move down one
         for (let i = 0; i < map.length; i++) if (map[i] > gone) map[i]--;
-        if (paint) { paint.snapshot(); paint.remap(map); }
-        palette.splice(gone, 1);
+        const colours = palette.filter((_, i) => i !== gone), left = palette.map((_, i) => names[i] ?? '').filter((_, i) => i !== gone);
+        // the paint and the palette change in one step, so undo brings both back
+        if (paint) { paint.snapshot(); paint.remap(map); paint.usePalette(colours, left, true); }
+        palette = colours;
+        names = left;
         active = Math.min(map[gone], palette.length - 1);
-        paint?.setPalette(palette);
         renderPalette();
         updatePaintInfo();
         d.close();
@@ -993,17 +1024,66 @@ function setTool(t: Tool) {
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button')) b.onclick = () => setTool(b.dataset.tool as Tool);
 
-/** A slider and its number box kept together. */
+/** The coloured part of a slider's track. */
 function fillSlider(r: HTMLInputElement) {
   const min = Number(r.min), max = Number(r.max);
   r.style.setProperty('--fill', `${((Number(r.value) - min) / (max - min || 1)) * 100}%`);
 }
+
+// ---------- number boxes (from Gus Gus Goose) ----------
+// A typed or pasted value is held to the box's min and max and rounded to
+// 0.01 (counts to whole numbers) when it is entered, before anything reads
+// it; no minus sign goes in where the box cannot go below zero; PageUp and
+// PageDown move ten steps.
+const COUNT_BOXES = new Set(['tex-count-num']);
+/** A value to two places, without float dust (2.1300000001 → "2.13"). */
+const fine = (v: number) => String(Number((Math.round(v * 100) / 100).toFixed(2)));
+const within = (el: HTMLInputElement, v: number) => {
+  if (el.min !== '') v = Math.max(Number(el.min), v);
+  if (el.max !== '') v = Math.min(Number(el.max), v);
+  return v;
+};
+/** PageUp and PageDown on a slider or a box: ten steps up or down. */
+function pageKeys(el: HTMLInputElement) {
+  el.addEventListener('keydown', (e) => {
+    const dir = e.key === 'PageUp' ? 1 : e.key === 'PageDown' ? -1 : 0;
+    if (!dir || el.disabled) return;
+    e.preventDefault();
+    const step = Number(el.step) || 1;
+    el.value = fine(within(el, (Number(el.value) || 0) + dir * 10 * step));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+function setupNumberBoxes() {
+  for (const box of document.querySelectorAll<HTMLInputElement>('input[type="number"]')) {
+    const count = COUNT_BOXES.has(box.id);
+    box.addEventListener('keydown', (e) => { if (e.key === '-' && box.min !== '' && Number(box.min) >= 0) e.preventDefault(); });
+    pageKeys(box);
+    // in the capture phase, so it runs before the box's other change handlers and they read the clamped value
+    box.addEventListener('change', () => {
+      if (box.value === '' || !Number.isFinite(Number(box.value))) {
+        // text the box can't read (a lone minus): back to its floor
+        if (box.validity.badInput && box.min !== '') box.value = box.min;
+        return;
+      }
+      const v = within(box, Number(box.value));
+      box.value = count ? String(Math.round(v)) : fine(v);
+    }, { capture: true });
+  }
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[type="range"]')) pageKeys(r);
+}
+setupNumberBoxes();
+
+/** A slider and its number box kept together: typing moves the slider, and the box takes the slider's value. */
 function pair(slider: string, box: string, onChange?: () => void) {
   const r = $<HTMLInputElement>(slider), n = $<HTMLInputElement>(box);
   n.value = r.value;
   fillSlider(r);
   r.addEventListener('input', () => { n.value = r.value; fillSlider(r); onChange?.(); });
-  n.addEventListener('input', () => { if (n.value !== '' && Number.isFinite(Number(n.value))) { r.value = n.value; fillSlider(r); onChange?.(); } });
+  const typed = () => { if (n.value !== '' && Number.isFinite(Number(n.value))) { r.value = String(within(r, Number(n.value))); fillSlider(r); onChange?.(); } };
+  n.addEventListener('input', typed);
+  n.addEventListener('change', typed);
 }
 pair('brush', 'brush-num', () => updateHover());
 pair('bucket-angle', 'bucket-angle-num');
@@ -1034,7 +1114,7 @@ pair('stamp-angle', 'stamp-angle-num', () => drawOverlay());
 pair('tex-count', 'tex-count-num');
 for (const id of ['text-value', 'text-font']) $(id).addEventListener('input', () => drawOverlay());
 
-const brushRadius = () => Math.max(0.05, Number($<HTMLInputElement>('brush-num').value) || num('brush'));
+const brushRadius = () => Math.max(0.1, Number($<HTMLInputElement>('brush-num').value) || num('brush'));
 const local = (e: { clientX: number; clientY: number }): [number, number] => { const r = view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 
 let hover: [number, number] | null = null;
@@ -1139,14 +1219,26 @@ stage.controls.addEventListener('end', () => { orbiting = false; });
 new ResizeObserver(() => { faceMapCache = null; drawOverlay(); }).observe($('stage'));
 
 $('fill-all').onclick = () => { ensurePaint(); if (paint) { paint.snapshot(); paint.fillAll(active); updatePaintInfo(); status(`Everything is colour ${active + 1} now.`); } };
-$('undo').onclick = () => { if (paint?.undo()) updatePaintInfo(); else status('Nothing to undo.'); };
-$('redo').onclick = () => { if (paint?.redo()) updatePaintInfo(); else status('Nothing to redo.'); };
+/** After undo or redo: the palette as the paint has it (a step that changed the colours puts the old ones back). */
+function takePalette() {
+  if (!paint) return;
+  const p = paint.palette;
+  if (JSON.stringify(p.colours) === JSON.stringify(palette) && JSON.stringify(p.names) === JSON.stringify(palette.map((_, i) => names[i] ?? ''))) return;
+  palette = p.colours.map((c) => [c[0], c[1], c[2]] as RGB);
+  names = p.names.slice();
+  active = Math.min(active, palette.length - 1);
+  renderPalette();
+}
+$('undo').onclick = () => { if (paint?.undo()) { takePalette(); updatePaintInfo(); } else status('Nothing to undo.'); };
+$('redo').onclick = () => { if (paint?.redo()) { takePalette(); updatePaintInfo(); } else status('Nothing to redo.'); };
 
 window.addEventListener('keydown', (e) => {
   if (typing(e.target) || document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').click(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); $('redo').click(); return; }
+  const side = NUMPAD_VIEWS[e.code];
+  if (side && !e.altKey && !e.shiftKey) { e.preventDefault(); lookFrom(side[mod ? 1 : 0]); return; }
   if (mod) return;
   if (e.key === 'f' || e.key === 'F') { $('view-fit').click(); return; }
   if (e.key === 'h' || e.key === 'H') { setMoveOn(!moveOn); return; }
@@ -1165,18 +1257,35 @@ window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') clearCorners();
     if (e.key === 'Enter') applyCorners();
   }
-  if (e.key >= '1' && e.key <= '9' && Number(e.key) <= palette.length) { active = Number(e.key) - 1; renderPalette(); updateHover(); }
+  const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1] ?? (/^\d$/.test(e.key) ? e.key : undefined);
+  if (digit !== undefined) {
+    const d = Number(digit);
+    const colour = e.shiftKey ? (d >= 1 && d <= 6 ? 10 + d : 0) : d === 0 ? 10 : d;
+    if (colour >= 1 && colour <= palette.length) { e.preventDefault(); active = colour - 1; renderPalette(); updateHover(); }
+  }
 });
 
 // ---------- stamps: corners, text and pictures, painted as the camera sees them ----------
 const overlay = $<HTMLCanvasElement>('overlay');
 let corners: [number, number][] = [];
 let faceMapCache: { ids: Int32Array; w: number; h: number } | null = null;
+/** Stamps are drawn at the screen's own pixels (two to a CSS pixel on a HiDPI screen), as fine as the view shows them. */
+const stampScale = () => stage.renderer.getPixelRatio();
+const stampSize = () => { const k = stampScale(); return { k, w: Math.max(1, Math.round(stage.width * k)), h: Math.max(1, Math.round(stage.height * k)) }; };
 function faceMap() {
   if (!picker) return null;
-  const w = stage.width, h = stage.height;
+  const { w, h } = stampSize();
   if (!faceMapCache || faceMapCache.w !== w || faceMapCache.h !== h) faceMapCache = { ids: picker.map(stage.camera, w, h), w, h };
   return faceMapCache;
+}
+/** A canvas the size of the stamp's pixels, drawn on in CSS pixels. */
+function stampCanvas() {
+  const { k, w, h } = stampSize();
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  return { ctx, w, h };
 }
 const faceAt = (x: number, y: number) => picker?.faceAt(stage.camera, x, y, stage.width, stage.height) ?? -1;
 function centroidPoint(f: number): THREE.Vector3 | null {
@@ -1189,7 +1298,7 @@ function centroidPoint(f: number): THREE.Vector3 | null {
  * Paints a screen stamp (a palette index per pixel, −1 for none) onto the
  * triangles that show under it, splitting them where its colours change.
  */
-function paintStamp(labels: Int16Array, what: string) {
+function paintStamp(labels: Int16Array, what: string, colours?: RGB[]) {
   const map = faceMap();
   if (!map || !paint) return;
   const { ids, w, h } = map;
@@ -1216,18 +1325,26 @@ function paintStamp(labels: Int16Array, what: string) {
   paint.snapshot();
   const t0 = performance.now();
   const n = paint.paintLabels({ labels, width: w, height: h }, stampView, candidates);
+  if (n && colours) {
+    // the stamp's new colours join the palette in its step: undo takes them off again
+    while (names.length < colours.length) names.push('');
+    palette = colours;
+    paint.usePalette(palette, names, true);
+    renderPalette();
+  }
   updatePaintInfo();
   const ms = performance.now() - t0;
   status(n ? `${what}: ${plural(n, 'triangle')} painted (${ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`}).` : `${what}: nothing under it. Point at the model, or zoom in.`);
 }
 
+/** The active colour wherever `inMask` (in CSS pixels) holds, at the stamp's pixels. */
 function maskLabels(inMask: (x: number, y: number) => boolean): Int16Array {
-  const w = stage.width, h = stage.height, labels = new Int16Array(w * h).fill(-1);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (inMask(x, y)) labels[y * w + x] = active;
+  const { k, w, h } = stampSize(), labels = new Int16Array(w * h).fill(-1);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (inMask((x + 0.5) / k, (y + 0.5) / k)) labels[y * w + x] = active;
   return labels;
 }
 function canvasLabels(ctx: CanvasRenderingContext2D, labels: Int16Array, colour: number) {
-  const w = stage.width, h = stage.height;
+  const w = ctx.canvas.width, h = ctx.canvas.height;
   const data = ctx.getImageData(0, 0, w, h).data;
   for (let i = 0; i < w * h; i++) if (data[i * 4 + 3] > 127) labels[i] = colour;
 }
@@ -1238,12 +1355,27 @@ const textOptions = () => ({
   angle: Number($<HTMLInputElement>('text-angle-num').value) || 0,
   font: $<HTMLSelectElement>('text-font').value,
 });
-function placeText(ctx: CanvasRenderingContext2D, x: number, y: number, fontPx: number, mode: 'fill' | 'stroke') {
+/** How tall a font's capitals are, as a share of its size (a font's size is its em, which is more than its capitals). */
+const capShares = new Map<string, number>();
+function capShare(font: string): number {
+  let k = capShares.get(font);
+  if (k === undefined) {
+    const g = document.createElement('canvas').getContext('2d')!;
+    g.font = font.replace('1px', '100px');
+    const m = g.measureText('H');
+    const up = m.actualBoundingBoxAscent;
+    k = up > 20 && up < 100 ? up / 100 : 0.72;
+    capShares.set(font, k);
+  }
+  return k;
+}
+/** The text at (x, y), its capitals `capPx` tall. */
+function placeText(ctx: CanvasRenderingContext2D, x: number, y: number, capPx: number, mode: 'fill' | 'stroke') {
   const o = textOptions();
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(THREE.MathUtils.degToRad(-o.angle));
-  ctx.font = o.font.replace('1px', `${fontPx.toFixed(1)}px`);
+  ctx.font = o.font.replace('1px', `${(capPx / capShare(o.font)).toFixed(1)}px`);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (mode === 'fill') { ctx.fillStyle = '#fff'; ctx.fillText(o.text, 0, 0); }
@@ -1255,10 +1387,7 @@ function stampText(x: number, y: number) {
   if (!o.text.trim()) { status('Type some text first.'); return; }
   const f = faceAt(x, y);
   if (f < 0) { status('Point at the model to stamp the text on it.'); return; }
-  const w = stage.width, h = stage.height;
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  const { ctx, w, h } = stampCanvas();
   placeText(ctx, x, y, o.size * pixelsPerMm(centroidPoint(f)), 'fill');
   const labels = new Int16Array(w * h).fill(-1);
   canvasLabels(ctx, labels, active);
@@ -1267,7 +1396,7 @@ function stampText(x: number, y: number) {
 function applyCorners() {
   if (corners.length < 3) { status('Click at least three corners first.'); return; }
   const poly = corners;
-  paintStamp(maskLabels((x, y) => insidePolygon(poly, x + 0.5, y + 0.5)), plural(poly.length, 'corner'));
+  paintStamp(maskLabels((x, y) => insidePolygon(poly, x, y)), plural(poly.length, 'corner'));
   clearCorners();
 }
 function clearCorners() {
@@ -1346,35 +1475,37 @@ function placeStamp(ctx: CanvasRenderingContext2D, x: number, y: number, pxPerMm
   for (const layer of stamp.layers) draw(layer, scale);
   ctx.restore();
 }
-/** The palette colour for a stamp's colour: one already that colour, else a new one while there is room, else the nearest. */
-function paletteIndexOf(c: RGB): number {
-  const i = palette.findIndex((p) => p[0] === c[0] && p[1] === c[1] && p[2] === c[2]);
+/**
+ * The palette colour for a stamp's colour, in `colours` (the palette with the
+ * stamp's new colours added): one already that colour, else a new one while
+ * there is room, else the nearest (in Oklab, as the rest of the app measures).
+ */
+function paletteIndexOf(c: RGB, colours: RGB[]): number {
+  const i = colours.findIndex((p) => p[0] === c[0] && p[1] === c[1] && p[2] === c[2]);
   if (i >= 0) return i;
-  if (palette.length < MAX_COLOURS) { palette.push(c); paint?.setPalette(palette); return palette.length - 1; }
+  if (colours.length < MAX_COLOURS) { colours.push(c); return colours.length - 1; }
+  const lab = (p: RGB) => oklab(p[0] / 255, p[1] / 255, p[2] / 255);
+  const want = lab(c);
   let best = 0, bd = Infinity;
-  palette.forEach((p, k) => { const d = (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2; if (d < bd) { bd = d; best = k; } });
+  colours.forEach((p, k) => { const q = lab(p); const d = (q[0] - want[0]) ** 2 + (q[1] - want[1]) ** 2 + (q[2] - want[2]) ** 2; if (d < bd) { bd = d; best = k; } });
   return best;
 }
 function stampImage(x: number, y: number) {
   if (!stamp) { status('Choose a picture first.'); return; }
   const f = faceAt(x, y);
   if (f < 0) { status('Point at the model to stamp the picture on it.'); return; }
-  const w = stage.width, h = stage.height;
   const one = $<HTMLInputElement>('stamp-one').checked;
-  const before = palette.length;
-  const colours = stamp.layers.map((l) => (one ? active : paletteIndexOf(l.color)));
-  if (palette.length !== before) renderPalette();
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  const next = palette.slice();
+  const colours = stamp.layers.map((l) => (one ? active : paletteIndexOf(l.color, next)));
+  const { ctx, w, h } = stampCanvas();
   const labels = new Int16Array(w * h).fill(-1);
   const ppm = pixelsPerMm(centroidPoint(f));
   stamp.layers.forEach((layer, i) => {
-    ctx.clearRect(0, 0, w, h);
+    ctx.clearRect(0, 0, stage.width, stage.height);
     placeStamp(ctx, x, y, ppm, (l) => { if (l === layer) { ctx.fillStyle = '#fff'; ctx.fill(l.path, l.rule); } });
     canvasLabels(ctx, labels, colours[i]);
   });
-  paintStamp(labels, stamp.name);
+  paintStamp(labels, stamp.name, next.length > palette.length ? next : undefined);
 }
 function cssColour(s: string): RGB {
   const g = document.createElement('canvas').getContext('2d')!;
@@ -1455,6 +1586,7 @@ function setExportWhat(w: 'model' | 'pieces') {
   exportWhat = w;
   for (const b of $('export-what').querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('active', b.dataset.what === w);
   $('export-flat-row').classList.toggle('hidden', w !== 'pieces');
+  $('export-one-row').classList.toggle('hidden', w !== 'pieces');
   $<HTMLButtonElement>('export-split').disabled = w === 'pieces' ? !cut.painted : !paint;
 }
 for (const b of $('export-what').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => setExportWhat(b.dataset.what as 'model' | 'pieces');
@@ -1463,7 +1595,7 @@ for (const b of $('export-what').querySelectorAll<HTMLButtonElement>('button')) 
 async function savePieces(format: PieceFormat): Promise<boolean> {
   if (exportWhat !== 'pieces' || !cut.pieces) return false;
   try {
-    const done = await cut.save(format, exportName(), { thumbnail: $<HTMLInputElement>('export-thumb').checked, depth: num('split-depth') || 1.2 });
+    const done = await cut.save(format, exportName(), { thumbnail: $<HTMLInputElement>('export-thumb').checked, depth: splitDepth(), baked: !$<HTMLInputElement>('export-keep').checked, oneFile: $<HTMLInputElement>('export-one').checked });
     if (done) $('export-info').textContent = done;
   } catch (e) {
     const msg = errorText(e);
@@ -1479,12 +1611,19 @@ $('export-3mf').onclick = async () => {
   progress('Writing the painted 3MF…', 0.3);
   await frame();
   try {
-    const codes = paint ? paint.paintCodes() : [];
     const used = paint ? [...paint.materialsUsed()].sort((a, b) => a - b) : [0];
-    const parts = await painted3mf({ name, mesh: loaded.model.mesh, codes, palette, thumbnail: await thumbnail() });
+    const bake = !!paint && !$<HTMLInputElement>('export-keep').checked;
+    const baked = bake ? paint!.baked() : null;
+    const model = baked
+      ? { mesh: baked.mesh, codes: [], faceMaterial: baked.faceMaterial }
+      : { mesh: loaded.model.mesh, codes: paint ? paint.paintCodes() : [], faceMaterial: paint?.faceMaterial };
+    const parts = await painted3mf({ name, ...model, palette, names, thumbnail: await thumbnail() });
     progress(null);
     if (await save(`${name}.3mf`, parts)) {
-      $('export-info').textContent = `${name}.3mf: ${plural(palette.length, 'filament')} in the palette, ${used.length} used (${used.map((u) => u + 1).join(', ')}). In the slicer give filament n the colour shown under Filaments; Bambu Studio and OrcaSlicer read the colours from the file.`;
+      $('export-info').textContent = `${name}.3mf: ${plural(palette.length, 'filament')} in the palette, ${used.length} used (${used.map((u) => u + 1).join(', ')}). `
+        + (baked
+          ? `The paint is cut into ${plural(baked.mesh.triangles.length / 3, 'triangle')} of its own colours: any 3MF reader shows them, and Bambu Studio asks which filament prints each colour.`
+          : 'In the slicer give filament n the colour shown under Filaments (the file says it, but the slicers keep their own filament colours).');
     }
   } catch (e) {
     status(`The 3MF couldn't be written: ${errorText(e)}`);
@@ -1497,7 +1636,22 @@ $('export-stl').onclick = async () => {
   await save(`${name}.stl`, [stl(loaded.model.mesh, name)]);
 };
 
-$('export-split').addEventListener('mouseenter', () => $('split-depth-row').classList.remove('hidden'));
+/** How deep each colour reaches into a split by colour, mm. */
+const splitDepth = () => { const v = num('split-depth'); return Number.isFinite(v) && v > 0 ? Math.max(0.2, Math.min(10, v)) : 1.2; };
+
+// the Save column's choices, kept between runs
+const SAVE_KEY = 'model-painter-save';
+try {
+  const saved = JSON.parse(localStorage.getItem(SAVE_KEY) ?? '{}') as Record<string, unknown>;
+  for (const id of ['export-keep', 'export-one', 'export-thumb']) if (typeof saved[id] === 'boolean') $<HTMLInputElement>(id).checked = saved[id] as boolean;
+  if (typeof saved['split-depth'] === 'string' && saved['split-depth']) $<HTMLInputElement>('split-depth').value = saved['split-depth'] as string;
+} catch { /* the defaults */ }
+for (const id of ['export-keep', 'export-one', 'export-thumb', 'split-depth']) $(id).addEventListener('change', () => {
+  const out: Record<string, unknown> = {};
+  for (const k of ['export-keep', 'export-one', 'export-thumb']) out[k] = $<HTMLInputElement>(k).checked;
+  out['split-depth'] = $<HTMLInputElement>('split-depth').value;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(out)); } catch { /* not kept */ }
+});
 $('export-split').onclick = async () => {
   if (await savePieces('split') || !paint) return;
   const name = exportName();
@@ -1505,14 +1659,14 @@ $('export-split').onclick = async () => {
   await frame();
   try {
     const baked = paint.baked();
-    const split = await splitByMaterial(baked.mesh, baked.faceMaterial, palette.length, { depth: num('split-depth') || 1.2 });
+    const split = await splitByMaterial(baked.mesh, baked.faceMaterial, palette.length, { depth: splitDepth() });
     progress('Writing the 3MF…', 0.8);
     await frame();
     const parts = split.parts.map((p) => ({ name: `Colour ${p.material + 1}`, mesh: p.mesh, colour: p.material }));
-    const bytes = await parts3mf(name, parts, palette, await thumbnail());
+    const bytes = await parts3mf(name, parts, palette, await thumbnail(), names);
     progress(null);
     if (await save(`${name} by colour.3mf`, bytes)) {
-      $('export-info').textContent = `${plural(parts.length, 'part')}, one per colour, each ${num('split-depth') || 1.2} mm deep under its paint.` + (split.warnings.length ? ` ${split.warnings.join('; ')}.` : '');
+      $('export-info').textContent = `${plural(parts.length, 'part')}, one per colour, each ${splitDepth()} mm deep under its paint.` + (split.warnings.length ? ` ${split.warnings.join('; ')}.` : '');
     }
   } catch (e) {
     const msg = errorText(e);
