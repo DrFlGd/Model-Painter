@@ -65,6 +65,53 @@ dialog).
    a whole part; corners, text, picture stamps (any picture goes through
    **Prepare image**: background removal, colours, cleanup), and pick a
    colour from the model.
+   The brush has a **tip**: round, square (square to the screen), soft (it
+   fades out towards its edge in dots that print as a blend) or sponge (a
+   speckled dab). **Eraser** (E) paints colour 1, the object's own filament.
+   With a pen, pressing harder paints bigger, up to the radius.
+
+   **Symmetry** paints every copy at once: mirrored across X, Y or Z (any of
+   them together), and turned round an axis in 2 to 24 copies, through the
+   middle of the model or a point you pick. It works for the brush, Fill,
+   Corners, Text, Image, Line, Shape and Band; a copy is the same thing done
+   mirrored on the model, so mirrored text reads backwards.
+
+   **Protect** a colour (the chips under the palette) and no tool paints over
+   it; **Paint only on** a colour and the tools change that colour and
+   nothing else.
+
+   More tools, under the first ones:
+   - **Line** (N): click points; the line runs the shortest way over the
+     surface between them, as wide as you set. Double-click or Enter paints
+     it, Backspace takes the last point off, Esc starts over.
+   - **Shape** (O): a circle, rectangle, hexagon, star or heart laid on the
+     surface where you click, filled or just its outline, at any angle.
+   - **Band** (J): a band right round the model where you click, level (Z),
+     round X or Y, or square to the way you look, tilted if you like; on the
+     part you click or through every part it passes.
+   - **Height**: colour everything above a height, or in bands of height,
+     each its own colour; or everything facing up (or down, the overhangs)
+     within an angle. A soft edge mixes the two colours in dots over a band.
+     **Preview** shows it on the model and follows the settings; **Apply**
+     keeps it, **Cancel** takes it off.
+   - **Pattern**: stripes, checks, hexagons, dots, camouflage or cells in
+     two or more colours (in the order you click them), with size, angle and
+     shift, over the whole model, a region or a part you click, or the
+     selection. The flat patterns are laid on from the three sides the
+     surface faces, mixed where it turns between two.
+   - **Parts** (P): click the model to pick the part round the click that a
+     fold closes off (an eye, a hand, a belt); Smaller and Bigger step
+     through the parts round it. Or cut the whole model at its creases and
+     click a piece; **Colour them** shows every piece in its own colour.
+     **Fill it** paints the selection; **Paint only inside the selection**
+     keeps every tool inside it.
+   - **Clean up**: grow or shrink a colour by a distance, smooth jagged
+     borders, and remove specks smaller than an area.
+
+   Under the palette, **Replace…** paints one colour as another (or swaps
+   two), **Merge…** paints one as another and takes it off the palette, and
+   **Sort by use** puts the colours in order of how much each covers.
+
    Undo and redo with Ctrl+Z and Ctrl+Y; undo also takes back what a step did
    to the colours (a colour removed, the colours of Paint the model, the new
    colours a picture stamp added). The undo steps are not kept in a project.
