@@ -761,10 +761,15 @@ function show(which: 'original' | 'finished') {
 function swap(which: 'original' | 'finished') {
   if (!loaded || !other) return;
   const now: Slot = { loaded, paint, picker, look, palette, names };
-  stage.content.remove(loaded.textured.object);
-  if (paint) stage.content.remove(paint.object);
   const s = other;
   other = now;
+  takeIn(s, which);
+}
+/** Shows `s` in place of the slot shown (which the caller keeps or drops) as the original or the watertight model. */
+function takeIn(s: Slot, which: 'original' | 'finished') {
+  if (!loaded) return;
+  stage.content.remove(loaded.textured.object);
+  if (paint) stage.content.remove(paint.object);
   loaded = s.loaded; paint = s.paint; picker = s.picker;
   palette = s.palette;
   names = s.names;
@@ -902,7 +907,7 @@ async function runFinish() {
     const m = out.model;
     const materials = l.model.materials.slice(), pictures = l.pictures.slice(), use = l.use.slice();
     if (settings.base !== 'none' || settings.hollow > 0) { materials.push({ name: settings.base !== 'none' ? 'Base' : 'Inside', colour: [205, 205, 205] }); pictures.push(null); use.push('none'); }
-    dropRelief();
+    dropRelief('finished');
     other = makeSlot(m, { name: l.model.name, format: `${l.model.format}, made watertight`, materials, pictures, use, palette, names, look });
     const model = other.loaded.model;
     const { model: _model, ...rest } = out;
@@ -940,14 +945,29 @@ function makeSlot(m: FinishedModel, o: { name: string; format: string; materials
 }
 
 // ---------- the Relief tab (relief-tab.ts) ----------
-// Each relief applied puts a new watertight model in place of the one shown;
+// Each relief applied puts a new model in place of the one shown: the
+// watertight model, or the model as opened (Mesh and Displace, Simplify);
 // the ones before are kept (the first always, the last few after it) so the
-// tab's Undo puts them back.
+// tab's Undo puts them back. Each step belongs to the one it was made on.
 const RELIEF_KEEP = 3;
-let reliefSteps: { what: string; before: Slot | null }[] = [];
-function dropRelief() {
-  for (const s of reliefSteps) dropSlot(s.before);
-  reliefSteps = [];
+type ReliefOn = 'original' | 'finished';
+let reliefSteps: { what: string; on: ReliefOn; before: Slot | null }[] = [];
+/** The relief steps made on `on` (both when not given) forgotten. */
+function dropRelief(on?: ReliefOn) {
+  for (const s of reliefSteps) if (!on || s.on === on) dropSlot(s.before);
+  reliefSteps = on ? reliefSteps.filter((s) => s.on !== on) : [];
+}
+const stepsOn = (on: ReliefOn) => reliefSteps.filter((s) => s.on === on);
+/** The model as opened replaced by `next` (shown); returns the one it replaces. */
+function putOriginal(next: Slot): Slot {
+  const before: Slot = { loaded: loaded!, paint, picker, look, palette, names };
+  switching = true;
+  try { takeIn(next, 'original'); } finally { switching = false; }
+  // a watertight model made before shows as out of date
+  changes++;
+  lastPaint = null;
+  renderFinish();
+  return before;
 }
 /** The watertight slot now (shown or put aside). */
 const finishedSlot = (): Slot | null => (shown === 'finished' && loaded ? { loaded, paint, picker, look, palette, names } : other);
@@ -966,44 +986,48 @@ function hideModel(hidden: boolean) {
 }
 const reliefTab: ReliefTab = new ReliefTab({
   stage, jobs,
-  watertight: () => (shown === 'finished' && loaded ? { id: loaded.id, model: loaded.model, paint, stamps: stamps.stackOf(paint) } : null),
+  target: () => (loaded ? { id: loaded.id, model: loaded.model, paint, stamps: stamps.stackOf(paint), watertight: shown === 'finished' } : null),
   hasWatertight: () => !!finishedSlot(),
   showWatertight: () => { show('finished'); reliefTab.render(); },
   goFinish: () => setTab('finish'),
   palette: () => palette,
   nameOf,
   replace: (m, what) => {
-    const cur = finishedSlot()!;
+    const on: ReliefOn = shown;
+    const cur: Slot = on === 'finished' ? finishedSlot()! : { loaded: loaded!, paint, picker, look, palette, names };
     const l = cur.loaded;
-    const next = makeSlot(m, { name: l.model.name, format: l.model.format.includes('relief') ? l.model.format : `${l.model.format}, with relief`, materials: l.model.materials, pictures: l.pictures, use: l.use, palette: cur.palette, names: cur.names, look: 'painted' });
+    const next = makeSlot(m, { name: l.model.name, format: l.model.format.includes('relief') ? l.model.format : `${l.model.format}, with relief`, materials: l.model.materials, pictures: l.pictures, use: l.use, palette: cur.palette, names: cur.names, look: cur.paint ? 'painted' : cur.look });
     hideModel(false);
-    const before = putFinished(next);
-    reliefSteps.push({ what, before });
+    const before = on === 'finished' ? putFinished(next) : putOriginal(next);
+    reliefSteps.push({ what, on, before });
     // keep the first model and the last few
-    for (let i = 1; i < reliefSteps.length - RELIEF_KEEP; i++) if (reliefSteps[i].before) { dropSlot(reliefSteps[i].before); reliefSteps[i].before = null; }
+    const mine = stepsOn(on);
+    for (let i = 1; i < mine.length - RELIEF_KEEP; i++) if (mine[i].before) { dropSlot(mine[i].before); mine[i].before = null; }
     edited();
     updateButtons();
     return next.loaded.id;
   },
-  history: () => reliefSteps.map((s) => s.what),
+  history: () => stepsOn(shown).map((s) => s.what),
   undo: () => {
-    const last = reliefSteps[reliefSteps.length - 1];
+    const on: ReliefOn = shown;
+    const last = stepsOn(on).pop();
     if (!last) return false;
-    if (!last.before) { status('That step is too far back to undo; Back to the watertight model still works.'); return false; }
-    reliefSteps.pop();
+    if (!last.before) { status(`That step is too far back to undo; Back to the ${on === 'finished' ? 'watertight model' : 'model as opened'} still works.`); return false; }
+    reliefSteps.splice(reliefSteps.indexOf(last), 1);
     hideModel(false);
-    dropSlot(putFinished(last.before));
+    dropSlot(on === 'finished' ? putFinished(last.before) : putOriginal(last.before));
     edited();
     updateButtons();
     return true;
   },
   restart: () => {
-    const first = reliefSteps[0];
+    const on: ReliefOn = shown;
+    const first = stepsOn(on)[0];
     if (!first?.before) return false;
     hideModel(false);
-    dropSlot(putFinished(first.before));
+    dropSlot(on === 'finished' ? putFinished(first.before) : putOriginal(first.before));
     first.before = null;
-    dropRelief();
+    dropRelief(on);
     edited();
     updateButtons();
     return true;
@@ -1058,6 +1082,8 @@ const cleanTab = new CleanTab(sources);
 async function replaceModel(model: ImportedModel, p: FacePaint | null) {
   if (!loaded) return;
   const l = loaded;
+  // relief made on the model before it was posed or cleaned can't be undone into it
+  dropRelief('original');
   // the textures read already, and how each material was painted, kept; an attached model's read now
   const read = new Map<Uint8Array, Picture | null>();
   l.model.materials.forEach((m, i) => { if (m.texture?.bytes) read.set(m.texture.bytes, l.pictures[i]); });
