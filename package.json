@@ -1,6 +1,6 @@
 {
   "name": "model-workshop",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "Get 3D models ready to print: make them watertight, cut them, paint them for multi-colour printing and save a painted 3MF",
   "type": "module",

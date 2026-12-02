@@ -349,6 +349,19 @@ Print smarts:
   Shipped as a Tauri resource and in the portable zip, and in the app under
   Formats (imported raw). asset.extras.modelWorkshop.printSize is read.
 
+## 0.10 (built)
+
+- Prepare texture's colours (Jerred, 2026-12-02: a purple and green model
+  came out all browns). suggestPalette gains `vivid` (default 0.6): areas
+  flattened to area^(1 − 0.5v) and weighted up by Oklab chroma (1 + 6v·C);
+  colours compared in a "vivid space" (vividSpace: L × (1 − 0.5v), a and b ×
+  (1 + 3v)·(0.6 / max(L, 0.2))^v, so shading counts for less than the
+  surface's colour), used for k-means, the shares and reducing the textures
+  (lutFor) alike; the texels that aren't flat counted by v; each centre moved
+  v of the way to the brightest 30 % of its colours. `keep`: colours picked
+  from the texture, fixed centres in k-means (never merged, moved or left
+  out), marked in the suggestion's `kept`.
+
 ## Next
 
 - Stamps: raised and sunk stamps from each layer's relief; symmetry and

@@ -38,6 +38,14 @@ export const MAX_TEXTURE = 2048;
 /** pieces of paint above which the slicer is warned to be slow */
 export const MANY_LEAVES = 3_000_000;
 const FLAT_DISTANCE = 0.04; // Oklab distance under which neighbouring texels count as one flat colour
+const VIVID_FLATTEN = 0.5; // at vivid 1 the areas count as area^0.5
+const VIVID_CHROMA = 6; // at vivid 1 a colour of Oklab chroma 0.1 counts 1.6 times as much
+const VIVID_HUE = 3; // at vivid 1 differences of hue and colourfulness count 4 times as much (at middle lightness)
+const VIVID_LIGHT = 0.5; // and light and dark half as much
+const VIVID_SHADE = 1; // darker colours' hue counts for more, as (VIVID_MID / L) ^ (this × vivid)
+const VIVID_MID = 0.6;
+const VIVID_FLOOR = 0.2;
+const VIVID_BRIGHT = 0.3; // the brightest share of a colour's area that its filament moves toward, by vivid
 const FLAT_SHARE = 0.25; // the palette is learned from flat texels when they cover at least this share of the surface
 const LATTICE = [1, 2, 3, 4, 6, 8, 11, 16]; // sample lattices per piece: n * n points
 const PALETTE_LATTICE = [1, 2, 3, 4, 6, 8, 11, 16, 23, 32, 45, 64, 90, 128];
@@ -79,6 +87,10 @@ export interface TextureSettings {
   tolerance: number;
   /** % of the surface: suggested colours covering less are left out */
   minShare: number;
+  /** 0..1: how much small and colourful areas count against the big, dull ones when the colours are chosen */
+  vivid: number;
+  /** "#rrggbb" colours picked from the textures that the suggestion must keep, the rest chosen round them */
+  keep: string[];
   /** stops of light, −2..2 */
   exposure: number;
   /** −1..1 */
@@ -96,7 +108,7 @@ export interface TextureSettings {
 }
 
 export const DEFAULT_SETTINGS: TextureSettings = {
-  colours: 4, palette: null, drop: [], tolerance: 0, minShare: 0,
+  colours: 4, palette: null, drop: [], tolerance: 0, minShare: 0, vivid: 0.6, keep: [],
   exposure: 0, contrast: 0, saturation: 0, smoothing: 1, speck: 4, feature: 0.5, maxDepth: 12,
 };
 
@@ -105,6 +117,8 @@ export interface Suggestion {
   palette: RGB[];
   /** share of the surface each takes */
   coverage: number[];
+  /** which of them are colours picked to keep */
+  kept?: boolean[];
 }
 
 export interface PaintResult {
@@ -156,11 +170,37 @@ function adjustedCube(s: TextureSettings): { rgb: Float32Array; lab: Float32Arra
 const exCache = new Map<string, { rgb: Float32Array; lab: Float32Array }>();
 
 /** The nearest palette colour of every cube cell, after the settings' adjustments. */
+/**
+ * Moves the Oklab colour at `out[at * 3]` into the space colours are compared
+ * in at `vivid` (0 leaves it as it is): light and dark count for less, hue
+ * and colourfulness for more, and the more so the darker the colour, so a
+ * purple in shadow stays nearer the same purple in the light than a brown of
+ * the same darkness. Shading painted into a texture then counts for less than
+ * what the surface is coloured.
+ */
+function vividSpace(out: Float32Array, at: number, vivid: number) {
+  const v = Math.min(Math.max(vivid || 0, 0), 1);
+  if (!(v > 0)) return;
+  const L = out[at * 3];
+  const k = (1 + VIVID_HUE * v) * (VIVID_MID / Math.max(L, VIVID_FLOOR)) ** (VIVID_SHADE * v);
+  out[at * 3] = L * (1 - VIVID_LIGHT * v);
+  out[at * 3 + 1] *= k;
+  out[at * 3 + 2] *= k;
+}
+
+/** The Oklab colours of the cube (or a palette) in the space they are compared in at `vivid`. */
+function inVividSpace(lab: Float32Array, vivid: number): Float32Array {
+  if (!(vivid > 0)) return lab;
+  const out = lab.slice();
+  for (let i = 0; i < out.length / 3; i++) vividSpace(out, i, vivid);
+  return out;
+}
+
 function lutFor(palette: RGB[], s: TextureSettings): Uint8Array {
-  const { lab } = adjustedCube(s);
+  const lab = inVividSpace(adjustedCube(s).lab, s.vivid);
   const k = palette.length;
   const plab = new Float32Array(k * 3);
-  palette.forEach((c, i) => oklab(c[0] / 255, c[1] / 255, c[2] / 255, plab, i * 3));
+  palette.forEach((c, i) => { oklab(c[0] / 255, c[1] / 255, c[2] / 255, plab, i * 3); vividSpace(plab, i, s.vivid); });
   const lut = new Uint8Array(CUBE_CELLS);
   for (let c = 0; c < CUBE_CELLS; c++) {
     const L = lab[c * 3], A = lab[c * 3 + 1], B = lab[c * 3 + 2];
@@ -275,20 +315,22 @@ function faceArea(P: Float32Array, T: Uint32Array, f: number): number {
 /**
  * Weighted k-means with k-means++ seeding, the best (least spread) of a few
  * seedings so a small change to the model can't swing the palette; centres
- * (k × 3) sorted by the weight they hold.
+ * (k × 3) sorted by the weight they hold. The `fixed` centres (f × 3, the
+ * colours picked to keep) come first and do not move: the others settle
+ * round them.
  */
-function kmeans(points: Float32Array, weights: Float64Array, k: number): Float32Array {
+function kmeans(points: Float32Array, weights: Float64Array, k: number, fixed = new Float32Array(0)): Float32Array {
   let best: { centres: Float32Array; spread: number } | null = null;
   for (const seed of [7, 1013, 50021]) {
-    const r = kmeansOnce(points, weights, k, 40, seed);
+    const r = kmeansOnce(points, weights, k, 40, seed, fixed);
     if (!best || r.spread < best.spread - 1e-12) best = r;
   }
   return best!.centres;
 }
 
-function kmeansOnce(points: Float32Array, weights: Float64Array, k: number, iterations: number, seed: number): { centres: Float32Array; spread: number } {
-  const n = weights.length;
-  k = Math.min(k, n);
+function kmeansOnce(points: Float32Array, weights: Float64Array, k: number, iterations: number, seed: number, fixed: Float32Array): { centres: Float32Array; spread: number } {
+  const n = weights.length, f = fixed.length / 3;
+  k = Math.max(Math.min(k, n + f), f);
   let rng = seed >>> 0;
   const random = () => { rng = (rng + 0x6d2b79f5) >>> 0; let t = rng; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   let total = 0;
@@ -303,12 +345,17 @@ function kmeansOnce(points: Float32Array, weights: Float64Array, k: number, iter
     return n - 1;
   };
   const centres = new Float32Array(k * 3);
-  const first = pick(w);
-  centres.set(points.subarray(first * 3, first * 3 + 3), 0);
-  const d2 = new Float64Array(n);
-  for (let i = 0; i < n; i++) d2[i] = dist2(points, i, centres, 0);
+  centres.set(fixed, 0);
+  let start = f;
+  if (!f) {
+    const first = pick(w);
+    centres.set(points.subarray(first * 3, first * 3 + 3), 0);
+    start = 1;
+  }
+  const d2 = new Float64Array(n).fill(Infinity);
+  for (let c = 0; c < start; c++) for (let i = 0; i < n; i++) d2[i] = Math.min(d2[i], dist2(points, i, centres, c));
   const p = new Float64Array(n);
-  for (let c = 1; c < k; c++) {
+  for (let c = start; c < k; c++) {
     let sum = 0;
     for (let i = 0; i < n; i++) { p[i] = d2[i] * w[i]; sum += p[i]; }
     if (sum <= 0) { for (let j = c; j < k; j++) centres.copyWithin(j * 3, (c - 1) * 3, c * 3); break; }
@@ -327,7 +374,7 @@ function kmeansOnce(points: Float32Array, weights: Float64Array, k: number, iter
       sums[l * 3] += points[i * 3] * w[i]; sums[l * 3 + 1] += points[i * 3 + 1] * w[i]; sums[l * 3 + 2] += points[i * 3 + 2] * w[i];
     }
     let moved = 0;
-    for (let c = 0; c < k; c++) {
+    for (let c = f; c < k; c++) {
       if (held[c] <= 0) continue;
       for (let d = 0; d < 3; d++) {
         const v = sums[c * 3 + d] / held[c];
@@ -341,7 +388,7 @@ function kmeansOnce(points: Float32Array, weights: Float64Array, k: number, iter
   held.fill(0);
   let spread = 0;
   for (let i = 0; i < n; i++) { held[label[i]] += w[i]; spread += w[i] * dist2(points, i, centres, label[i]); }
-  const order = Array.from({ length: k }, (_, i) => i).sort((a, b) => held[b] - held[a] || a - b);
+  const order = Array.from({ length: k }, (_, i) => i).sort((a, b) => (a < f || b < f ? a - b : held[b] - held[a] || a - b));
   const out = new Float32Array(k * 3);
   order.forEach((c, i) => out.set(centres.subarray(c * 3, c * 3 + 3), i * 3));
   return { centres: out, spread };
@@ -365,7 +412,7 @@ function assign(points: Float32Array, centres: Float32Array, k: number, label: I
  * used joins the more used, then the centres settle again over the colours,
  * until none are that close.
  */
-function mergeClose(points: Float32Array, weights: Float64Array, centres: Float32Array, tolerance: number): Float32Array {
+function mergeClose(points: Float32Array, weights: Float64Array, centres: Float32Array, tolerance: number, fixed = 0): Float32Array {
   const n = weights.length;
   const label = new Int32Array(n);
   for (let round = 0; round < 8; round++) {
@@ -373,9 +420,11 @@ function mergeClose(points: Float32Array, weights: Float64Array, centres: Float3
     assign(points, centres, k, label);
     const held = new Float64Array(k);
     for (let i = 0; i < n; i++) held[label[i]] += weights[i];
-    const order = Array.from({ length: k }, (_, i) => i).sort((a, b) => held[b] - held[a]);
+    // the colours picked to keep first, and kept whatever they hold
+    const order = Array.from({ length: k }, (_, i) => i).sort((a, b) => (a < fixed || b < fixed ? a - b : held[b] - held[a]));
     const kept: number[] = [];
     for (const i of order) {
+      if (i < fixed) { kept.push(i); continue; }
       if (held[i] <= 0) continue;
       if (kept.every((j) => Math.sqrt(dist2(centres, i, centres, j)) >= tolerance)) kept.push(i);
     }
@@ -394,7 +443,7 @@ function mergeClose(points: Float32Array, weights: Float64Array, centres: Float3
       const upd = new Float32Array(kk * 3);
       let moved = 0;
       for (let c = 0; c < kk; c++) for (let d = 0; d < 3; d++) {
-        upd[c * 3 + d] = hold[c] > 0 ? sums[c * 3 + d] / hold[c] : next[c * 3 + d];
+        upd[c * 3 + d] = hold[c] > 0 && c >= fixed ? sums[c * 3 + d] / hold[c] : next[c * 3 + d];
         moved = Math.max(moved, Math.abs(upd[c * 3 + d] - next[c * 3 + d]));
       }
       next = upd;
@@ -469,6 +518,57 @@ function surfaceHistogram(input: PaintInput, s: TextureSettings, progress?: Prog
 }
 
 /**
+ * Makes small and colourful areas count for more, and moves the colours into
+ * the space they are compared in (vividSpace): the weights (areas) are
+ * flattened (a power under 1) so a big area no longer swamps the rest, and
+ * each is raised by its colour's chroma, so the green eyes or a purple
+ * stalk on a mostly brown model get a colour of their own instead of being
+ * averaged into a muddy brown. 0 leaves the areas as they are.
+ */
+function vividWeights(pts: Float32Array, wts: Float64Array, vivid: number) {
+  const v = Math.min(Math.max(vivid, 0), 1);
+  if (!(v > 0)) return;
+  let total = 0;
+  for (let i = 0; i < wts.length; i++) total += wts[i];
+  if (!(total > 0)) return;
+  const power = 1 - VIVID_FLATTEN * v;
+  for (let i = 0; i < wts.length; i++) {
+    const chroma = Math.hypot(pts[i * 3 + 1], pts[i * 3 + 2]);
+    wts[i] = (wts[i] / total) ** power * (1 + VIVID_CHROMA * v * chroma);
+    vividSpace(pts, i, v);
+  }
+}
+
+/**
+ * Moves each centre toward the brighter half of its colours, by `vivid`: a
+ * texture's colours are darkened by the shading painted into it, and the
+ * plain average of a green eye that fades from bright to dark is a dull
+ * olive, where the filament that stands for it should be the green itself.
+ */
+function brighten(pts: Float32Array, wts: Float64Array, centres: Float32Array, vivid: number, fixed = 0) {
+  const n = wts.length, k = centres.length / 3;
+  const label = new Int32Array(n);
+  assign(pts, centres, k, label);
+  for (let c = fixed; c < k; c++) {
+    const members: number[] = [];
+    let held = 0;
+    for (let i = 0; i < n; i++) if (label[i] === c) { members.push(i); held += wts[i]; }
+    if (members.length < 2 || !(held > 0)) continue;
+    members.sort((a, b) => pts[b * 3] - pts[a * 3]);
+    const sum = [0, 0, 0];
+    let got = 0;
+    for (const i of members) {
+      if (got >= held * VIVID_BRIGHT) break;
+      for (let d = 0; d < 3; d++) sum[d] += pts[i * 3 + d] * wts[i];
+      got += wts[i];
+    }
+    if (!(got > 0)) continue;
+    const t = Math.min(Math.max(vivid, 0), 1);
+    for (let d = 0; d < 3; d++) centres[c * 3 + d] += t * (sum[d] / got - centres[c * 3 + d]);
+  }
+}
+
+/**
  * The colours that best stand for the model's textures over its surface:
  * k-means in Oklab over the texels the surface covers, each weighted by the
  * area it covers. Colours closer than the tolerance are merged and colours
@@ -477,42 +577,61 @@ function surfaceHistogram(input: PaintInput, s: TextureSettings, progress?: Prog
  */
 export function suggestPalette(input: PaintInput, settings: Partial<TextureSettings> = {}, progress?: Progress): Suggestion {
   const s = { ...DEFAULT_SETTINGS, ...settings };
-  const colours = Math.min(Math.max(Math.round(s.colours), 1), MAX_COLOURS);
+  // the colours picked to keep, as they are (not through the adjustments: they were picked as they look)
+  const keep: RGB[] = [];
+  for (const h of s.keep ?? []) {
+    const c = parseHex(h);
+    if (keep.length < MAX_COLOURS && !keep.some((d) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2])) keep.push(c);
+  }
+  const colours = Math.min(Math.max(Math.round(s.colours), 1, keep.length), MAX_COLOURS);
   const { hist, flat } = surfaceHistogram(input, s, progress);
   let sumAll = 0, sumFlat = 0, flatCells = 0;
   for (let c = 0; c < CUBE_CELLS; c++) { sumAll += hist[c]; sumFlat += flat[c]; if (flat[c] > 0) flatCells++; }
   if (sumAll <= 0) throw new Error('Nothing on this model has a colour to paint from: give its materials a texture or a colour.');
   // learn from the flat texels when there are enough of them (a noisy texture has few, and then all count)
-  const learn = sumFlat >= FLAT_SHARE * sumAll && flatCells >= colours ? flat : hist;
+  // (with vivid, the texels that aren't flat count too, by vivid: a bright spot shaded into its
+  // surroundings has few flat texels, and would otherwise go unseen)
+  let learn = hist;
+  if (sumFlat >= FLAT_SHARE * sumAll && flatCells >= colours) {
+    const v = Math.min(Math.max(s.vivid, 0), 1);
+    learn = v > 0 ? hist.map((all, c) => flat[c] + v * (all - flat[c])) : flat;
+  }
   const { rgb, lab } = adjustedCube(s);
   const used: number[] = [];
   for (let c = 0; c < CUBE_CELLS; c++) if (learn[c] > 0) used.push(c);
   const pts = new Float32Array(used.length * 3), wts = new Float64Array(used.length);
   used.forEach((c, i) => { pts.set(lab.subarray(c * 3, c * 3 + 3), i * 3); wts[i] = learn[c]; });
+  vividWeights(pts, wts, s.vivid);
+  const fixed = new Float32Array(keep.length * 3);
+  keep.forEach((c, i) => { oklab(c[0] / 255, c[1] / 255, c[2] / 255, fixed, i * 3); vividSpace(fixed, i, s.vivid); });
   progress?.(0.2, 'Choosing the colours');
-  let centres = kmeans(pts, wts, colours);
-  if (s.tolerance > 0 && centres.length > 3) centres = mergeClose(pts, wts, centres, s.tolerance / 100);
+  let centres = kmeans(pts, wts, colours, fixed);
+  if (s.tolerance > 0 && centres.length > 3) centres = mergeClose(pts, wts, centres, s.tolerance / 100, keep.length);
+  if (s.vivid > 0) brighten(pts, wts, centres, s.vivid, keep.length);
   // each centre becomes the real texel colour nearest it, so the palette holds colours that are in the model
+  // (the colours picked to keep stay exactly as picked)
   const k = centres.length / 3;
-  let palette: RGB[] = [];
-  for (let c = 0; c < k; c++) {
+  let palette: RGB[] = keep.map((c) => [c[0], c[1], c[2]] as RGB);
+  for (let c = keep.length; c < k; c++) {
     let best = 0, bd = Infinity;
     for (let i = 0; i < used.length; i++) { const d = dist2(pts, i, centres, c); if (d < bd) { bd = d; best = i; } }
     const cell = used[best];
     palette.push([Math.round(rgb[cell * 3] * 255), Math.round(rgb[cell * 3 + 1] * 255), Math.round(rgb[cell * 3 + 2] * 255)]);
   }
   palette = palette.filter((c, i) => palette.findIndex((d) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2]) === i);
-  // the share of the surface each colour takes counts every texel, flat or not
+  const isKept = (c: RGB) => keep.some((d) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2]);
+  // the share of the surface each colour takes counts every texel, flat or not, compared as the textures are reduced (lutFor)
+  const vlab = inVividSpace(lab, s.vivid);
   const shares = (pal: RGB[]) => {
     const cov = new Float64Array(pal.length);
     const plab = new Float32Array(pal.length * 3);
-    pal.forEach((c, i) => oklab(c[0] / 255, c[1] / 255, c[2] / 255, plab, i * 3));
+    pal.forEach((c, i) => { oklab(c[0] / 255, c[1] / 255, c[2] / 255, plab, i * 3); vividSpace(plab, i, s.vivid); });
     let sum = 0;
     for (let c = 0; c < CUBE_CELLS; c++) {
       if (!(hist[c] > 0)) continue;
       let best = 0, bd = Infinity;
       for (let i = 0; i < pal.length; i++) {
-        const d = (lab[c * 3] - plab[i * 3]) ** 2 + (lab[c * 3 + 1] - plab[i * 3 + 1]) ** 2 + (lab[c * 3 + 2] - plab[i * 3 + 2]) ** 2;
+        const d = (vlab[c * 3] - plab[i * 3]) ** 2 + (vlab[c * 3 + 1] - plab[i * 3 + 1]) ** 2 + (vlab[c * 3 + 2] - plab[i * 3 + 2]) ** 2;
         if (d < bd) { bd = d; best = i; }
       }
       cov[best] += hist[c]; sum += hist[c];
@@ -521,12 +640,18 @@ export function suggestPalette(input: PaintInput, settings: Partial<TextureSetti
   };
   let coverage = shares(palette);
   const least = s.minShare / 100;
-  while (least > 0 && palette.length > 1 && Math.min(...coverage) < least) {
-    palette.splice(coverage.indexOf(Math.min(...coverage)), 1); // its texels go to the nearest colour left
+  // the colours picked to keep are never left out for covering little
+  const smallest = () => {
+    let at = -1;
+    coverage.forEach((v, i) => { if (!isKept(palette[i]) && v < least && (at < 0 || v < coverage[at])) at = i; });
+    return at;
+  };
+  for (let at = smallest(); least > 0 && palette.length > 1 && at >= 0; at = smallest()) {
+    palette.splice(at, 1); // its texels go to the nearest colour left
     coverage = shares(palette);
   }
   const order = palette.map((_, i) => i).sort((a, b) => coverage[b] - coverage[a] || a - b);
-  return { palette: order.map((i) => palette[i]), coverage: order.map((i) => coverage[i]) };
+  return { palette: order.map((i) => palette[i]), coverage: order.map((i) => coverage[i]), kept: order.map((i) => isKept(palette[i])) };
 }
 
 /** The palette the settings paint with: theirs, or the suggestion without the colours left out. */
