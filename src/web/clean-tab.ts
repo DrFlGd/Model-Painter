@@ -57,12 +57,31 @@ export class CleanTab {
     }
   }
 
+  /** The usual clean-up as four steps at once: hidden parts and faces removed, small holes filled, duplicates dropped. */
+  private async quick() {
+    const s = this.state(), m = this.control.host.model();
+    if (!s || !m) return;
+    const ops: CleanOp[] = [
+      { op: 'remove', kind: 'hidden_parts' },
+      { op: 'remove', kind: 'hidden_faces', depth_mm: this.num('clean-depth', 3) },
+      { op: 'fill_holes', size_mm: this.num('clean-hole', 5) },
+      { op: 'dedupe' },
+    ];
+    const steps = ops.map((op) => checkOp({ ...op, scale: m.scale }));
+    const clean: CleanState = { partsOff: s.clean.partsOff.slice(), steps: [...s.clean.steps, ...steps] };
+    if (await this.control.commit({ ...s, clean }, 'Quick clean')) {
+      const rows = this.control.rows?.slice(-steps.length) ?? [];
+      this.control.host.status(`Quick clean: ${rows.map((r, i) => `${stepLabel(steps[i])}: ${r.text}`).join('; ')}.`);
+    }
+  }
+
   private async setClean(clean: CleanState, what: string) {
     const s = this.state();
     if (s) await this.control.commit({ ...s, clean }, what);
   }
 
   private wire() {
+    $('clean-quick').onclick = () => void this.quick();
     $('clean-hidden-parts').onclick = () => void this.add({ op: 'remove', kind: 'hidden_parts' }, 'Finding parts hidden inside others');
     $('clean-hidden-faces').onclick = () => void this.add({ op: 'remove', kind: 'hidden_faces', depth_mm: this.num('clean-depth', 3) }, 'Finding hidden faces');
     $('clean-find-sheets').onclick = () => void this.findSheets();

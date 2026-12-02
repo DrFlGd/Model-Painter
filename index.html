@@ -70,6 +70,23 @@
             <div class="row"><button id="turn-reset" disabled>As it came</button></div>
             <p class="small muted">It always stands on the plate. Paint stays where it is when the model is turned or resized.</p>
           </div>
+          <div class="step" id="litho-step">
+            <details class="more" id="litho-more">
+              <summary>Or make a lithophane from a picture</summary>
+              <p class="small muted">A picture as a plate that shows it when lit from behind. It opens as a model of its own.</p>
+              <div class="field"><span>Picture</span><input type="file" id="relief-litho-file" accept="image/*,.dds,.tga" /></div>
+              <div class="field"><span>Width</span><span class="val"><input type="number" id="relief-litho-width" min="5" max="500" step="5" value="100" /><span class="unit">mm</span></span></div>
+              <div class="field"><span>Thinnest</span><span class="val"><input type="number" id="relief-litho-thin" min="0.2" max="10" step="0.1" value="0.8" /><span class="unit">mm</span></span></div>
+              <div class="field"><span>Thickest</span><span class="val"><input type="number" id="relief-litho-thick" min="0.3" max="20" step="0.1" value="3" /><span class="unit">mm</span></span></div>
+              <div class="field"><span>Frame</span><span class="val"><input type="number" id="relief-litho-border" min="0" max="30" step="0.5" value="3" /><span class="unit">mm</span></span></div>
+              <div class="field"><span>Detail</span><span class="val"><input type="number" id="relief-litho-step" min="0.05" max="2" step="0.05" value="0.25" /><span class="unit">mm</span></span></div>
+              <div class="field"><span>Shape</span><select id="relief-litho-shape" aria-label="Shape"><option value="flat">Flat</option><option value="curved">Curved</option></select></div>
+              <div class="field"><span>Curved round</span><span class="val"><input type="number" id="relief-litho-arc" min="10" max="359" step="10" value="120" /><span class="unit">°</span></span></div>
+              <label class="check"><input type="checkbox" id="relief-litho-invert" /><span>Negative (light is thick)</span></label>
+              <label class="check"><input type="checkbox" id="relief-litho-colour" /><span>Picture on it for colour layers<small class="block muted">Colour → From textures then paints it in your filaments.</small></span></label>
+              <div class="actions"><button type="button" id="relief-litho-run" class="primary" disabled>Make lithophane</button></div>
+            </details>
+          </div>
         </section>
 
         <!-- ============ Pose ============ -->
@@ -132,32 +149,40 @@
             <div class="row"><button type="button" id="clean-hidden-parts" title="Parts entirely inside others, like a body under armour">Remove parts hidden inside others</button></div>
           </div>
           <div class="step">
-            <h2><span class="n">2</span>Hidden faces and thin sheets</h2>
-            <div class="field"><span>Hidden deeper than</span><span class="val"><input type="number" id="clean-depth" min="0" max="1000" step="0.5" value="3" /><span class="unit">mm</span></span></div>
-            <div class="row"><button type="button" id="clean-hidden-faces" title="Faces of the surface inside the model, further than this from the outside">Remove hidden faces</button></div>
-            <div class="field"><span>Sheets thinner than</span><span class="val"><input type="number" id="clean-thickness" min="0" max="50" step="0.1" value="0.5" /><span class="unit">mm</span></span></div>
-            <div class="row"><button type="button" id="clean-find-sheets" title="Open shells, two-sided cloth and thin layers, biggest first">Find thin sheets</button><button type="button" id="clean-open-sheets" title="Every open sheet, found again each time">Remove open sheets</button></div>
-            <ul id="clean-sheets" class="cut-list part-list"></ul>
-            <div class="row"><button type="button" id="clean-remove-sheets" disabled>Remove the ticked sheets</button></div>
+            <h2><span class="n">2</span>Quick clean</h2>
+            <p class="small muted">The usual clean-up in one go: parts hidden inside others and hidden faces removed, small holes filled, duplicate faces dropped. Each becomes a step below that you can take away.</p>
+            <div class="actions"><button type="button" id="clean-quick" class="primary">Quick clean</button></div>
+            <details class="more" id="clean-more">
+              <summary>More: each step by hand, thin sheets, pick and remove, repair</summary>
+              <div class="fold-part">
+                <h3>Hidden faces and thin sheets</h3>
+                <div class="field"><span>Hidden deeper than</span><span class="val"><input type="number" id="clean-depth" min="0" max="1000" step="0.5" value="3" /><span class="unit">mm</span></span></div>
+                <div class="row"><button type="button" id="clean-hidden-faces" title="Faces of the surface inside the model, further than this from the outside">Remove hidden faces</button></div>
+                <div class="field"><span>Sheets thinner than</span><span class="val"><input type="number" id="clean-thickness" min="0" max="50" step="0.1" value="0.5" /><span class="unit">mm</span></span></div>
+                <div class="row"><button type="button" id="clean-find-sheets" title="Open shells, two-sided cloth and thin layers, biggest first">Find thin sheets</button><button type="button" id="clean-open-sheets" title="Every open sheet, found again each time">Remove open sheets</button></div>
+                <ul id="clean-sheets" class="cut-list part-list"></ul>
+                <div class="row"><button type="button" id="clean-remove-sheets" disabled>Remove the ticked sheets</button></div>
+              </div>
+              <div class="fold-part">
+                <h3>Pick and remove</h3>
+                <p class="small muted">Click the model to pick the faces joined to the one clicked across edges bending less than the angle. Shift adds, Alt takes away.</p>
+                <div class="field"><span>Edges bending less than</span><span class="val"><input type="number" id="clean-angle" min="0" max="180" step="5" value="30" /><span class="unit">°</span></span></div>
+                <div class="row"><button type="button" id="clean-pick">Pick faces</button><button type="button" id="clean-pick-clear">Clear</button></div>
+                <p id="clean-picked" class="small muted"></p>
+                <div class="row"><button type="button" id="clean-remove-picked" disabled>Remove the picked faces</button></div>
+              </div>
+              <div class="fold-part">
+                <h3>Repair</h3>
+                <div class="field"><span>Holes up to</span><span class="val"><input type="number" id="clean-hole" min="0.01" max="1000" step="1" value="5" /><span class="unit">mm</span></span></div>
+                <div class="row"><button type="button" id="clean-fill">Fill small holes</button></div>
+                <div class="row"><button type="button" id="clean-dedupe">Drop duplicate faces</button><button type="button" id="clean-fix">Fix flipped faces</button></div>
+                <div class="field"><span>Vertices within</span><span class="val"><input type="number" id="clean-weld" min="0" max="100" step="0.01" value="0.01" /><span class="unit">mm</span></span></div>
+                <div class="row"><button type="button" id="clean-weld-run">Weld vertices</button></div>
+              </div>
+            </details>
           </div>
           <div class="step">
-            <h2><span class="n">3</span>Pick and remove</h2>
-            <p class="small muted">Click the model to pick the faces joined to the one clicked across edges bending less than the angle. Shift adds, Alt takes away.</p>
-            <div class="field"><span>Edges bending less than</span><span class="val"><input type="number" id="clean-angle" min="0" max="180" step="5" value="30" /><span class="unit">°</span></span></div>
-            <div class="row"><button type="button" id="clean-pick">Pick faces</button><button type="button" id="clean-pick-clear">Clear</button></div>
-            <p id="clean-picked" class="small muted"></p>
-            <div class="row"><button type="button" id="clean-remove-picked" disabled>Remove the picked faces</button></div>
-          </div>
-          <div class="step">
-            <h2><span class="n">4</span>Repair</h2>
-            <div class="field"><span>Holes up to</span><span class="val"><input type="number" id="clean-hole" min="0.01" max="1000" step="1" value="5" /><span class="unit">mm</span></span></div>
-            <div class="row"><button type="button" id="clean-fill">Fill small holes</button></div>
-            <div class="row"><button type="button" id="clean-dedupe">Drop duplicate faces</button><button type="button" id="clean-fix">Fix flipped faces</button></div>
-            <div class="field"><span>Vertices within</span><span class="val"><input type="number" id="clean-weld" min="0" max="100" step="0.01" value="0.01" /><span class="unit">mm</span></span></div>
-            <div class="row"><button type="button" id="clean-weld-run">Weld vertices</button></div>
-          </div>
-          <div class="step">
-            <h2><span class="n">5</span>Steps</h2>
+            <h2><span class="n">3</span>Steps</h2>
             <p class="small muted">Done in order on the model as imported and posed, again whenever one changes. Take one away with its ×.</p>
             <ul id="clean-steps" class="cut-list"></ul>
             <p id="clean-none" class="small muted">No steps yet.</p>
@@ -172,22 +197,25 @@
             <p class="small muted">Game models are made of parts pushed into each other and open sheets, which slicers print as walls inside it or not at all. This wraps it into one closed solid, keeping its surface, paint and textures as they are.</p>
             <label class="check"><input type="checkbox" id="finish-bottoms" checked /><span>Close open bottoms<small class="block muted">Openings facing down, like the underside of a game building, capped flat along their outline, and a floor under shells that only close up together. Openings facing sideways or up stay open.</small></span></label>
             <label class="check"><input type="checkbox" id="finish-hollows" checked /><span>Fill hollows sealed inside it<small class="block muted">Space shut inside, as between a body and a coat over it.</small></span></label>
-            <label class="check"><input type="checkbox" id="finish-gaps" /><span>Close narrow gaps<small class="block muted">Slits between parts, like a sleeve and the arm in it, bridged under the surface.</small></span></label>
-            <div class="field sub" id="finish-gaps-row"><span>Gaps up to</span><span class="val"><input type="number" id="finish-gap-mm" min="0.1" max="20" step="0.25" value="1" /><span class="unit">mm</span></span></div>
-            <label class="check"><input type="checkbox" id="finish-loose" /><span>Remove loose bits<small class="block muted">Separate pieces too small to print on their own.</small></span></label>
-            <div class="field sub" id="finish-loose-row"><span>Smaller than</span><span class="val"><input type="number" id="finish-loose-pct" min="0.1" max="100" step="0.5" value="1" /><span class="unit">% of it</span></span></div>
-            <div class="field"><span>Open surfaces made</span><span class="val"><input type="number" id="finish-sheet" min="0.2" max="20" step="0.2" value="1.2" /><span class="unit">mm thick</span></span></div>
-            <label class="check"><input type="checkbox" id="finish-hollow" /><span>Hollow it out<small class="block muted">Less filament and time for a big model: the outside and its paint stay as they are, the inside is empty.</small></span></label>
-            <div id="finish-hollow-rows" class="hidden">
-              <div class="field sub" title="How thick the shell is left all round"><span>Walls</span><span class="val"><input type="number" id="finish-hollow-wall" min="0.4" max="20" step="0.2" value="2" /><span class="unit">mm</span></span></div>
-              <div class="field sub" title="Holes up through the bottom into each hollow, to let resin or air out; 0 for none"><span>Drain holes</span><span class="val"><input type="number" id="finish-drain-holes" min="0" max="8" step="1" value="1" /><span class="unit">each</span></span></div>
-              <div class="field sub"><span>Hole diameter</span><span class="val"><input type="number" id="finish-drain-d" min="0.5" max="20" step="0.5" value="3" /><span class="unit">mm</span></span></div>
-            </div>
+            <details class="more" id="finish-more">
+              <summary>More: gaps, loose bits, thickness, hollow, flat bottom</summary>
+              <label class="check"><input type="checkbox" id="finish-gaps" /><span>Close narrow gaps<small class="block muted">Slits between parts, like a sleeve and the arm in it, bridged under the surface.</small></span></label>
+              <div class="field sub" id="finish-gaps-row"><span>Gaps up to</span><span class="val"><input type="number" id="finish-gap-mm" min="0.1" max="20" step="0.25" value="1" /><span class="unit">mm</span></span></div>
+              <label class="check"><input type="checkbox" id="finish-loose" /><span>Remove loose bits<small class="block muted">Separate pieces too small to print on their own.</small></span></label>
+              <div class="field sub" id="finish-loose-row"><span>Smaller than</span><span class="val"><input type="number" id="finish-loose-pct" min="0.1" max="100" step="0.5" value="1" /><span class="unit">% of it</span></span></div>
+              <div class="field"><span>Open surfaces made</span><span class="val"><input type="number" id="finish-sheet" min="0.2" max="20" step="0.2" value="1.2" /><span class="unit">mm thick</span></span></div>
+              <label class="check"><input type="checkbox" id="finish-hollow" /><span>Hollow it out<small class="block muted">Less filament and time for a big model: the outside and its paint stay as they are, the inside is empty.</small></span></label>
+              <div id="finish-hollow-rows" class="hidden">
+                <div class="field sub" title="How thick the shell is left all round"><span>Walls</span><span class="val"><input type="number" id="finish-hollow-wall" min="0.4" max="20" step="0.2" value="2" /><span class="unit">mm</span></span></div>
+                <div class="field sub" title="Holes up through the bottom into each hollow, to let resin or air out; 0 for none"><span>Drain holes</span><span class="val"><input type="number" id="finish-drain-holes" min="0" max="8" step="1" value="1" /><span class="unit">each</span></span></div>
+                <div class="field sub"><span>Hole diameter</span><span class="val"><input type="number" id="finish-drain-d" min="0.5" max="20" step="0.5" value="3" /><span class="unit">mm</span></span></div>
+              </div>
+              <label class="check"><input type="checkbox" id="finish-flatten" /><span>Cut the bottom flat<small class="block muted">So uneven feet stand on a flat face.</small></span></label>
+              <div class="field sub" id="finish-flatten-row"><span>Cut off</span><span class="val"><input type="number" id="finish-flatten-mm" min="0.1" max="50" step="0.1" value="0.6" /><span class="unit">mm</span></span></div>
+            </details>
           </div>
           <div class="step">
             <h2><span class="n">2</span>Stand it on the plate</h2>
-            <label class="check"><input type="checkbox" id="finish-flatten" /><span>Cut the bottom flat<small class="block muted">So uneven feet stand on a flat face.</small></span></label>
-            <div class="field sub" id="finish-flatten-row"><span>Cut off</span><span class="val"><input type="number" id="finish-flatten-mm" min="0.1" max="50" step="0.1" value="0.6" /><span class="unit">mm</span></span></div>
             <span class="field-label">Base</span>
             <div class="segmented" id="finish-base" role="group" aria-label="Base">
               <button type="button" data-base="none" class="active">None</button>
@@ -524,9 +552,12 @@
             </div>
             <div id="relief-colours"></div>
             <p id="relief-stamps-note" class="small muted"></p>
-            <label class="check"><input type="checkbox" id="relief-straighten" checked /><span>Straighten the colour borders first<small class="block muted">Smooths the stair steps of borders painted over big triangles.</small></span></label>
-            <div class="field" title="The gap an inlay leaves on its sides and bottom, so it drops into its pocket"><span>Inlay clearance</span><span class="val"><input type="number" id="relief-clearance" min="0" max="2" step="0.05" value="0.15" /><span class="unit">mm</span></span></div>
-            <label class="check"><input type="checkbox" id="relief-stamp-inlays" /><span>Inlays for sunk stamp layers too</span></label>
+            <details class="more" id="relief-colours-more">
+              <summary>More: borders and inlays</summary>
+              <label class="check"><input type="checkbox" id="relief-straighten" checked /><span>Straighten the colour borders first<small class="block muted">Smooths the stair steps of borders painted over big triangles.</small></span></label>
+              <div class="field" title="The gap an inlay leaves on its sides and bottom, so it drops into its pocket"><span>Inlay clearance</span><span class="val"><input type="number" id="relief-clearance" min="0" max="2" step="0.05" value="0.15" /><span class="unit">mm</span></span></div>
+              <label class="check"><input type="checkbox" id="relief-stamp-inlays" /><span>Inlays for sunk stamp layers too</span></label>
+            </details>
             <div class="actions"><button type="button" id="relief-colours-run" class="primary" disabled>Make relief</button></div>
           </div>
           <div class="step">
@@ -536,16 +567,19 @@
             <div class="field hidden" id="relief-pattern-file-row"><span>Picture</span><input type="file" id="relief-pattern-file" accept="image/*,.dds,.tga" /></div>
             <div class="field"><span>Tile size</span><span class="val"><input type="number" id="relief-scale" min="0.2" max="500" step="0.5" value="5" /><span class="unit">mm</span></span></div>
             <div class="field"><span>Depth</span><span class="val"><input type="number" id="relief-depth" min="0.02" max="20" step="0.05" value="0.4" /><span class="unit">mm</span></span></div>
-            <div class="field"><span>Angle</span><span class="val"><input type="number" id="relief-angle" min="-360" max="360" step="5" value="0" /><span class="unit">°</span></span></div>
-            <div class="field"><span>Laid on by</span><select id="relief-projection" aria-label="Projection"><option value="triplanar">From three sides</option><option value="planar">Along an axis</option><option value="cylinder">Round an axis</option><option value="sphere">Round its middle</option><option value="uv">Its UVs</option></select></div>
-            <div class="field"><span>Axis</span><select id="relief-axis" aria-label="Axis"><option value="z">Z (up)</option><option value="x">X</option><option value="y">Y</option></select></div>
-            <div class="field"><span>Direction</span><select id="relief-direction" aria-label="Direction"><option value="out">Raised out</option><option value="in">Cut in</option></select></div>
             <div class="field"><span>Where</span><select id="relief-area" aria-label="Where"><option value="all">All over</option><option value="colour">On a colour</option><option value="material">On a material</option><option value="part">On a part</option></select></div>
             <div class="field"><span></span><select id="relief-area-which" class="hidden" aria-label="Which"></select></div>
-            <div class="field" title="How far the pattern fades in from the edge of the area, so the surface doesn't tear there"><span>Fade in over</span><span class="val"><input type="number" id="relief-blend" min="0" max="50" step="0.5" value="1" /><span class="unit">mm</span></span></div>
-            <div class="field" title="How finely the surface is divided to carry the pattern"><span>Vertices</span><span class="val"><input type="number" id="relief-vertices" min="10" max="3000" step="50" value="400" /><span class="unit">thousand</span></span></div>
-            <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-texture-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
-            <label class="check"><input type="checkbox" id="relief-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
+            <details class="more" id="relief-texture-more">
+              <summary>More: angle, how it is laid on, direction, fade, detail</summary>
+              <div class="field"><span>Angle</span><span class="val"><input type="number" id="relief-angle" min="-360" max="360" step="5" value="0" /><span class="unit">°</span></span></div>
+              <div class="field"><span>Laid on by</span><select id="relief-projection" aria-label="Projection"><option value="triplanar">From three sides</option><option value="planar">Along an axis</option><option value="cylinder">Round an axis</option><option value="sphere">Round its middle</option><option value="uv">Its UVs</option></select></div>
+              <div class="field"><span>Axis</span><select id="relief-axis" aria-label="Axis"><option value="z">Z (up)</option><option value="x">X</option><option value="y">Y</option></select></div>
+              <div class="field"><span>Direction</span><select id="relief-direction" aria-label="Direction"><option value="out">Raised out</option><option value="in">Cut in</option></select></div>
+              <div class="field" title="How far the pattern fades in from the edge of the area, so the surface doesn't tear there"><span>Fade in over</span><span class="val"><input type="number" id="relief-blend" min="0" max="50" step="0.5" value="1" /><span class="unit">mm</span></span></div>
+              <div class="field" title="How finely the surface is divided to carry the pattern"><span>Vertices</span><span class="val"><input type="number" id="relief-vertices" min="10" max="3000" step="50" value="400" /><span class="unit">thousand</span></span></div>
+              <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-texture-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
+              <label class="check"><input type="checkbox" id="relief-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
+            </details>
             <p id="relief-texture-need" class="small warn hidden">Made on the watertight model too (see step 1).</p>
             <div class="actions"><button type="button" id="relief-texture-run" class="primary" disabled>Preview texture</button></div>
           </div>
@@ -555,13 +589,16 @@
             <label class="check"><input type="checkbox" id="relief-d-mesh-only" /><span>Mesh only<small class="block muted">Even out the spacing of its vertices, without moving the surface: no maps needed.</small></span></label>
             <p id="relief-maps" class="small"></p>
             <div class="field"><span>Vertices</span><span class="val"><input type="number" id="relief-d-vertices" min="10" max="3000" step="50" value="300" /><span class="unit">thousand</span></span></div>
-            <div class="field" title="How far new vertices bend onto the curved surface the shading describes"><span>Smooth</span><span class="val"><input type="number" id="relief-d-smooth" min="0" max="1" step="0.1" value="0.5" /></span></div>
             <div class="field"><span>Heights from</span><select id="relief-d-source" aria-label="Heights from"><option value="auto">Height map, else normal map</option><option value="normal">Normal maps</option><option value="height">Height maps</option></select></div>
             <div class="field"><span>Strength</span><span class="val"><input type="number" id="relief-d-strength" min="0" max="10" step="0.1" value="1" /><span class="unit">×</span></span></div>
-            <div class="field" title="For a height map that doesn't say: mid grey to white"><span>Height map depth</span><span class="val"><input type="number" id="relief-d-depth" min="0.01" max="20" step="0.1" value="0.5" /><span class="unit">mm</span></span></div>
-            <label class="check"><input type="checkbox" id="relief-d-detail" checked /><span>Add detail normal maps</span></label>
-            <label class="check"><input type="checkbox" id="relief-d-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
-            <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-d-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
+            <details class="more" id="relief-displace-more">
+              <summary>More: smoothing, map depth, detail, simplify</summary>
+              <div class="field" title="How far new vertices bend onto the curved surface the shading describes"><span>Smooth</span><span class="val"><input type="number" id="relief-d-smooth" min="0" max="1" step="0.1" value="0.5" /></span></div>
+              <div class="field" title="For a height map that doesn't say: mid grey to white"><span>Height map depth</span><span class="val"><input type="number" id="relief-d-depth" min="0.01" max="20" step="0.1" value="0.5" /><span class="unit">mm</span></span></div>
+              <label class="check"><input type="checkbox" id="relief-d-detail" checked /><span>Add detail normal maps</span></label>
+              <label class="check"><input type="checkbox" id="relief-d-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
+              <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-d-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
+            </details>
             <div class="actions"><button type="button" id="relief-displace-run" class="primary" disabled>Preview displace</button></div>
             <p id="relief-displace-why" class="small"></p>
           </div>
@@ -572,21 +609,6 @@
             <div class="field"><span>Thinnest wall</span><span class="val"><input type="number" id="relief-min-wall" min="0.1" max="20" step="0.1" value="1.2" /><span class="unit">mm</span></span></div>
             <div class="actions"><button type="button" id="relief-thickness-run" disabled>Show thickness</button></div>
             <p id="relief-thickness-info" class="small"></p>
-          </div>
-          <div class="step">
-            <h2><span class="n">5</span>Lithophane</h2>
-            <p class="small muted">A picture as a plate that shows it when lit from behind. It opens as a model of its own.</p>
-            <div class="field"><span>Picture</span><input type="file" id="relief-litho-file" accept="image/*,.dds,.tga" /></div>
-            <div class="field"><span>Width</span><span class="val"><input type="number" id="relief-litho-width" min="5" max="500" step="5" value="100" /><span class="unit">mm</span></span></div>
-            <div class="field"><span>Thinnest</span><span class="val"><input type="number" id="relief-litho-thin" min="0.2" max="10" step="0.1" value="0.8" /><span class="unit">mm</span></span></div>
-            <div class="field"><span>Thickest</span><span class="val"><input type="number" id="relief-litho-thick" min="0.3" max="20" step="0.1" value="3" /><span class="unit">mm</span></span></div>
-            <div class="field"><span>Frame</span><span class="val"><input type="number" id="relief-litho-border" min="0" max="30" step="0.5" value="3" /><span class="unit">mm</span></span></div>
-            <div class="field"><span>Detail</span><span class="val"><input type="number" id="relief-litho-step" min="0.05" max="2" step="0.05" value="0.25" /><span class="unit">mm</span></span></div>
-            <div class="field"><span>Shape</span><select id="relief-litho-shape" aria-label="Shape"><option value="flat">Flat</option><option value="curved">Curved</option></select></div>
-            <div class="field"><span>Curved round</span><span class="val"><input type="number" id="relief-litho-arc" min="10" max="359" step="10" value="120" /><span class="unit">°</span></span></div>
-            <label class="check"><input type="checkbox" id="relief-litho-invert" /><span>Negative (light is thick)</span></label>
-            <label class="check"><input type="checkbox" id="relief-litho-colour" /><span>Picture on it for colour layers<small class="block muted">Colour → From textures then paints it in your filaments.</small></span></label>
-            <div class="actions"><button type="button" id="relief-litho-run" class="primary" disabled>Make lithophane</button></div>
           </div>
           <div class="step">
             <h2>Applied</h2>
