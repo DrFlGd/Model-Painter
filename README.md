@@ -272,7 +272,41 @@ dialog).
    **Measure** (key M): click two points on the model for the distance
    between them, straight across (with how far apart they are along X, Y and
    Z) and over the surface. A third click starts again.
-8. **Print** (optional): what printing the paint will take, and checks.
+8. **Relief** (optional, on the watertight model): real relief, each step
+   shown first as a preview and then **Applied** in place of the watertight
+   model (**Undo last** and **Back to the watertight model** take it back;
+   the settings stay in the tab and the project, so a step can be made
+   again).
+   - **Raise and sink colours**: each colour raised (+) or sunk (−) by its
+     height in mm, its walls square to the surface in its own colour; the
+     colour borders can be straightened first. A stamp's layers and its
+     sticker border can have heights of their own (in the stamp's panel on
+     the Paint tab), the border following the surface or laid flat; those
+     win over the colours'. A sunk colour can be an **inlay**: its pocket
+     made as a part of its own, the clearance smaller, which **3MF split by
+     colour** saves with the other parts.
+   - **Texture**: a pattern made real over the model, or on one colour,
+     material or part of it, fading in at the edge: knurling, diamond plate,
+     hexagons, bricks, dots, ribs, basket weave, sand, hammered, stone,
+     leather and wood grain (drawn by the app, repeating without a seam), or
+     any picture (light is high). It is laid on from three sides, along an
+     axis, round an axis (fitted a whole number of times round, so no seam),
+     round the middle or by the model's UVs, at a tile size, depth and angle,
+     raised or cut in.
+   - **Mesh and Displace**: as Dark STL does, for a model whose materials
+     have normal, height or detail normal maps (a glTF from Dark STL brings
+     them, see `docs/INTERCHANGE.md`): the surface evened out to the number
+     of vertices you set, bent onto the curve its shading describes, and
+     moved by the heights the maps give (a normal map's slopes worked out on
+     the mesh itself, so UV seams don't tear), thin parts kept from being
+     pushed through themselves.
+   - **Simplify** to a number of triangles, keeping paint borders, UV seams
+     and sharp edges; **Show thickness** colours walls thinner than you set.
+   - **Lithophane**: a picture made into a plate (flat or curved, with a
+     frame) whose thickness follows its darkness, opened as a model of its
+     own; with **Picture on it** the Textures tab can paint it in your
+     filaments.
+9. **Print** (optional): what printing the paint will take, and checks.
    **Plan the colour changes** slices the paint into layers as a slicer
    prints it (at the layer height you set) and counts the filament changes,
    in each layer and in all, the filament purged (at the volume you set per
@@ -289,7 +323,7 @@ dialog).
    several models or cut pieces out on your printer's bed (arranged for you,
    dragged to move, turned a quarter round, copies added) and saves them as
    one 3MF, each its own object with its own paint, in one palette.
-9. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
+10. **Save**: a painted 3MF (filament *n* is colour *n*; colour 1 is the
    object's own filament), a 3MF split into one solid part per colour (for a
    closed model, such as the watertight one; **Colour depth** says how deep
    each colour goes), a **Bambu mixing 3MF (P3C)** for a model painted in
