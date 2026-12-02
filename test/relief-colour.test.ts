@@ -111,3 +111,32 @@ test('straightening moves a jagged border in its plane only', () => {
   const s = straightenBorders(mesh, colour, { rounds: 3 });
   for (let i = 2; i < s.mesh.positions.length; i += 3) assert.equal(s.mesh.positions[i], 0);
 });
+
+import { decimate } from '../src/core/relief/decimate.ts';
+import { subdivideToVertexCount } from '../src/core/relief/subdivide.ts';
+
+test('decimation brings a dense sphere down to its target, staying closed and round', () => {
+  // an octahedron subdivided and pushed onto a sphere of radius 10
+  const P = [10, 0, 0, -10, 0, 0, 0, 10, 0, 0, -10, 0, 0, 0, 10, 0, 0, -10];
+  const T = [0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5];
+  const s = subdivideToVertexCount(fromIndexed({ positions: Float32Array.from(P), triangles: Uint32Array.from(T) }), 20000);
+  for (let v = 0; v < s.positions.length; v += 3) { const l = Math.hypot(s.positions[v], s.positions[v + 1], s.positions[v + 2]); for (let d = 0; d < 3; d++) s.positions[v + d] *= 10 / l; }
+  const n = s.triangles.length / 3;
+  // the top half colour 2: its border (the equator) must stay
+  const label = Int32Array.from({ length: n }, (_, f) => (s.positions[s.triangles[f * 3] * 3 + 2] + s.positions[s.triangles[f * 3 + 1] * 3 + 2] + s.positions[s.triangles[f * 3 + 2] * 3 + 2] > 0 ? 1 : 0));
+  const t0 = performance.now();
+  const d = decimate({ positions: s.positions, triangles: s.triangles, label }, { target: 2000 });
+  const ms = performance.now() - t0;
+  const m = d.triangles.length / 3;
+  assert.ok(m <= 2000 && m > 1800, `${m} triangles`);
+  assert.ok(isClosed(d.triangles, d.positions.length / 3), 'closed');
+  let worst = 0;
+  for (let v = 0; v < d.positions.length; v += 3) worst = Math.max(worst, Math.abs(Math.hypot(d.positions[v], d.positions[v + 1], d.positions[v + 2]) - 10));
+  assert.ok(worst < 0.15, `off the sphere by ${worst}`);
+  // the colour border is still the equator: every triangle on one side
+  for (let t = 0; t < m; t++) {
+    const z = [0, 1, 2].map((k) => d.positions[d.triangles[t * 3 + k] * 3 + 2]);
+    if (label[d.source[t]] === 1) assert.ok(Math.min(...z) > -1e-6); else assert.ok(Math.max(...z) < 1e-6);
+  }
+  assert.ok(ms < 5000, `${ms} ms`);
+});
