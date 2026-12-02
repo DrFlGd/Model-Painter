@@ -19,6 +19,8 @@
         <button data-tab="paint" id="paint-tab-button">Paint</button>
       </nav>
       <div class="top-actions">
+        <button id="library" title="Saved projects and autosaves" aria-label="Library">Library</button>
+        <span class="sep"></span>
         <button id="undo" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M5.5 3 2.5 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H7"/></svg></button>
         <button id="redo" class="icon" title="Redo (Ctrl+Y)" aria-label="Redo" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M10.5 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H9"/></svg></button>
         <span class="sep"></span>
@@ -264,30 +266,60 @@
               <p id="corners-info" class="small muted">No corners yet.</p>
             </div>
             <div id="tool-text" class="tool hidden">
-              <div class="field"><span>Text</span><input type="text" id="text-value" value="TEXT" /></div>
+              <div class="field stack"><span>Text</span><textarea id="text-value" rows="2" spellcheck="false" aria-label="Text">TEXT</textarea></div>
+              <div class="field"><span>Font</span><button type="button" id="text-font" class="font-button" title="Choose a font: every one is shown with your text">Montserrat Bold</button></div>
               <div class="slider">
-                <div class="slider-head"><span>Letter height</span><span class="val"><input type="number" id="text-size-num" step="0.5" min="1" max="60" /><span class="unit">mm</span></span></div>
+                <div class="slider-head"><span title="The height of a capital letter">Letter height</span><span class="val"><input type="number" id="text-size-num" step="0.5" min="1" max="60" /><span class="unit">mm</span></span></div>
                 <input type="range" id="text-size" min="1" max="60" step="0.5" value="8" />
               </div>
               <div class="slider">
                 <div class="slider-head"><span>Angle</span><span class="val"><input type="number" id="text-angle-num" step="5" min="-180" max="180" /><span class="unit">°</span></span></div>
                 <input type="range" id="text-angle" min="-180" max="180" step="5" value="0" />
               </div>
-              <div class="field"><span>Font</span>
-                <select id="text-font">
-                  <option value="bold 1px sans-serif">Sans, bold</option>
-                  <option value="1px sans-serif">Sans</option>
-                  <option value="bold 1px serif">Serif, bold</option>
-                  <option value="1px serif">Serif</option>
-                  <option value="bold 1px monospace">Mono, bold</option>
-                </select>
+              <div class="slider">
+                <div class="slider-head"><span>Letter spacing</span><span class="val"><input type="number" id="text-spacing-num" step="0.1" min="-3" max="10" /><span class="unit">mm</span></span></div>
+                <input type="range" id="text-spacing" min="-3" max="10" step="0.1" value="0" />
               </div>
-              <p class="small muted">Move over the model to see where it goes, click to stamp it as seen from the camera.</p>
+              <div class="slider">
+                <div class="slider-head"><span title="Baseline to baseline, as a multiple of the font's size">Line spacing</span><span class="val"><input type="number" id="text-lines-num" step="0.05" min="0.7" max="3" /><span class="unit">×</span></span></div>
+                <input type="range" id="text-lines" min="0.7" max="3" step="0.05" value="1.2" />
+              </div>
+              <span class="field-label">Lines</span>
+              <div class="segmented" id="text-align" role="group" aria-label="Line alignment">
+                <button type="button" data-align="left">Left</button>
+                <button type="button" data-align="center" class="active">Centre</button>
+                <button type="button" data-align="right">Right</button>
+              </div>
+              <span class="field-label">Curve</span>
+              <div class="segmented" id="text-curve" role="group" aria-label="Curve">
+                <button type="button" data-curve="none" class="active">Straight</button>
+                <button type="button" data-curve="top" title="Along the top of a circle, letters standing outwards">Arch up</button>
+                <button type="button" data-curve="bottom" title="Along the bottom of a circle, letters standing inwards">Arch down</button>
+              </div>
+              <div class="slider hidden" id="text-radius-row">
+                <div class="slider-head"><span title="The circle the letters stand on">Radius</span><span class="val"><input type="number" id="text-radius-num" step="1" min="3" max="300" /><span class="unit">mm</span></span></div>
+                <input type="range" id="text-radius" min="3" max="300" step="1" value="30" />
+              </div>
+              <span class="field-label">Outline</span>
+              <div class="segmented" id="text-outline" role="group" aria-label="Outline">
+                <button type="button" data-outline="none" class="active">None</button>
+                <button type="button" data-outline="around" title="A border round each letter">Around letters</button>
+                <button type="button" data-outline="bubble" title="One patch round the whole text, its gaps and holes filled">Bubble</button>
+              </div>
+              <div id="text-outline-rows" class="hidden">
+                <div class="slider">
+                  <div class="slider-head"><span>Outline width</span><span class="val"><input type="number" id="text-outline-width-num" step="0.1" min="0.2" max="10" /><span class="unit">mm</span></span></div>
+                  <input type="range" id="text-outline-width" min="0.2" max="10" step="0.1" value="1.5" />
+                </div>
+                <div class="field"><span>Outline colour</span><span class="outline-colour"><span id="text-outline-swatch" class="chip-swatch"></span><select id="text-outline-colour" aria-label="Outline colour"></select></span></div>
+              </div>
+              <p id="text-info" class="small muted">Move over the model to see where it goes, click to stamp it as seen from the camera. Letter height is the height of a capital.</p>
             </div>
             <div id="tool-image" class="tool hidden">
-              <div id="stamp-preview" class="image-preview checker"><div class="image-empty">No picture yet<br /><span class="muted small">PNG, JPG, WebP, DDS, TGA or SVG</span></div></div>
+              <div id="stamp-preview" class="image-preview checker"><div class="image-empty">No picture yet<br /><span class="muted small">PNG, JPG, WebP, DDS, TGA or SVG, or an icon</span></div></div>
               <div class="row">
                 <label class="btn primary file-btn"><input type="file" id="stamp-file" accept="image/*,.svg,.dds,.tga" />Choose picture…</label>
+                <button id="stamp-icon" title="Over 1,000 one-colour icons, painted in the highlighted colour">Icon…</button>
                 <button id="stamp-adjust" disabled title="Background, colours, cleanup and exposure">Prepare image…</button>
               </div>
               <div class="slider">
@@ -299,7 +331,7 @@
                 <input type="range" id="stamp-angle" min="-180" max="180" step="5" value="0" />
               </div>
               <label class="check"><input type="checkbox" id="stamp-one" /><span>All of it in the highlighted colour</span></label>
-              <p id="stamp-info" class="small muted">Choose a picture, move over the model to see where it goes, click to paint it on as seen from the camera. Its colours are added to the palette.</p>
+              <p id="stamp-info" class="small muted">Choose a picture or an icon, move over the model to see where it goes, click to paint it on as seen from the camera. Its colours are added to the palette.</p>
             </div>
             <div id="tool-pick" class="tool hidden">
               <p class="small muted">Click the model to paint with the colour under the pointer.</p>
@@ -326,11 +358,19 @@
             <button id="view-move" class="icon" aria-pressed="false" title="Move the view: drag to slide it across (H). You can also hold Space and drag, or drag with the middle mouse button." aria-label="Move the view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 1.5v13M1.5 8h13M8 1.5 6 3.5M8 1.5l2 2M8 14.5l-2-2M8 14.5l2-2M1.5 8l2-2M1.5 8l2 2M14.5 8l-2-2M14.5 8l-2 2"/></svg></button>
             <button id="view-fit" class="icon" title="Fit the model in view (F)" aria-label="Fit in view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/></svg></button>
           </div>
+          <div class="tool-group views" id="views" role="group" aria-label="Look from">
+            <button data-view="iso" title="From the front right, above (numpad 0)">Iso</button>
+            <button data-view="front" title="From the front (numpad 1)">Front</button>
+            <button data-view="back" title="From the back (Ctrl + numpad 1)">Back</button>
+            <button data-view="left" title="From the left (Ctrl + numpad 3)">Left</button>
+            <button data-view="right" title="From the right (numpad 3)">Right</button>
+            <button data-view="top" title="From above (numpad 7)">Top</button>
+          </div>
         </div>
         <div id="empty" class="empty">
           <div>
             <h2>Drop a model here</h2>
-            <p class="muted">or its folder, so its textures come with it.<br />Then paint it from its textures, or by hand, and save a painted 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer.</p>
+            <p class="muted">or its folder, so its textures come with it, or a project (.mpaint).<br />Then paint it from its textures, or by hand, and save a painted 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer.</p>
           </div>
         </div>
         <div id="view-hint" class="view-hint small muted" aria-hidden="true"></div>
@@ -342,7 +382,20 @@
       </div>
 
       <aside class="side right" aria-label="Export">
-        <div class="group-static">
+        <div class="group-static" id="project-panel">
+          <h3 class="panel-title">Project</h3>
+          <div class="export">
+            <button class="export-btn" id="project-save" disabled title="Ctrl+S">Save to library<small>Everything as it is, to open again: the model and its textures, the watertight model, the cuts, the paint and the settings (Ctrl+S)</small></button>
+          </div>
+          <div class="row project-row">
+            <button id="project-save-as" disabled title="Save to the library as a new project (Ctrl+Shift+S)">Save as…</button>
+            <button id="project-file" disabled title="Save the project as a .mpaint file, to keep or pass on; open it again like a model (Ctrl+O)">Save file…</button>
+            <button id="library-open" title="Saved projects and autosaves">Library…</button>
+          </div>
+          <label class="check"><input type="checkbox" id="autosave" checked /><span>Autosave to the library<small class="block muted">When you pause, so the work is not lost if the app or the page closes.</small></span></label>
+          <p id="project-info" class="small muted">Open a model, or a project from the library.</p>
+        </div>
+        <div class="group-static" id="export-panel">
           <h3 class="panel-title">Save</h3>
           <div class="field stack"><span>Name</span><input type="text" id="export-name" value="model" /></div>
           <div class="segmented export-what" id="export-what" role="group" aria-label="What to save">
@@ -350,12 +403,14 @@
             <button type="button" data-what="pieces" id="export-what-pieces" disabled title="Cut it first (Cut tab)">Each piece</button>
           </div>
           <label class="check hidden" id="export-flat-row" title="Each piece turned so its biggest flat cut face (without pegs or a tongue on it) lies on the plate, centred; dowels stand on end"><input type="checkbox" id="export-flat" checked /><span>Lay the pieces flat to print<small class="block muted">Off: they keep their place in the model.</small></span></label>
+          <label class="check hidden" id="export-one-row" title="One file with every piece as an object of its own, set side by side on the plate 5 mm apart"><input type="checkbox" id="export-one" /><span>All in one file<small class="block muted">Each piece its own object, side by side on the plate. Off: a file per piece in a new folder.</small></span></label>
           <div class="export">
-            <button class="export-btn primary" id="export-3mf" disabled>Painted 3MF<small>One object with its paint: Bambu Studio, OrcaSlicer, PrusaSlicer</small></button>
+            <button class="export-btn primary" id="export-3mf" disabled>Painted 3MF<small>Its paint for Bambu Studio, OrcaSlicer and PrusaSlicer, and its colours by name for any 3MF reader</small></button>
             <button class="export-btn" id="export-split" disabled>3MF split by colour<small>A solid part per colour, for slicers without paint (needs a closed model)</small></button>
             <button class="export-btn" id="export-stl" disabled>STL<small>The shape only, at print size</small></button>
           </div>
-          <div class="field hidden" id="split-depth-row"><span>Colour depth</span><span class="val"><input type="number" id="split-depth" min="0.2" max="10" step="0.1" value="1.2" /><span class="unit">mm</span></span></div>
+          <label class="check" title="Untick to cut the paint into triangles of their own, each one colour: any 3MF reader shows the colours, and Bambu Studio asks which of your filaments prints each. OrcaSlicer and PrusaSlicer read only slicer paint, so leave it ticked for them."><input type="checkbox" id="export-keep" checked /><span>Paint inside triangles stays slicer paint<small class="block muted">Off: the paint is cut into triangles of its own, for 3MF readers without slicer paint.</small></span></label>
+          <div class="field" id="split-depth-row" title="How deep each colour reaches into the model in a 3MF split by colour"><span>Colour depth (split by colour)</span><span class="val"><input type="number" id="split-depth" min="0.2" max="10" step="0.1" value="1.2" /><span class="unit">mm</span></span></div>
           <label class="check"><input type="checkbox" id="export-thumb" checked /><span>Picture for the slicer's file list</span></label>
           <p id="export-info" class="small muted"></p>
         </div>

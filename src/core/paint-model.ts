@@ -18,6 +18,7 @@ import {
   codeShares, type Bary, type PaintNode,
 } from './paint-tree.ts';
 import { faceAdjacency, faceNormals, spreads, type FillRule } from './paint-fill.ts';
+import type { RGB } from './colour.ts';
 
 /** A screen picture of what to paint: per pixel a palette index, or −1 for nothing; row 0 at the top. */
 export interface LabelImage { labels: Int16Array; width: number; height: number }
@@ -42,10 +43,21 @@ export const MAX_DEPTH = 24;
 /** colours a slicer's paint can hold (OrcaSlicer reads 16 filaments) */
 export const MAX_COLOURS = 16;
 
-/** A step to undo or redo: the triangles it changed and what they were, or (a change to all of them) the whole paint before it. */
+/** The colours the paint is in (colour n is filament n + 1) and their names ('' for one named from its colour). */
+export interface Palette { colours: RGB[]; names: string[] }
+
+const copyPalette = (p: Palette): Palette => ({ colours: p.colours.map((c) => [c[0], c[1], c[2]] as RGB), names: p.names.slice() });
+
+/**
+ * A step to undo or redo: the triangles it changed and what they were, or (a
+ * change to all of them) the whole paint before it; and the palette before
+ * it, when the step changed that too (a colour removed, a texture's colours,
+ * a stamp's new colours), so the colours and the paint come back together.
+ */
 interface Change {
   faces: Map<number, { m: number; code: string | undefined }>;
   full?: { faceMaterial: Uint8Array; codes: Map<number, string> };
+  palette?: Palette;
 }
 
 const stateOf = (m: number) => m + 1;
@@ -67,6 +79,7 @@ export class PaintModel {
   private undoStack: Change[] = [];
   private redoStack: Change[] = [];
   private current: Change | null = null;
+  private colours: Palette = { colours: [], names: [] };
   private adjacency: Int32Array | null = null;
   private normals: Float32Array | null = null;
   /** trees decoded for the step under way */
@@ -131,7 +144,7 @@ export class PaintModel {
   }
 
   private endStep() {
-    if (this.current && (this.current.faces.size || this.current.full)) {
+    if (this.current && (this.current.faces.size || this.current.full || this.current.palette)) {
       this.undoStack.push(this.current);
       if (this.undoStack.length > 100) this.undoStack.shift();
       this.redoStack = [];
@@ -151,7 +164,7 @@ export class PaintModel {
       this.faceMaterial.set(change.full.faceMaterial);
       this.codes = new Map(change.full.codes);
       this.all = true;
-      return back;
+      return this.swapPalette(change, back);
     }
     const back: Change = { faces: new Map() };
     for (const [f, s] of change.faces) {
@@ -161,6 +174,14 @@ export class PaintModel {
       this.dirty.add(f);
     }
     if (change.faces.size > this.count / 4) this.all = true;
+    return this.swapPalette(change, back);
+  }
+
+  private swapPalette(change: Change, back: Change): Change {
+    if (!change.palette) return back;
+    back.palette = copyPalette(this.colours);
+    this.colours = copyPalette(change.palette);
+    this.paletteChanged();
     return back;
   }
 
@@ -182,7 +203,30 @@ export class PaintModel {
     return true;
   }
 
-  get canUndo(): boolean { return this.undoStack.length > 0 || !!this.current?.faces.size || !!this.current?.full; }
+  get canUndo(): boolean { return this.undoStack.length > 0 || !!this.current?.faces.size || !!this.current?.full || !!this.current?.palette; }
+
+  // ---------- the palette ----------
+
+  /** The colours the paint is in, and their names, as last given (undo and redo may bring back an earlier one). */
+  get palette(): Palette { return this.colours; }
+
+  /**
+   * Takes a new palette. `undoable`: the step under way keeps the palette
+   * before it, so undoing the step brings the old colours back with the old
+   * paint (call it after the paint change of the same step, as a whole-paint
+   * change starts a step of its own).
+   */
+  usePalette(colours: RGB[], names: string[] = [], undoable = false): void {
+    if (undoable) {
+      if (!this.current) this.current = { faces: new Map() };
+      this.current.palette ??= copyPalette(this.colours);
+    }
+    this.colours = copyPalette({ colours, names: colours.map((_, i) => names[i] ?? '') });
+    this.paletteChanged();
+  }
+
+  /** Called after the palette changed (the viewer shows the new colours). */
+  protected paletteChanged(): void {}
   get canRedo(): boolean { return this.redoStack.length > 0; }
 
   // ---------- trees ----------

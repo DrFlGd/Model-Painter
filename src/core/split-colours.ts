@@ -50,30 +50,51 @@ export async function splitByMaterial(mesh: IndexedMesh, faceMaterial: Uint8Arra
   // the colour covering most of the surface (not the most faces: paint inside faces makes many small ones)
   const base = opts.base ?? areas.indexOf(Math.max(...areas));
   const warnings: string[] = [];
+  // every manifold made here lives on the WASM heap until deleted: each is freed once it is no longer needed
   const solid = await toManifold(mesh);
   const skins: { material: number; solid: ManifoldT }[] = [];
   let taken: ManifoldT | null = null;
-  for (let m = 0; m < materialCount; m++) {
-    if (m === base || counts[m] === 0) continue;
-    const faces: number[] = [];
-    for (let t = 0; t < n; t++) if (faceMaterial[t] === m) faces.push(t);
-    let skin = (await toManifold(skinMesh(mesh, faces, depth))).intersect(solid);
-    if (taken) skin = skin.subtract(taken);
-    const pieces = skin.decompose().filter((p) => p.volume() > 0.05);
-    if (!pieces.length) { warnings.push(`colour ${m + 1} has no volume left; its faces were too few or too thin`); continue; }
-    skin = pieces.length === 1 ? pieces[0] : Manifold.union(pieces);
-    taken = taken ? taken.add(skin) : skin;
-    skins.push({ material: m, solid: skin });
+  /** the pieces of `m` big enough to keep, as one manifold (null for none); `m` and the pieces left out are freed */
+  const keep = (m: ManifoldT): { solid: ManifoldT | null; count: number } => {
+    const pieces = m.decompose();
+    m.delete();
+    const kept = pieces.filter((p) => p.volume() > 0.05);
+    for (const p of pieces) if (!kept.includes(p)) p.delete();
+    if (!kept.length) return { solid: null, count: 0 };
+    if (kept.length === 1) return { solid: kept[0], count: 1 };
+    const whole = Manifold.union(kept);
+    for (const p of kept) p.delete();
+    return { solid: whole, count: kept.length };
+  };
+  try {
+    for (let m = 0; m < materialCount; m++) {
+      if (m === base || counts[m] === 0) continue;
+      const faces: number[] = [];
+      for (let t = 0; t < n; t++) if (faceMaterial[t] === m) faces.push(t);
+      const shell = await toManifold(skinMesh(mesh, faces, depth));
+      let skin = shell.intersect(solid);
+      shell.delete();
+      if (taken) { const rest = skin.subtract(taken); skin.delete(); skin = rest; }
+      const kept = keep(skin);
+      if (!kept.solid) { warnings.push(`colour ${m + 1} has no volume left; its faces were too few or too thin`); continue; }
+      // what the skins so far take (a copy of the first, as the skin itself is kept apart)
+      const more: ManifoldT = taken ? taken.add(kept.solid) : kept.solid.translate([0, 0, 0]);
+      taken?.delete();
+      taken = more;
+      skins.push({ material: m, solid: kept.solid });
+    }
+    const core = keep(taken ? solid.subtract(taken) : solid.translate([0, 0, 0]));
+    if (!core.count) warnings.push('nothing is left for the base colour: the skins cover the whole part');
+    else if (core.count > 1) warnings.push(`the base is ${core.count} separate pieces`);
+    const parts: ColourPart[] = [];
+    if (core.solid) { parts.push({ material: base, mesh: fromManifold(core.solid), volume: core.solid.volume() }); core.solid.delete(); }
+    for (const s of skins) parts.push({ material: s.material, mesh: fromManifold(s.solid), volume: s.solid.volume() });
+    return { parts, base, warnings };
+  } finally {
+    solid.delete();
+    taken?.delete();
+    for (const s of skins) s.solid.delete();
   }
-  let core = taken ? solid.subtract(taken) : solid;
-  const corePieces = core.decompose().filter((p) => p.volume() > 0.05);
-  if (!corePieces.length) warnings.push('nothing is left for the base colour: the skins cover the whole part');
-  else if (corePieces.length > 1) warnings.push(`the base is ${corePieces.length} separate pieces`);
-  core = corePieces.length === 1 ? corePieces[0] : corePieces.length ? Manifold.union(corePieces) : core;
-  const parts: ColourPart[] = [];
-  if (corePieces.length) parts.push({ material: base, mesh: fromManifold(core), volume: core.volume() });
-  for (const s of skins) parts.push({ material: s.material, mesh: fromManifold(s.solid), volume: s.solid.volume() });
-  return { parts, base, warnings };
 }
 
 /**

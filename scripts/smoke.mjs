@@ -3,8 +3,11 @@
 // texture (or vertex colours) and saved as a painted 3MF, which is read back.
 // Then a model of overlapping parts made watertight on the Finish tab, cut
 // into pieces with joints on the Cut tab and each piece saved, and the hand
-// tools on a cube. Run with `npm run smoke` (it builds first); it needs
-// Playwright's Chromium.
+// tools on a cube, with text in a bundled font and an icon stamped on it,
+// the views, and the Save choices (baked paint, every piece in one file); the
+// work saved as a project file and to the library, and opened again as it
+// was, after a reload too. Run with `npm run smoke` (it builds first); it
+// needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
@@ -230,7 +233,7 @@ async function paintAndSave(name, colours = 4) {
   await download.saveAs(file);
   const xml = unzip(readFileSync(file)).get('3D/3dmodel.model').toString();
   const palette = /ModelPainter:Palette">([^<]*)</.exec(xml)?.[1] ?? '';
-  return { result, palette, painted: (xml.match(/paint_color="/g) ?? []).length, thumbnail: unzip(readFileSync(file)).has('Metadata/thumbnail.png') };
+  return { result, palette, xml, painted: (xml.match(/paint_color="/g) ?? []).length, thumbnail: unzip(readFileSync(file)).has('Metadata/thumbnail.png') };
 }
 
 for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']], ['Collada', ['cube.dae', 'quarters.png']], ['FBX', ['cube.fbx', 'quarters.png']]]) {
@@ -242,6 +245,8 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const colours = r.palette.split(';');
   check(colours.length === 4, `${label} painted in 4 colours: ${r.palette} (${r.result})`);
   check(r.painted > 0 && r.thumbnail, `${label} 3MF has paint on ${r.painted} triangles and a thumbnail`);
+  const bases = [...r.xml.matchAll(/<base name="([^"]+)" displaycolor="(#[0-9A-F]{8})"\/>/g)];
+  check(bases.length === 4 && bases.every((b) => b[1].length > 0) && /<triangle [^>]*pid="1" p1="\d+"/.test(r.xml), `${label} 3MF names its colours in a colour list: ${bases.map((b) => `${b[1]} ${b[2]}`).join(', ')}`);
 }
 {
   const info = await open(['cube.ply']);
@@ -363,6 +368,19 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await stls.saveAs(join(out, 'pieces-stl.zip'));
   const stlNames = [...unzip(readFileSync(join(out, 'pieces-stl.zip'))).keys()];
   check(stlNames.length === 2 && stlNames.every((n) => n.endsWith('.stl')), `and as STLs: ${stlNames.join(', ')}`);
+  // all in one file: each piece its own object, side by side
+  await page.check('#export-one');
+  const [one] = await Promise.all([page.waitForEvent('download'), page.click('#export-3mf')]);
+  check(one.suggestedFilename() === 'parts_pieces.3mf', `all in one file: ${one.suggestedFilename()}`);
+  await one.saveAs(join(out, 'parts_pieces.3mf'));
+  {
+    const xml = unzip(readFileSync(join(out, 'parts_pieces.3mf'))).get('3D/3dmodel.model').toString();
+    const items = [...xml.matchAll(/<item objectid="\d+" transform="([^"]+)"/g)].map((m) => m[1].split(' ').slice(9).map(Number));
+    check((xml.match(/<object /g) ?? []).length === 2 && items.length === 2 && Math.hypot(items[0][0] - items[1][0], items[0][1] - items[1][1]) > 5 && (xml.match(/paint_color="/g) ?? []).length > 0,
+      `the pieces are two painted objects set apart: ${JSON.stringify(items)}`);
+    check(/2 pieces in parts_pieces\.3mf, each its own object/.test(await page.textContent('#export-info')), `the save says so: ${await page.textContent('#export-info')}`);
+  }
+  await page.uncheck('#export-one');
   // dowels: the joint changed shows the pieces out of date until cut again
   await page.click('#cut-show button[data-show="model"]');
   await page.click('#cut-joint button[data-joint="dowels"]');
@@ -381,13 +399,59 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.click('#export-what button[data-what="model"]');
 }
 
+// a project: the work saved as a .mpaint and opened again, with the watertight model, both paints, the cuts and the pieces
+{
+  const state = () => page.evaluate(() => {
+    const m = window.modelPainter, p = m.paint;
+    return {
+      shown: m.shown, n: p.count, faces: Array.from(p.faceMaterial).join(''), codes: JSON.stringify([...p.codes].sort((a, b) => a[0] - b[0])), palette: JSON.stringify(m.palette),
+      positions: Array.from(m.loaded.model.mesh.positions.slice(0, 30)).map((v) => v.toFixed(4)).join(','), materials: m.loaded.model.materials.length,
+      pieces: m.cut.pieces.map((x) => `${x.name}:${x.model.mesh.triangles.length}:${x.model.paint?.codes.size}`).join(';'),
+      cuts: document.getElementById('cut-list').textContent, size: document.getElementById('size-info').textContent,
+    };
+  });
+  await page.click('button[data-tab="cut"]');
+  const cutStale = await page.isVisible('#cut-stale');
+  const before = await state();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#project-file')]);
+  const file = join(out, 'parts.mpaint');
+  await download.saveAs(file);
+  const parts = unzip(readFileSync(file));
+  const head = JSON.parse(parts.get('project.json').toString());
+  check(head.format === 'model-painter-project' && head.version === 1 && parts.has('finished/codes.bin') && parts.has('pieces/0/positions.f32') && [...parts.keys()].some((k) => k.startsWith('textures/')),
+    `the project file keeps both models, the pieces and the texture: ${[...parts.keys()].length} files`);
+  await open(['cube.ply']);
+  // work never saved, changed, is autosaved into a project of its own
+  const auto = await page.evaluate(async () => {
+    document.getElementById('fill-all').click();
+    await window.modelPainter.autosave();
+    const id = window.modelPainter.project.id;
+    const m = (await window.modelPainter.library.list()).find((x) => x.id === id);
+    return m && { name: m.name, named: m.named, auto: m.auto, triangles: m.triangles };
+  });
+  check(auto?.auto && !auto.named && auto.triangles === 12, `changed work never saved is autosaved to the library: ${JSON.stringify(auto)}`);
+  await page.evaluate(() => { document.getElementById('status').textContent = ''; });
+  await page.setInputFiles('#model-file', file);
+  await page.waitForFunction(() => /as it was saved|couldn't|:/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
+  check(/is open as it was saved, with its pieces/.test(await page.textContent('#status')), `the project opens: ${await page.textContent('#status')}`);
+  const after = await state();
+  check(JSON.stringify(after) === JSON.stringify(before), `the watertight model, its paint, the palette, the cuts and the pieces come back as they were${JSON.stringify(after) === JSON.stringify(before) ? '' : `: ${JSON.stringify(before)} / ${JSON.stringify(after)}`}`);
+  check((await page.isVisible('#cut-stale')) === cutStale && cutStale, `a cut moved since cutting still says so: ${await page.textContent('#cut-stale')}`);
+  await page.click('button[data-tab="finish"]');
+  check(await page.isHidden('#finish-stale'), 'the watertight model is not out of date after opening');
+  await page.click('#finish-show button[data-show="original"]');
+  const original = await page.evaluate(() => ({ n: window.modelPainter.paint.count, codes: window.modelPainter.paint.codes.size }));
+  check(original.n === 26 && original.codes > 0, `and the original, with its own paint: ${JSON.stringify(original)}`);
+  await page.click('#finish-show button[data-show="finished"]');
+}
+
 // the hand tools on the cube
 await open(['cube.obj', 'cube.mtl', 'quarters.png']);
 await page.click('button[data-tab="paint"]');
 const box = await page.locator('#stage > canvas').first().boundingBox();
 const mid = [box.x + box.width / 2, box.y + box.height / 2];
 const statusText = () => page.textContent('#status');
-const paintState = () => page.evaluate(() => { const p = window.modelPainter.paint; return { codes: p.codes.size, faces: Array.from(p.faceMaterial).join(''), paint: Array.from(p.codes.entries()).join('|') }; });
+const paintState = () => page.evaluate(() => { const p = window.modelPainter.paint; return { codes: p.codes.size, faces: Array.from(p.faceMaterial).join(''), paint: Array.from(p.codes.entries()).sort((a, b) => a[0] - b[0]).join('|') }; });
 const target = () => page.evaluate(() => window.modelPainter.stage.controls.target.toArray().map((v) => Math.round(v * 100) / 100).join(','));
 const fillMode = (m) => page.check(`#fill-modes input[value="${m}"]`);
 const undo = async () => { await page.keyboard.press('Control+z'); await page.waitForTimeout(150); };
@@ -481,6 +545,213 @@ await drag('left', 30, 0);
 check(JSON.stringify(await paintState()) !== JSON.stringify(before), 'after Space is let go, a left drag paints again');
 await undo();
 await page.screenshot({ path: join(out, 'paint.png') });
+
+// the views: each looks at the model from its side, by button and by the keypad
+{
+  const looking = () => page.evaluate(() => { const st = window.modelPainter.stage; const d = st.camera.position.clone().sub(st.controls.target).normalize(); return [d.x, d.y, d.z].map((v) => Math.round(v * 100) / 100); });
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.02);
+  const want = { front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 0, 1] };
+  for (const [view, dir] of Object.entries(want)) {
+    await page.click(`#views button[data-view="${view}"]`);
+    await page.waitForTimeout(100);
+    const got = await looking();
+    check(near(got, dir), `${view} looks from ${JSON.stringify(dir)}: ${JSON.stringify(got)}`);
+  }
+  await page.keyboard.press('Numpad1');
+  await page.waitForTimeout(100);
+  check(near(await looking(), want.front), 'numpad 1 looks from the front');
+  await page.keyboard.press('Control+Numpad3');
+  await page.waitForTimeout(100);
+  check(near(await looking(), want.left), 'Ctrl + numpad 3 looks from the left');
+  await page.click('#views button[data-view="iso"]');
+}
+
+// number boxes: a typed value is held to the box's range and rounded
+await page.fill('#brush-num', '999');
+await page.dispatchEvent('#brush-num', 'change');
+const brushMax = await page.getAttribute('#brush-num', 'max');
+check((await page.inputValue('#brush-num')) === brushMax && (await page.inputValue('#brush')) === brushMax, `a brush of 999 mm is held to ${brushMax}: ${await page.inputValue('#brush-num')}`);
+await page.fill('#brush-num', '2.3456');
+await page.dispatchEvent('#brush-num', 'change');
+check((await page.inputValue('#brush-num')) === '2.35', `typed values are rounded to 0.01: ${await page.inputValue('#brush-num')}`);
+await page.fill('#brush-num', '');
+await page.focus('#brush-num');
+await page.keyboard.type('-3');
+check((await page.inputValue('#brush-num')) === '3', `no minus sign where it cannot go below zero: ${await page.inputValue('#brush-num')}`);
+await page.fill('#brush-num', '3');
+await page.dispatchEvent('#brush-num', 'change');
+
+// Remove colour, then undo: the palette and the paint come back together
+{
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await fillMode('part');
+  await page.keyboard.press('3');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  const palette0 = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '));
+  const faces0 = (await paintState()).faces;
+  await page.keyboard.press('2');
+  await page.click('#palette-remove');
+  await page.click('dialog[open] button.primary');
+  await page.waitForTimeout(200);
+  const removed = await page.evaluate(() => window.modelPainter.palette.length);
+  await undo();
+  const palette1 = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')).join(' '));
+  check(removed === palette0.split(' ').length - 1 && palette1 === palette0 && (await paintState()).faces === faces0 && (await page.locator('#palette .swatch').count()) === removed + 1,
+    `undo after Remove brings the colour back with the paint: ${palette1} (${(await paintState()).faces})`);
+}
+
+// paint baked into triangles: a 3MF with no slicer paint, every triangle its colour from the colour list
+{
+  await page.click('#paint-tools button[data-tool="brush"]');
+  await page.keyboard.press('4');
+  await page.mouse.move(mid[0] - 20, mid[1]);
+  await page.mouse.down();
+  for (let i = 0; i < 6; i++) await page.mouse.move(mid[0] - 20 + i * 6, mid[1] + i);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  await page.uncheck('#export-keep');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#export-3mf')]);
+  await download.saveAs(join(out, 'baked.3mf'));
+  const xml = unzip(readFileSync(join(out, 'baked.3mf'))).get('3D/3dmodel.model').toString();
+  const tris = (xml.match(/<triangle /g) ?? []).length;
+  const colours = new Set([...xml.matchAll(/ p1="(\d+)"/g)].map((m) => m[1]));
+  check(tris > 12 && !xml.includes('paint_color') && colours.has('3') && colours.has('2'), `baked: ${tris} triangles, colours ${[...colours].join(', ')}, no slicer paint`);
+  check(/cut into .* triangles of its own colours/.test(await page.textContent('#export-info')), `the save says what baking did: ${await page.textContent('#export-info')}`);
+  await page.check('#export-keep');
+}
+
+// text in a bundled font picked in the font picker, with a bubble in another colour, then on an arch; and an icon
+{
+  const areas = () => page.evaluate(() => Array.from(window.modelPainter.paint.colourAreas()).map((a) => Math.round(a * 10) / 10));
+  const stamped = (what) => page.waitForFunction((w) => new RegExp(`${w}: \\d+ triangles? painted`).test(document.getElementById('status').textContent), what, { timeout: 30000 });
+  await page.click('#paint-tools button[data-tool="text"]');
+  await page.fill('#text-value', 'Hi');
+  await page.fill('#text-size-num', '12');
+  await page.dispatchEvent('#text-size-num', 'input');
+  await page.click('#text-font');
+  await page.waitForSelector('dialog .font-card[data-id="bebas-neue"]', { timeout: 15000 });
+  await page.fill('dialog .font-search', 'bebas');
+  await page.waitForSelector('dialog .font-card[data-id="bebas-neue"] .font-sample svg path', { timeout: 15000 });
+  check((await page.locator('dialog .font-card').count()) === 1, `the font picker's search finds Bebas Neue: ${await page.locator('dialog .font-card').count()} card(s)`);
+  await page.click('dialog .font-card[data-id="bebas-neue"]');
+  check((await page.textContent('#text-font')) === 'Bebas Neue', `the font chosen: ${await page.textContent('#text-font')}`);
+  await page.click('#text-outline button[data-outline="bubble"]');
+  check(await page.isVisible('#text-outline-rows'), 'Bubble shows the outline width and colour');
+  await page.keyboard.press('2');
+  await page.selectOption('#text-outline-colour', '0');
+  await page.mouse.move(...mid);
+  await page.waitForTimeout(300);
+  const ghost = await page.evaluate(() => { const c = document.getElementById('overlay'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; });
+  check(ghost > 200, `the text shows under the pointer before it is stamped (${ghost} pixels)`);
+  const a0 = await areas();
+  await page.mouse.click(...mid);
+  await stamped('"Hi"');
+  const a1 = await areas();
+  await page.screenshot({ path: join(out, 'text.png') });
+  check(a1[1] > a0[1] + 20 && a1[0] > a0[0] + 20, `"Hi" painted in colour 2 with its bubble in colour 1: ${await statusText()} (colour 2 ${a0[1]} → ${a1[1]} mm², colour 1 ${a0[0]} → ${a1[0]} mm²)`);
+  // the letters are 12 mm capitals: Bebas Neue's H and I come to about 75 mm² (more where the face is seen at a slant)
+  check(a1[1] - a0[1] > 50 && a1[1] - a0[1] < 200, `the letters' area fits 12 mm capitals: ${(a1[1] - a0[1]).toFixed(1)} mm²`);
+  await undo();
+  check(JSON.stringify(await areas()) === JSON.stringify(a0), 'one undo takes the text and its bubble off');
+  await page.click('#text-outline button[data-outline="none"]');
+  await page.fill('#text-value', 'ARCH');
+  await page.fill('#text-size-num', '5');
+  await page.dispatchEvent('#text-size-num', 'input');
+  await page.click('#text-curve button[data-curve="top"]');
+  check(await page.isVisible('#text-radius-row'), 'a curve shows its radius');
+  await page.fill('#text-radius-num', '12');
+  await page.dispatchEvent('#text-radius-num', 'input');
+  await page.mouse.click(...mid);
+  await stamped('"ARCH"');
+  check((await areas())[1] > a0[1] + 5, `text on an arch: ${await statusText()}`);
+  await undo();
+  await page.click('#text-curve button[data-curve="none"]');
+
+  await page.click('#paint-tools button[data-tool="image"]');
+  await page.click('#stamp-icon');
+  await page.waitForSelector('dialog .symbol-cell', { timeout: 15000 });
+  await page.fill('dialog .font-search', 'heart');
+  await page.waitForSelector('dialog .symbol-cell[data-id="tabler:heart"] svg', { timeout: 15000 });
+  await page.click('dialog .symbol-cell[data-id="tabler:heart"]');
+  check(/heart icon: painted in the highlighted colour/.test(await page.textContent('#stamp-info')), `an icon is a one-colour picture stamp: ${await page.textContent('#stamp-info')}`);
+  await page.keyboard.press('2');
+  await page.fill('#stamp-width-num', '15');
+  await page.dispatchEvent('#stamp-width-num', 'input');
+  const p0 = await page.evaluate(() => window.modelPainter.palette.length);
+  const b0 = await areas();
+  await page.mouse.click(...mid);
+  await stamped('The heart icon');
+  const b1 = await areas();
+  const p1 = await page.evaluate(() => window.modelPainter.palette.length);
+  // a 15 mm heart covers about 60 % of its square
+  check(b1[1] - b0[1] > 60 && b1[1] - b0[1] < 225 && p1 === p0, `the heart painted in colour 2, the palette unchanged: ${await statusText()} (${(b1[1] - b0[1]).toFixed(1)} mm², ${p0} → ${p1} colours)`);
+  await undo();
+  await page.screenshot({ path: join(out, 'text-and-icon.png') });
+}
+
+// the library: Ctrl+S names the work and keeps it; saving again keeps the save before; it opens again from the Library,
+// and autosave keeps the work there too, through a reload
+{
+  const chooser = page.waitForEvent('filechooser', { timeout: 3000 }).then(() => true, () => false);
+  await page.keyboard.press('Control+o');
+  check(await chooser, 'Ctrl+O asks for a model or a project');
+  const first = await paintState();
+  await page.keyboard.press('Control+s');
+  await page.waitForSelector('#save-dialog');
+  await page.fill('#save-name', 'Smoke cube');
+  await page.fill('#save-tags', 'test, cube');
+  await page.click('#save-confirm');
+  await page.waitForFunction(() => /to the library|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  check(/Saved Smoke cube to the library/.test(await statusText()), `Ctrl+S saves to the library: ${await statusText()}`);
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await fillMode('part');
+  await page.keyboard.press('2');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  const second = await paintState();
+  check(second.faces !== first.faces, 'the cube painted again');
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => /Saved Smoke cube to the library/.test(document.getElementById('status').textContent) && !document.querySelector('dialog[open]'), null, { timeout: 30000 });
+  await page.click('#library');
+  await page.waitForSelector('#library .lib-card');
+  await page.fill('#lib-search', 'smoke');
+  check((await page.locator('#library .lib-card').count()) === 1, `the library finds it: ${await page.textContent('#library .lib-grid-wrap')}`);
+  await page.click('#library .lib-card');
+  check((await page.locator('#lib-history li').count()) === 1, `saving over it kept the save before: ${await page.textContent('#lib-history')}`);
+  await page.screenshot({ path: join(out, 'library.png') });
+  await page.click('#lib-history li button');
+  await page.waitForFunction(() => /as it was saved/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  check(JSON.stringify(await paintState()) === JSON.stringify(first), `the earlier save opens with its paint: ${await statusText()}`);
+  // a change, autosaved over the project, comes back after a reload
+  await page.click('button[data-tab="paint"]');
+  await page.keyboard.press('4');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(200);
+  const third = await paintState();
+  await page.evaluate(() => window.modelPainter.autosave());
+  // (autosave may have kept the other models opened above as well, each on its own)
+  const listed = await page.evaluate(async () => (await window.modelPainter.library.list()).filter((m) => m.name === 'Smoke cube').map((m) => ({ name: m.name, auto: m.auto, history: m.history.length })));
+  check(listed.length === 1 && listed[0].auto && listed[0].history === 2, `autosave saved it over the project, keeping the save before: ${JSON.stringify(listed)}`);
+  await page.reload();
+  await page.click('#library');
+  await page.waitForSelector('#library .lib-card');
+  await page.fill('#lib-search', 'smoke');
+  await page.dblclick('#library .lib-card');
+  await page.waitForFunction(() => /as it was saved/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  check(JSON.stringify(await paintState()) === JSON.stringify(third), `after a reload the autosave opens from the Library with its paint: ${await statusText()}`);
+  const name = await page.inputValue('#export-name');
+  check(name === 'cube', `with its settings: ${name}`);
+  check((await page.textContent('#text-font')) === 'Bebas Neue', `and the text tool's font: ${await page.textContent('#text-font')}`);
+  await page.click('#library');
+  await page.fill('#lib-search', 'smoke');
+  await page.click('#library .lib-card');
+  await page.click('#lib-delete');
+  await page.click('#lib-delete-confirm');
+  await page.waitForFunction(() => /Deleted/.test(document.getElementById('status').textContent));
+  check((await page.locator('#library .lib-card').count()) === 0, 'Delete removes it from the library');
+  await page.keyboard.press('Escape');
+}
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

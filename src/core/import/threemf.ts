@@ -13,6 +13,7 @@ import { unzip } from '../zip-read.ts';
 import { decodePaint, encodePaint, codeSplits, walkCode } from '../paint-tree.ts';
 import { ModelBuilder, stem, type FileSource, type ImportedModel } from '../model.ts';
 import { parseHex, type RGB } from '../colour.ts';
+import { filamentName } from '../colour-name.ts';
 
 /** 3MF transform: 12 numbers, row vectors (p' = p·M + t). */
 type Xf = number[];
@@ -37,6 +38,8 @@ interface ModelFile {
   objects: Map<string, RawObject>;
   items: { objectId: string; path?: string; transform: Xf }[];
   groups: Map<string, string[]>;
+  /** the names in each colour group (basematerials have them) */
+  groupNames: Map<string, string[]>;
   metadata: Map<string, string>;
 }
 
@@ -112,11 +115,12 @@ function parseModel(b: Uint8Array): ModelFile {
   const objects = new Map<string, RawObject>();
   const items: ModelFile['items'] = [];
   const groups = new Map<string, string[]>();
+  const groupNames = new Map<string, string[]>();
   const metadata = new Map<string, string>();
   let obj: RawObject | null = null;
   let verts: number[] = [], tris: number[] = [], codes: string[] = [], gcol: number[] = [];
   let anyCode = false, anyGroup = false;
-  let group: string[] | null = null;
+  let group: string[] | null = null, groupName: string[] | null = null;
   let metaName: string | null = null, metaStart = 0;
   let i = 0;
   const n = b.length;
@@ -169,7 +173,7 @@ function parseModel(b: Uint8Array): ModelFile {
         }
         objects.set(obj.id, obj);
         obj = null;
-      } else if ((local === 'basematerials' || local === 'colorgroup')) group = null;
+      } else if ((local === 'basematerials' || local === 'colorgroup')) { group = null; groupName = null; }
       else if (local === 'metadata' && metaName !== null) {
         metadata.set(metaName, unescape(utf8.decode(b.subarray(metaStart, lt))).trim());
         metaName = null;
@@ -185,12 +189,12 @@ function parseModel(b: Uint8Array): ModelFile {
       if (self) { objects.set(obj.id, obj); obj = null; }
     } else if (local === 'component' && obj) obj.components.push({ objectId: a.objectid, path: a['p:path'], transform: parseXf(a.transform) });
     else if (local === 'item') items.push({ objectId: a.objectid, path: a['p:path'], transform: parseXf(a.transform) });
-    else if (local === 'basematerials' || local === 'colorgroup') { group = []; groups.set(a.id, group); if (self) group = null; }
-    else if (local === 'base' && group) group.push(a.displaycolor ?? '#FFFFFF');
+    else if (local === 'basematerials' || local === 'colorgroup') { group = []; groupName = []; groups.set(a.id, group); groupNames.set(a.id, groupName); if (self) group = groupName = null; }
+    else if (local === 'base' && group) { group.push(a.displaycolor ?? '#FFFFFF'); groupName!.push(a.name ?? ''); }
     else if (local === 'color' && group) group.push(a.color ?? '#FFFFFF');
     else if (local === 'metadata' && !obj && a.name !== undefined && !self) { metaName = a.name; metaStart = gt + 1; }
   }
-  return { objects, items, groups, metadata };
+  return { objects, items, groups, groupNames, metadata };
 }
 
 // ---------------------------------------------------------------------------
@@ -272,7 +276,7 @@ export async function import3mf(src: FileSource): Promise<ImportedModel> {
   let palette: RGB[] = own ? hexList(own) : settingsColours(files);
   const builder = new ModelBuilder();
   const notes = builder.notes;
-  let painted = false, groupColours: string[] | null = null;
+  let painted = false, groupColours: string[] | null = null, groupNames: string[] | null = null;
   // per triangle added: its filament (0 = the object's), its code
   const faceFilament: number[] = [];
   const faceCode: (string | undefined)[] = [];
@@ -289,7 +293,7 @@ export async function import3mf(src: FileSource): Promise<ImportedModel> {
         const objectFilament = b?.extruder ?? bambu.get(top)?.extruder ?? prusa.get(top)?.extruder ?? 1;
         const nt = o.triangles.length / 3, nv = o.positions.length / 3;
         const group = o.pid !== undefined ? file!.groups.get(o.pid) : undefined;
-        if (group && !groupColours) groupColours = group;
+        if (group && !groupColours) { groupColours = group; groupNames = file!.groupNames.get(o.pid!) ?? null; }
         const pv = prusa.get(top)?.volumes;
         const tris: number[] = [];
         for (let t = 0; t < nt; t++) {
@@ -343,7 +347,11 @@ export async function import3mf(src: FileSource): Promise<ImportedModel> {
       if (code) codes.set(f, code);
     }
     while (palette.length < most) palette.push(DEFAULT_FILAMENTS[palette.length % DEFAULT_FILAMENTS.length]);
-    model.paint = { faceMaterial: fm, codes, palette: palette.slice(0, Math.max(most, 1)) };
+    const colours = palette.slice(0, Math.max(most, 1));
+    // the filaments' names, where the colour list gives them; a name that only says the colour is left to follow it
+    const given = groupNames as string[] | null;
+    const names = colours.map((c, i) => { const n = given?.[i]?.trim() ?? ''; return n && n !== filamentName(c) ? n : ''; });
+    model.paint = { faceMaterial: fm, codes, palette: colours, ...(names.some(Boolean) ? { names } : {}) };
   }
   return model;
 }

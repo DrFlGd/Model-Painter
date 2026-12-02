@@ -1,0 +1,139 @@
+Model Painter: third-party software and assets
+
+Model Painter carries the following, each under its own licence. The licence
+texts are in the files named, beside this one.
+
+Code
+
+- Print Factory (DrFlGd), MIT: the picture tracing, SVG reading, text layout,
+  icon library and dialogs ported from it (src/vendor/LICENSE-print-factory in
+  the source).
+- opentype.js 1.3.4, MIT, Copyright (c) 2020 Frederik De Bleser: reads the
+  fonts. LICENSE-opentype.js.txt.
+
+Icons (icons/)
+
+- Tabler Icons 3.35.0 (filled), MIT, Copyright (c) 2020-2025 Paweł Kuna.
+  icons/TABLER-LICENSE.txt. https://tabler.io/icons
+- Phosphor Icons 2.1.1 (filled hands and gestures), MIT, Copyright (c) 2023
+  Phosphor Icons. icons/PHOSPHOR-LICENSE.txt. https://phosphoricons.com
+
+Fonts (fonts/)
+
+The fonts are from the Google Fonts repository, as Print Factory bundles them.
+Variable fonts were cut into static weights there; the files keep Print
+Factory's names and are not renamed or re-branded. SIL Open Font License 1.1
+(OFL-1.1) or Apache License 2.0 as listed; each licence is in
+fonts/licenses/. The fonts may be used, bundled and redistributed with their
+licences; under the OFL they may not be sold on their own.
+
+- Montserrat, OFL-1.1: montserrat.ttf, montserrat-700.ttf, montserrat-900.ttf. fonts/licenses/montserrat.txt.
+  https://github.com/google/fonts/tree/main/ofl/montserrat
+- Poppins, OFL-1.1: poppins.ttf, poppins-700.ttf, poppins-900.ttf. fonts/licenses/poppins.txt.
+  https://github.com/google/fonts/tree/main/ofl/poppins
+- Inter, OFL-1.1: inter.ttf. fonts/licenses/inter.txt.
+  https://github.com/google/fonts/tree/main/ofl/inter
+- Rubik, OFL-1.1: rubik.ttf. fonts/licenses/rubik.txt.
+  https://github.com/google/fonts/tree/main/ofl/rubik
+- Nunito, OFL-1.1: nunito.ttf. fonts/licenses/nunito.txt.
+  https://github.com/google/fonts/tree/main/ofl/nunito
+- Quicksand, OFL-1.1: quicksand.ttf. fonts/licenses/quicksand.txt.
+  https://github.com/google/fonts/tree/main/ofl/quicksand
+- Fredoka, OFL-1.1: fredoka.ttf. fonts/licenses/fredoka.txt.
+  https://github.com/google/fonts/tree/main/ofl/fredoka
+- Varela Round, OFL-1.1: varela-round.ttf. fonts/licenses/varela-round.txt.
+  https://github.com/google/fonts/tree/main/ofl/varelaround
+- Comfortaa, OFL-1.1: comfortaa.ttf. fonts/licenses/comfortaa.txt.
+  https://github.com/google/fonts/tree/main/ofl/comfortaa
+- Baloo 2, OFL-1.1: baloo-2.ttf. fonts/licenses/baloo-2.txt.
+  https://github.com/google/fonts/tree/main/ofl/baloo2
+- Oswald, OFL-1.1: oswald.ttf. fonts/licenses/oswald.txt.
+  https://github.com/google/fonts/tree/main/ofl/oswald
+- Bebas Neue, OFL-1.1: bebas-neue.ttf. fonts/licenses/bebas-neue.txt.
+  https://github.com/google/fonts/tree/main/ofl/bebasneue
+- Anton, OFL-1.1: anton.ttf. fonts/licenses/anton.txt.
+  https://github.com/google/fonts/tree/main/ofl/anton
+- Teko, OFL-1.1: teko.ttf. fonts/licenses/teko.txt.
+  https://github.com/google/fonts/tree/main/ofl/teko
+- Staatliches, OFL-1.1: staatliches.ttf. fonts/licenses/staatliches.txt.
+  https://github.com/google/fonts/tree/main/ofl/staatliches
+- Archivo Black, OFL-1.1: archivo-black.ttf. fonts/licenses/archivo-black.txt.
+  https://github.com/google/fonts/tree/main/ofl/archivoblack
+- Lilita One, OFL-1.1: lilita-one.ttf. fonts/licenses/lilita-one.txt.
+  https://github.com/google/fonts/tree/main/ofl/lilitaone
+- Luckiest Guy, Apache-2.0: luckiest-guy.ttf. fonts/licenses/luckiest-guy.txt.
+  https://github.com/google/fonts/tree/main/apache/luckiestguy
+- Bangers, OFL-1.1: bangers.ttf. fonts/licenses/bangers.txt.
+  https://github.com/google/fonts/tree/main/ofl/bangers
+- Righteous, OFL-1.1: righteous.ttf. fonts/licenses/righteous.txt.
+  https://github.com/google/fonts/tree/main/ofl/righteous
+- Russo One, OFL-1.1: russo-one.ttf. fonts/licenses/russo-one.txt.
+  https://github.com/google/fonts/tree/main/ofl/russoone
+- Titan One, OFL-1.1: titan-one.ttf. fonts/licenses/titan-one.txt.
+  https://github.com/google/fonts/tree/main/ofl/titanone
+- Bungee, OFL-1.1: bungee.ttf. fonts/licenses/bungee.txt.
+  https://github.com/google/fonts/tree/main/ofl/bungee
+- Shrikhand, OFL-1.1: shrikhand.ttf. fonts/licenses/shrikhand.txt.
+  https://github.com/google/fonts/tree/main/ofl/shrikhand
+- Alfa Slab One, OFL-1.1: alfa-slab-one.ttf. fonts/licenses/alfa-slab-one.txt.
+  https://github.com/google/fonts/tree/main/ofl/alfaslabone
+- Abril Fatface, OFL-1.1: abril-fatface.ttf. fonts/licenses/abril-fatface.txt.
+  https://github.com/google/fonts/tree/main/ofl/abrilfatface
+- Ultra, Apache-2.0: ultra.ttf. fonts/licenses/ultra.txt.
+  https://github.com/google/fonts/tree/main/apache/ultra
+- Roboto Slab, Apache-2.0: roboto-slab.ttf. fonts/licenses/roboto-slab.txt.
+  https://github.com/google/fonts/tree/main/apache/robotoslab
+- Playfair Display, OFL-1.1: playfair-display.ttf. fonts/licenses/playfair-display.txt.
+  https://github.com/google/fonts/tree/main/ofl/playfairdisplay
+- Cinzel, OFL-1.1: cinzel.ttf. fonts/licenses/cinzel.txt.
+  https://github.com/google/fonts/tree/main/ofl/cinzel
+- Black Ops One, OFL-1.1: black-ops-one.ttf. fonts/licenses/black-ops-one.txt.
+  https://github.com/google/fonts/tree/main/ofl/blackopsone
+- Stardos Stencil, OFL-1.1: stardos-stencil.ttf, stardos-stencil-700.ttf. fonts/licenses/stardos-stencil.txt.
+  https://github.com/google/fonts/tree/main/ofl/stardosstencil
+- Allerta Stencil, OFL-1.1: allerta-stencil.ttf. fonts/licenses/allerta-stencil.txt.
+  https://github.com/google/fonts/tree/main/ofl/allertastencil
+- Orbitron, OFL-1.1: orbitron.ttf. fonts/licenses/orbitron.txt.
+  https://github.com/google/fonts/tree/main/ofl/orbitron
+- Audiowide, OFL-1.1: audiowide.ttf. fonts/licenses/audiowide.txt.
+  https://github.com/google/fonts/tree/main/ofl/audiowide
+- Chakra Petch, OFL-1.1: chakra-petch.ttf, chakra-petch-700.ttf. fonts/licenses/chakra-petch.txt.
+  https://github.com/google/fonts/tree/main/ofl/chakrapetch
+- Press Start 2P, OFL-1.1: press-start-2p.ttf. fonts/licenses/press-start-2p.txt.
+  https://github.com/google/fonts/tree/main/ofl/pressstart2p
+- Silkscreen, OFL-1.1: silkscreen.ttf, silkscreen-700.ttf. fonts/licenses/silkscreen.txt.
+  https://github.com/google/fonts/tree/main/ofl/silkscreen
+- VT323, OFL-1.1: vt323.ttf. fonts/licenses/vt323.txt.
+  https://github.com/google/fonts/tree/main/ofl/vt323
+- Pacifico, OFL-1.1: pacifico.ttf. fonts/licenses/pacifico.txt.
+  https://github.com/google/fonts/tree/main/ofl/pacifico
+- Lobster, OFL-1.1: lobster.ttf. fonts/licenses/lobster.txt.
+  https://github.com/google/fonts/tree/main/ofl/lobster
+- Dancing Script, OFL-1.1: dancing-script.ttf. fonts/licenses/dancing-script.txt.
+  https://github.com/google/fonts/tree/main/ofl/dancingscript
+- Great Vibes, OFL-1.1: great-vibes.ttf. fonts/licenses/great-vibes.txt.
+  https://github.com/google/fonts/tree/main/ofl/greatvibes
+- Sacramento, OFL-1.1: sacramento.ttf. fonts/licenses/sacramento.txt.
+  https://github.com/google/fonts/tree/main/ofl/sacramento
+- Satisfy, Apache-2.0: satisfy.ttf. fonts/licenses/satisfy.txt.
+  https://github.com/google/fonts/tree/main/apache/satisfy
+- Kaushan Script, OFL-1.1: kaushan-script.ttf. fonts/licenses/kaushan-script.txt.
+  https://github.com/google/fonts/tree/main/ofl/kaushanscript
+- Permanent Marker, Apache-2.0: permanent-marker.ttf. fonts/licenses/permanent-marker.txt.
+  https://github.com/google/fonts/tree/main/apache/permanentmarker
+- Caveat, OFL-1.1: caveat.ttf. fonts/licenses/caveat.txt.
+  https://github.com/google/fonts/tree/main/ofl/caveat
+- Amatic SC, OFL-1.1: amatic-sc.ttf, amatic-sc-700.ttf. fonts/licenses/amatic-sc.txt.
+  https://github.com/google/fonts/tree/main/ofl/amaticsc
+- Gloria Hallelujah, OFL-1.1: gloria-hallelujah.ttf. fonts/licenses/gloria-hallelujah.txt.
+  https://github.com/google/fonts/tree/main/ofl/gloriahallelujah
+- Special Elite, Apache-2.0: special-elite.ttf. fonts/licenses/special-elite.txt.
+  https://github.com/google/fonts/tree/main/apache/specialelite
+- Space Mono, OFL-1.1: space-mono.ttf, space-mono-700.ttf. fonts/licenses/space-mono.txt.
+  https://github.com/google/fonts/tree/main/ofl/spacemono
+- Creepster, OFL-1.1: creepster.ttf. fonts/licenses/creepster.txt.
+  https://github.com/google/fonts/tree/main/ofl/creepster
+- Monoton, OFL-1.1: monoton.ttf. fonts/licenses/monoton.txt.
+  https://github.com/google/fonts/tree/main/ofl/monoton
+- Noto Sans, OFL-1.1: noto-sans.ttf. fonts/licenses/noto-sans.txt.
+  https://github.com/google/fonts/tree/main/ofl/notosans

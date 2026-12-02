@@ -62,6 +62,78 @@
   rebuilt from voxels, where Dark STL itself gives that part 941 or 1035 mm³
   depending on its random seed (here 1035).
 
+## 0.4 (built)
+
+Parity with Gus Gus Goose and Print Factory:
+- Views: Iso, Front, Back, Left, Right and Top buttons over the view and on
+  the number pad (1, 3, 7, Ctrl for the opposite side, 0), framing the model
+  or the pieces from that side (`Stage.frame` takes a direction, as Gus Gus
+  Goose's `frameView`).
+- 3MF colours: every 3MF carries the palette as a standard colour list
+  (`basematerials`, a name and display colour per filament) and each
+  triangle its main colour (`pid`/`p1`), beside the slicer paint codes, as
+  Gus Gus Goose writes it. Colours are named with Print Factory's colour
+  names unless named under Filaments; the names read back in. No Bambu
+  project settings are written (Print Factory found Bambu Studio then
+  replaces the person's presets); read from the slicers' source: Bambu
+  Studio and OrcaSlicer take a painted 3MF from another app as geometry and
+  paint and add any filaments it needs in their own default colours, and
+  Bambu Studio reads the colour list (with a dialog mapping colours to
+  filaments) only when the file has no paint.
+- Save › Paint inside triangles stays slicer paint: unticked, the paint is
+  baked into triangles of its own (`paint.baked()`), each tagged with its
+  colour and no slicer paint, as Gus Gus Goose's `#export-subtri`.
+- Save › Each piece › All in one file: every piece its own object in one 3MF
+  (painted, baked or split by colour) or one STL, laid out side by side 5 mm
+  apart (`layOut`), as Gus Gus Goose's `write3mfParts(…, separate)`.
+- Number boxes, from Gus Gus Goose: typed values held to the box's range and
+  rounded to 0.01 (counts to whole numbers) before anything reads them, no
+  minus sign where a box can't go below zero, PageUp and PageDown ten steps.
+- Fixes: undo after Remove colour, after Paint the model, and after a stamp
+  that added colours brings back the palette with the paint (the palette is
+  part of an undo step); the text's letter height is the capitals' height;
+  stamps are drawn at the screen's own pixels (sharper on HiDPI screens);
+  split by colour frees its manifold solids; the colour depth is always shown;
+  keys 0 and Shift + 1 to 6 pick colours 10 to 16; a stamp's colours that do
+  not fit are matched in Oklab.
+- Text and icons from Print Factory. Its 64 bundled fonts (OFL-1.1 and
+  Apache-2.0, in public/fonts with their licences, fetched when first used)
+  and its text layout (vendor/text.ts: opentype.js 1.3.4, letter height as
+  cap height, letter spacing, lines, alignment, Noto Sans for missing
+  characters, fonts of the person's own); the font picker with previews in
+  the person's text. The letters are outlines drawn into the stamp canvas,
+  so they paint as before; on an arch round a circle (laser-studio's
+  arcText, each line on its own circle); with an outline or bubble in a
+  second colour grown with manifold-3d's CrossSection offset, as the name
+  keychain grows its plate (core/text-stamp.ts). Icons: Tabler's filled set
+  and Phosphor's hands (MIT) in a searchable picker, stamped as one-colour
+  pictures. NOTICE.txt lists what is bundled.
+- Projects (core/project.ts): a `.mpaint` file is a zip of the whole work.
+  project.json (format, version 1, the page's settings, the cut planes and
+  joints, what finishing did) and a thumbnail; each model as its arrays
+  (positions as they came before turn and size, triangles, UVs, vertex
+  colours, materials, parts) in little-endian files; its paint as a byte per
+  triangle and its slicer codes packed two digits a byte, written a piece at
+  a time; the textures as they came, once each; the cut pieces with their
+  paint; the picture stamp as RGBA. Opening one makes nothing again: the
+  watertight model and the pieces are read back as they were. A later
+  version is refused. Tested: paint codes, palettes and cuts come back
+  exactly.
+- Library (core/library.ts, web/library-store.ts, web/library-view.ts), after
+  Gus Gus Goose's: a folder per project (meta.json, project.mpaint,
+  thumb.png, history/<when>/project.mpaint), in IndexedDB in a browser and
+  as files beside the app on the desktop (Rust commands in library.rs, app
+  data when the app's folder can't be written). Cards with thumbnails, a
+  search, rename, tags, notes, delete, save file, the last 20 earlier saves.
+- Save to library (Ctrl+S), Save as (Ctrl+Shift+S), Save file, Open (Ctrl+O,
+  models and projects); drag and drop and the desktop's Open with take a
+  project too.
+- Autosave to the library after a pause in the changes (at most two
+  minutes apart, and when the page is hidden): over its own last autosave,
+  so a project's history holds what was saved by hand; work never saved gets
+  a project of its own, and the last 20 of those are kept.
+- Not kept in a project: the undo history.
+
 ## Next
 
 - Dark STL retires its Finish, Cut and Paint tabs now that Model Painter has
@@ -69,5 +141,6 @@
 
 - Smooth (non-faceted) shading in the paint view for organic models.
 - Show the reduced textures on the model inside Prepare texture.
-- Save and reopen a painting session (paint, palette, size) without a 3MF.
+- Library: move the library folder (Gus Gus Goose's Settings), duplicate a
+  project, a file association for `.mpaint` in the installer.
 - Skeletal poses for game models (Dark STL has them).

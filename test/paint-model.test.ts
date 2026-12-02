@@ -4,6 +4,7 @@ import { manifold, fromManifold, toManifold } from '../src/core/solid.ts';
 import { PaintModel, triangleDistance2, type LabelImage, type StampView } from '../src/core/paint-model.ts';
 import { walkCode } from '../src/core/paint-tree.ts';
 import type { IndexedMesh } from '../src/core/mesh.ts';
+import type { RGB } from '../src/core/colour.ts';
 
 /** A flat 40 mm square in z = 0 made of two triangles, facing up. */
 const square = (): IndexedMesh => ({
@@ -227,4 +228,62 @@ test('paint inside triangles bakes to a closed solid and writes slicer codes', a
   again.restore(model.faceMaterial, codes);
   assert.deepEqual(again.paintCodes(), codes);
   assert.equal(again.canUndo, false);
+});
+
+// ---------- the palette goes back with the paint ----------
+const RED: RGB = [200, 30, 30], BLUE: RGB = [30, 30, 200], WHITE: RGB = [240, 240, 240], GREEN: RGB = [40, 160, 70];
+
+test('undo after removing a colour brings back the palette with the paint', () => {
+  const model = new PaintModel(square());
+  model.usePalette([WHITE, RED, BLUE], ['', 'Signal red', '']);
+  model.paintFaces([0], 2);
+  model.paintFaces([1], 1);
+  // remove colour 2 (red) into colour 1, as the page does: remap, then the shorter palette in the same step
+  model.snapshot();
+  model.remap([0, 0, 1]);
+  model.usePalette([WHITE, BLUE], ['', ''], true);
+  assert.deepEqual([...model.faceMaterial], [1, 0]);
+  assert.ok(model.undo());
+  assert.deepEqual(model.palette.colours, [WHITE, RED, BLUE]);
+  assert.deepEqual(model.palette.names, ['', 'Signal red', '']);
+  assert.deepEqual([...model.faceMaterial], [2, 1]);
+  assert.ok(model.redo());
+  assert.deepEqual(model.palette.colours, [WHITE, BLUE]);
+  assert.deepEqual([...model.faceMaterial], [1, 0]);
+  // a plain stroke's undo leaves the palette alone
+  model.snapshot();
+  model.paintFaces([0], 0);
+  assert.ok(model.undo());
+  assert.deepEqual(model.palette.colours, [WHITE, BLUE]);
+});
+
+test('undo after painting from textures brings back the palette before', () => {
+  const model = new PaintModel(square());
+  model.usePalette([WHITE, RED]);
+  model.paintFaces([1], 1);
+  // what Paint the model does: the texture's paint kept in history, then its colours
+  model.restore(Uint8Array.of(0, 2), new Map(), true);
+  model.usePalette([GREEN, BLUE, WHITE], [], true);
+  assert.ok(model.canUndo);
+  model.undo();
+  assert.deepEqual(model.palette.colours, [WHITE, RED]);
+  assert.deepEqual([...model.faceMaterial], [0, 1]);
+  model.redo();
+  assert.deepEqual(model.palette.colours, [GREEN, BLUE, WHITE]);
+  assert.deepEqual([...model.faceMaterial], [0, 2]);
+});
+
+test('a stamp that adds colours: undo takes them off the palette again', () => {
+  const model = new PaintModel(square());
+  model.usePalette([WHITE, RED]);
+  model.snapshot();
+  const img: LabelImage = { labels: new Int16Array(400 * 400).fill(2), width: 400, height: 400 };
+  assert.ok(model.paintLabels(img, topView(model), [0, 1]) > 0);
+  model.usePalette([WHITE, RED, BLUE], [], true);
+  model.undo();
+  assert.deepEqual(model.palette.colours, [WHITE, RED]);
+  assert.deepEqual([...model.faceMaterial], [0, 0]);
+  model.redo();
+  assert.deepEqual(model.palette.colours, [WHITE, RED, BLUE]);
+  assert.deepEqual([...model.faceMaterial], [2, 2]);
 });

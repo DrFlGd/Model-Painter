@@ -5,6 +5,21 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
+/**
+ * The ways to look at the model, as directions from it towards the camera
+ * (Z up, the front facing −Y as the slicers have it). Straight down is tipped
+ * a hair towards the front, so the view keeps the front at the bottom.
+ */
+export const VIEWS = {
+  iso: new THREE.Vector3(0.45, -1, 0.6),
+  front: new THREE.Vector3(0, -1, 0),
+  back: new THREE.Vector3(0, 1, 0),
+  left: new THREE.Vector3(-1, 0, 0),
+  right: new THREE.Vector3(1, 0, 0),
+  top: new THREE.Vector3(0, -0.002, 1),
+} as const;
+export type ViewName = keyof typeof VIEWS;
+
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -100,14 +115,20 @@ export class Stage {
     this.render();
   }
 
-  /** Points the camera at a box from the front left, above, with all of it in view. */
-  frame(box: THREE.Box3, keepDirection = false): void {
+  /**
+   * Points the camera at a box with all of it in view: from `direction` (from
+   * the box towards the camera; `true` keeps the way it looks now), else from
+   * the front right, above.
+   */
+  frame(box: THREE.Box3, direction: boolean | THREE.Vector3 = false): void {
     if (box.isEmpty()) return;
     const centre = box.getCenter(new THREE.Vector3());
     const radius = Math.max(1, box.getSize(new THREE.Vector3()).length() / 2);
-    const fov = THREE.MathUtils.degToRad(this.camera.fov);
-    const dist = radius / Math.sin(Math.min(fov, fov * this.camera.aspect) / 2) * 1.05;
-    const dir = keepDirection ? this.camera.position.clone().sub(this.controls.target).normalize() : new THREE.Vector3(0.45, -1, 0.6).normalize();
+    const vfov = THREE.MathUtils.degToRad(this.camera.fov);
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
+    const dist = radius / Math.sin(Math.min(vfov, hfov) / 2) * 1.05;
+    const dir = direction instanceof THREE.Vector3 ? direction.clone().normalize()
+      : direction ? this.camera.position.clone().sub(this.controls.target).normalize() : VIEWS.iso.clone().normalize();
     this.camera.position.copy(centre).addScaledVector(dir, dist);
     this.camera.near = Math.max(0.01, dist / 1000);
     this.camera.far = dist * 100;

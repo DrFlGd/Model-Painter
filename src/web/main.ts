@@ -7,7 +7,7 @@
 // each piece. The same page runs in a browser and in the desktop app.
 
 import * as THREE from 'three';
-import { Stage } from './stage.ts';
+import { Stage, VIEWS, type ViewName } from './stage.ts';
 import { PaintView } from './paint-view.ts';
 import { Picker } from './pick.ts';
 import { TexturedView, type MaterialLook } from './textured.ts';
@@ -25,16 +25,22 @@ import { baseName, isPicture, PICTURE_EXTENSIONS, stem, type FileSource, type Im
 import { DEFAULT_SETTINGS, MANY_LEAVES, type ColourSource, type PaintInput, type PaintResult, type Picture, type TextureSettings } from '../core/texpaint.ts';
 import { MAX_COLOURS } from '../core/paint-model.ts';
 import { painted3mf, parts3mf, stl } from '../core/export.ts';
+import { filamentName } from '../core/colour-name.ts';
 import { join } from '../core/zip-write.ts';
 import { splitByMaterial } from '../core/split-colours.ts';
 import { insidePolygon, type FillMode, type FillRule } from '../core/paint-fill.ts';
 import { FINISH_DEFAULTS, type FinishSettings } from '../core/finish.ts';
 import { openEdges } from '../core/mesh.ts';
 import type { StampView } from '../core/paint-model.ts';
-import type { RGB } from '../core/colour.ts';
+import { oklab, type RGB } from '../core/colour.ts';
+import type { TextStampSettings } from '../core/text-stamp.ts';
 import { parseSvg } from '../vendor/svg.ts';
 import { bounds as contourBounds, type Contour } from '../vendor/contour.ts';
 import { downscale, type Raster } from '../vendor/trace.ts';
+import { isProjectName, readProject, writeProject, PROJECT_EXTENSION, PROJECT_VERSION, type Project, type ProjectModel } from '../core/project.ts';
+import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
+import { Library } from './library-view.ts';
+import { readInputs, writeInputs, type InputValues } from './inputs.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -104,6 +110,10 @@ let loaded: Loaded | null = null;
 let paint: PaintView | null = null;
 let picker: Picker | null = null;
 let palette: RGB[] = DEFAULT_PALETTE.slice(0, 4);
+/** each colour's name ('' for one named from its colour), beside the palette */
+let names: string[] = [];
+/** colour i's name, as shown and written into a 3MF */
+const nameOf = (i: number) => filamentName(palette[i] ?? [128, 128, 128], names[i]);
 let active = 1;
 let look: 'original' | 'painted' = 'original';
 let tab = 'model';
@@ -114,7 +124,7 @@ let models = 0;
 let paintEdits = 0;
 
 $('model-kinds').textContent = [...new Set(modelExtensions().map((e) => e.slice(1).toUpperCase()))].join(', ');
-$<HTMLInputElement>('model-file').accept = modelExtensions().concat(PICTURE_EXTENSIONS, ['.mtl', '.bin']).join(',');
+$<HTMLInputElement>('model-file').accept = modelExtensions().concat(PICTURE_EXTENSIONS, ['.mtl', '.bin', PROJECT_EXTENSION]).join(',');
 
 function looks(l: Loaded): MaterialLook[] {
   return l.model.materials.map((m, i) => ({
@@ -147,7 +157,31 @@ function modelChanged() {
 
 const anyPaintSource = () => !!loaded && loaded.use.some((u, i) => u !== 'none' && (u !== 'texture' || !!loaded!.pictures[i]));
 
+/** Puts away the model open and the one made watertight from it, before another opens. */
+function closeModel() {
+  dropOther();
+  if (loaded) { stage.content.remove(loaded.textured.object); loaded.textured.dispose(); }
+  if (paint) { stage.content.remove(paint.object); paint.dispose(); paint = null; }
+  picker?.dispose(); picker = null;
+  loaded = null;
+  shown = 'original'; finishInfo = null; changes = 0;
+  plan = null; lastPaint = null;
+}
+
+/** A model's textures, read (at most MAX_TEXTURE across); a material whose texture can't be read says why. */
+async function readPictures(model: ImportedModel, at: number, span: number): Promise<(Picture | null)[]> {
+  const pictures: (Picture | null)[] = model.materials.map(() => null);
+  const withTexture = model.materials.map((m, i) => [m, i] as const).filter(([m]) => m.texture?.bytes);
+  let done = 0;
+  for (const [m, i] of withTexture) {
+    progress(`Reading ${m.texture!.name}…`, at + (span * done++) / withTexture.length);
+    try { pictures[i] = await jobs.decode(m.texture!.name, m.texture!.bytes!); } catch (e) { m.note = `${m.texture!.name} couldn't be read: ${errorText(e)}`; }
+  }
+  return pictures;
+}
+
 async function openSource(src: FileSource) {
+  if (isProjectName(src.name)) { await openProjectBytes(src.bytes, src.name); return; }
   if (jobs.busy) jobs.cancel();
   progress(`Opening ${src.name}…`, 0.05);
   status(`Opening ${src.name}…`);
@@ -161,22 +195,11 @@ async function openSource(src: FileSource) {
     return;
   }
   // the old model goes, and the one made watertight from it
-  dropOther();
-  if (loaded) { stage.content.remove(loaded.textured.object); loaded.textured.dispose(); }
-  if (paint) { stage.content.remove(paint.object); paint.dispose(); paint = null; }
-  picker?.dispose(); picker = null;
-  shown = 'original'; finishInfo = null; changes = 0;
-  plan = null; lastPaint = null;
-  const pictures: (Picture | null)[] = model.materials.map(() => null);
+  closeModel();
+  project = { id: null, name: '', description: '', tags: [], named: false, keepLast: false };
   const use: Use[] = model.materials.map(() => 'none');
+  const pictures = await readPictures(model, 0.1, 0.6);
   const l: Loaded = { id: ++models, version: 0, model, original: model.mesh.positions.slice(), turn: IDENTITY.slice(), scale: 1, pictures, use, textured: null as unknown as TexturedView };
-  // the textures
-  const withTexture = model.materials.map((m, i) => [m, i] as const).filter(([m]) => m.texture?.bytes);
-  let done = 0;
-  for (const [m, i] of withTexture) {
-    progress(`Reading ${m.texture!.name}…`, 0.1 + (0.6 * done++) / withTexture.length);
-    try { pictures[i] = await jobs.decode(m.texture!.name, m.texture!.bytes!); } catch (e) { m.note = `${m.texture!.name} couldn't be read: ${errorText(e)}`; }
-  }
   const tinted = (c: RGB | undefined) => !!c && c.some((v) => v < 250);
   const vertexColoured = !!model.vertexColours && model.vertexColours.some((v) => v < 250);
   model.materials.forEach((m, i) => {
@@ -196,11 +219,13 @@ async function openSource(src: FileSource) {
     while (colours.length <= most && colours.length < MAX_COLOURS) colours.push(SPARE[colours.length]);
     if (!colours.length) colours = DEFAULT_PALETTE.slice(0, 4);
     palette = colours;
+    names = colours.map((_, i) => model.paint!.names?.[i] ?? '');
     ensurePaint();
     paint!.restore(model.paint.faceMaterial, model.paint.codes);
     setLook('painted');
   } else {
     palette = DEFAULT_PALETTE.slice(0, 4);
+    names = [];
     setLook('original');
   }
   active = Math.min(palette.length - 1, 1);
@@ -228,6 +253,7 @@ async function openSource(src: FileSource) {
   cut.reset();
   updateButtons();
   setMouse();
+  savedEdits = edits;
   status(model.paint ? `${model.name} is open with its paint.` : anyPaintSource()
     ? `${model.name} is open. The Textures tab paints it from its ${found ? 'textures' : 'colours'}; Paint paints it by hand.`
     : `${model.name} is open. It has no textures or colours to paint from: paint it by hand on the Paint tab${named ? ', or choose its textures on the Textures tab' : ''}.`);
@@ -258,21 +284,8 @@ function defaultScale(model: ImportedModel): { scale: number; note?: string } {
 function applyTransform(changed = true) {
   if (!loaded) return;
   if (changed && shown === 'original') changes++;
-  if (changed) loaded.version++;
-  const { model, original: O, turn: R, scale: k } = loaded;
-  const P = model.mesh.positions;
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < O.length; i += 3) {
-    const x = O[i], y = O[i + 1], z = O[i + 2];
-    for (let d = 0; d < 3; d++) {
-      const v = (R[d * 3] * x + R[d * 3 + 1] * y + R[d * 3 + 2] * z) * k;
-      P[i + d] = v;
-      if (v < lo[d]) lo[d] = v;
-      if (v > hi[d]) hi[d] = v;
-    }
-  }
-  const shift = [-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]];
-  for (let i = 0; i < P.length; i += 3) { P[i] += shift[0]; P[i + 1] += shift[1]; P[i + 2] += shift[2]; }
+  if (changed) { loaded.version++; edited(); }
+  const { lo, hi } = place(loaded);
   loaded.textured.moved();
   paint?.moved();
   faceMapCache = null;
@@ -287,6 +300,25 @@ function applyTransform(changed = true) {
   $<HTMLInputElement>('brush-num').max = String(brushMax);
   fillSlider($<HTMLInputElement>('brush'));
   stage.render();
+}
+
+/** Sets a model's vertices from those it came with, its turn and its size: standing on the plate, centred. */
+function place(l: Loaded): { lo: number[]; hi: number[] } {
+  const { model, original: O, turn: R, scale: k } = l;
+  const P = model.mesh.positions;
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < O.length; i += 3) {
+    const x = O[i], y = O[i + 1], z = O[i + 2];
+    for (let d = 0; d < 3; d++) {
+      const v = (R[d * 3] * x + R[d * 3 + 1] * y + R[d * 3 + 2] * z) * k;
+      P[i + d] = v;
+      if (v < lo[d]) lo[d] = v;
+      if (v > hi[d]) hi[d] = v;
+    }
+  }
+  const shift = [-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]];
+  for (let i = 0; i < P.length; i += 3) { P[i] += shift[0]; P[i + 1] += shift[1]; P[i + 2] += shift[2]; }
+  return { lo, hi };
 }
 
 function resize(axis: 'height' | 'width') {
@@ -325,6 +357,14 @@ $('turn-reset').onclick = () => { if (loaded) { loaded.turn = IDENTITY.slice(); 
 
 $('view-fit').onclick = () => stage.frame(cut.frameBox() ?? new THREE.Box3().setFromObject(stage.content), true);
 
+/** Looks at the model (or the pieces, while they show) from a side, all of it in view. */
+function lookFrom(view: ViewName) {
+  stage.frame(cut.frameBox() ?? new THREE.Box3().setFromObject(stage.content), VIEWS[view]);
+}
+for (const b of $('views').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => lookFrom(b.dataset.view as ViewName);
+/** The numeric keypad's views, as Blender has them: 1 front, 3 right, 7 top (with Ctrl the opposite side), 0 the slanted view. */
+const NUMPAD_VIEWS: Record<string, [ViewName, ViewName]> = { Numpad1: ['front', 'back'], Numpad3: ['right', 'left'], Numpad7: ['top', 'top'], Numpad0: ['iso', 'iso'] };
+
 // ---------- opening files ----------
 async function chooseModel(models: GivenFile[]): Promise<GivenFile | null> {
   if (models.length <= 1) return models[0] ?? null;
@@ -338,6 +378,8 @@ async function chooseModel(models: GivenFile[]): Promise<GivenFile | null> {
 }
 
 async function openGiven(files: GivenFile[]) {
+  const saved = files.find((f) => isProjectName(f.path));
+  if (saved) { await openProjectBytes(new Uint8Array(await saved.file.arrayBuffer()), baseName(saved.path)); return; }
   const models = modelsAmong(files);
   if (!models.length) {
     // pictures alone: a texture for a material that has none
@@ -361,6 +403,7 @@ async function openPath(path: string) {
       return;
     }
     if (loaded && isPicture(path)) { await textureFromBytes(baseName(path), await readFile(path)); return; }
+    if (isProjectName(path)) { await openProjectBytes(await readFile(path), baseName(path)); return; }
     await openSource(await diskSource(path));
   } catch (e) {
     progress(null);
@@ -368,7 +411,7 @@ async function openPath(path: string) {
   }
 }
 
-const modelFilter = () => [{ name: 'Models', extensions: modelExtensions().map((e) => e.slice(1)) }];
+const modelFilter = () => [{ name: 'Models and projects', extensions: modelExtensions().concat(PROJECT_EXTENSION).map((e) => e.slice(1)) }];
 async function openDesktop() {
   const path = await pickFile('Open a model', modelFilter());
   if (path) await openPath(path);
@@ -534,9 +577,11 @@ async function paintFromTextures() {
     progress('Showing the paint…', 0.98);
     await frame();
     palette = r.palette.slice(0, MAX_COLOURS);
+    names = [];
     ensurePaint();
-    paint!.setPalette(palette);
+    // the paint before and its colours come back together on undo
     paint!.restore(r.faceMaterial, r.codes, true);
+    paint!.usePalette(palette, names, true);
     lastPaint = r;
     active = Math.min(active, palette.length - 1);
     setLook('painted');
@@ -563,7 +608,7 @@ $('paint-textures').onclick = () => void paintFromTextures();
 // the worker), its paint, UVs and materials carried over (finish-map.ts).
 // Both are kept, each with its own paint, colours, view and size; the one
 // shown is the one painted and saved. Making it again always starts from the original.
-interface Slot { loaded: Loaded; paint: PaintView | null; picker: Picker | null; look: 'original' | 'painted'; palette: RGB[] }
+interface Slot { loaded: Loaded; paint: PaintView | null; picker: Picker | null; look: 'original' | 'painted'; palette: RGB[]; names: string[] }
 let shown: 'original' | 'finished' = 'original';
 /** the model not shown just now */
 let other: Slot | null = null;
@@ -592,16 +637,17 @@ function show(which: 'original' | 'finished') {
 }
 function swap(which: 'original' | 'finished') {
   if (!loaded || !other) return;
-  const now: Slot = { loaded, paint, picker, look, palette };
+  const now: Slot = { loaded, paint, picker, look, palette, names };
   stage.content.remove(loaded.textured.object);
   if (paint) stage.content.remove(paint.object);
   const s = other;
   other = now;
   loaded = s.loaded; paint = s.paint; picker = s.picker;
   palette = s.palette;
+  names = s.names;
   active = Math.min(active, palette.length - 1);
   stage.content.add(loaded.textured.object);
-  if (paint) { stage.content.add(paint.object); paint.setPalette(palette); }
+  if (paint) { stage.content.add(paint.object); paint.setPalette(palette, names); }
   loaded.textured.setLooks(looks(loaded));
   shown = which;
   faceMapCache = null;
@@ -736,15 +782,16 @@ async function runFinish() {
     fl.textured = new TexturedView(model, looks(fl));
     let fp: PaintView | null = null, fpick: Picker | null = null;
     if (m.paint) {
-      fp = new PaintView(model.mesh, palette);
+      fp = new PaintView(model.mesh, palette, names);
       fp.restore(m.paint.colour, m.paint.codes);
       fp.onChange = onPaintChange;
       fpick = new Picker(stage.renderer, fp);
     }
-    other = { loaded: fl, paint: fp, picker: fpick, look: fp ? look : 'original', palette: palette.slice() };
+    other = { loaded: fl, paint: fp, picker: fpick, look: fp ? look : 'original', palette: palette.slice(), names: names.slice() };
     const { model: _model, ...rest } = out;
     finishInfo = { request, from, out: rest, triangles: model.mesh.triangles.length / 3, before: l.model.mesh.triangles.length / 3 };
     show('finished');
+    edited();
     const secs = (performance.now() - t0) / 1000;
     status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This is the model painted and saved now; Original on the Finish tab goes back.`);
   } catch (e) {
@@ -765,15 +812,15 @@ function cutSource(): CutSource | null {
     key: `${loaded.id}:${loaded.version}`, edits: paintEdits, watertight: shown === 'finished',
     model: loaded.model, target: loaded.textured.object,
     paint: paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null,
-    palette, looks: looks(loaded), sheet: finishSettings().sheet,
+    palette, names: palette.map((_, i) => names[i] ?? ''), looks: looks(loaded), sheet: finishSettings().sheet,
   };
 }
-const cut = new CutTab({ stage, jobs, source: cutSource, status, progress, changed: () => updateButtons() });
+const cut = new CutTab({ stage, jobs, source: cutSource, status, progress, changed: () => { edited(); updateButtons(); } });
 
 // ---------- the paint ----------
 function ensurePaint() {
   if (paint || !loaded) return;
-  paint = new PaintView(loaded.model.mesh, palette);
+  paint = new PaintView(loaded.model.mesh, palette, names);
   paint.object.visible = look === 'painted';
   paint.onChange = onPaintChange;
   stage.content.add(paint.object);
@@ -784,7 +831,7 @@ function ensurePaint() {
 let infoTimer = 0;
 function onPaintChange() {
   if (shown === 'original' && !switching) changes++;
-  if (!switching) paintEdits++;
+  if (!switching) { paintEdits++; edited(); }
   stage.render();
   updateHistory();
   clearTimeout(infoTimer);
@@ -818,9 +865,20 @@ function updatePaintInfo() {
     + (leaves > MANY_LEAVES ? ' That is a lot of paint for a slicer to read.' : '');
   const areas = paint.colourAreas(palette.length);
   const total = areas.reduce((a, b) => a + b, 0) || 1;
-  list.replaceChildren(...palette.map((c, i) => h('li', null,
-    h('i', { style: { background: hex(c) } }), h('b', null, `Filament ${i + 1}`), h('span', null, hex(c).toUpperCase()),
-    h('span', { class: 'share' }, `${((areas[i] / total) * 100).toFixed(areas[i] / total < 0.01 ? 2 : 1)} %`))));
+  list.replaceChildren(...palette.map((c, i) => {
+    // the name written into the 3MF: typed here, or the colour in words
+    const name = h('input', { type: 'text', class: 'filament-name', value: names[i] ?? '', placeholder: filamentName(c), 'aria-label': `Name of filament ${i + 1}`, title: 'The name written into the 3MF for this filament; empty: its colour in words', maxlength: '40' });
+    name.addEventListener('change', () => {
+      while (names.length < palette.length) names.push('');
+      names[i] = name.value.trim();
+      paint?.setPalette(palette, names);
+      edited();
+      renderPalette();
+    });
+    return h('li', null,
+      h('i', { style: { background: hex(c) } }), h('b', null, `Filament ${i + 1}`), h('span', null, hex(c).toUpperCase()),
+      h('span', { class: 'share' }, `${((areas[i] / total) * 100).toFixed(areas[i] / total < 0.01 ? 2 : 1)} %`), name);
+  }));
 }
 
 function updateHistory() {
@@ -838,7 +896,7 @@ function updateButtons() {
   if (!pieces && exportWhat === 'pieces') setExportWhat('model');
   const what = $<HTMLButtonElement>('export-what-pieces');
   what.disabled = !pieces;
-  what.title = pieces ? 'Every piece of the cut model in its own file, in a new folder' : 'Cut it first (Cut tab)';
+  what.title = pieces ? 'Every piece of the cut model: each in its own file in a new folder, or all in one file' : 'Cut it first (Cut tab)';
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateHistory();
 }
@@ -855,7 +913,7 @@ function renderPalette() {
       h('span', { 'aria-hidden': 'true' }, '\u25be'));
     const show = () => {
       colour.style.background = hex(palette[i]);
-      pick.title = `Paint with colour ${i + 1} (${hex(palette[i]).toUpperCase()}), filament ${i + 1}`;
+      pick.title = `Paint with colour ${i + 1}, ${nameOf(i)} (${hex(palette[i]).toUpperCase()}), filament ${i + 1}${i < 9 ? `: key ${i + 1}` : i === 9 ? ': key 0' : `: Shift + ${i - 9}`}`;
     };
     show();
     pick.addEventListener('click', () => { if (active !== i) { active = i; renderPalette(); updateHover(); } });
@@ -865,14 +923,16 @@ function renderPalette() {
     });
     input.addEventListener('input', () => {
       palette[i] = parseColour(input.value);
+      edited();
       show();
-      paint?.setPalette(palette);
+      paint?.setPalette(palette, names);
       stage.render();
       updatePaintInfo();
       if (tab === 'paint') updateHover();
     });
     return h('div', { class: `swatch ${i === active ? 'active' : ''}` }, pick, edit, input);
   }));
+  renderOutlineColours();
   $<HTMLButtonElement>('palette-add').disabled = palette.length >= MAX_COLOURS;
   $<HTMLButtonElement>('palette-remove').disabled = palette.length <= 1;
 }
@@ -880,10 +940,12 @@ const parseColour = (s: string): RGB => [parseInt(s.slice(1, 3), 16), parseInt(s
 
 $('palette-add').onclick = () => {
   if (palette.length >= MAX_COLOURS) return;
+  edited();
   const used = new Set(palette.map(hex));
   palette.push(SPARE.find((c) => !used.has(hex(c))) ?? [128, 128, 128]);
+  while (names.length < palette.length) names.push('');
   active = palette.length - 1;
-  paint?.setPalette(palette);
+  paint?.setPalette(palette, names);
   renderPalette();
   updatePaintInfo();
 };
@@ -891,8 +953,8 @@ $('palette-add').onclick = () => {
 $('palette-remove').onclick = () => {
   if (palette.length <= 1) return;
   const gone = active;
-  const select = h('select', null, ...palette.map((c, i) => (i === gone ? null : h('option', { value: String(i) }, `Colour ${i + 1} (${hex(c).toUpperCase()})`))));
-  const d = dialog(`Remove colour ${gone + 1}`, false, () => {});
+  const select = h('select', null, ...palette.map((c, i) => (i === gone ? null : h('option', { value: String(i) }, `Colour ${i + 1}, ${nameOf(i)} (${hex(c).toUpperCase()})`))));
+  const d = dialog(`Remove colour ${gone + 1}, ${nameOf(gone)}`, false, () => {});
   d.body.append(h('p', null, `What is painted in colour ${gone + 1} is painted in:`), select);
   d.footer.append(
     h('button', { type: 'button', onclick: () => d.close() }, 'Cancel'),
@@ -902,10 +964,13 @@ $('palette-remove').onclick = () => {
         const map = palette.map((_, i) => (i === gone ? into : i));
         // close up the palette: the colours after the one removed move down one
         for (let i = 0; i < map.length; i++) if (map[i] > gone) map[i]--;
-        if (paint) { paint.snapshot(); paint.remap(map); }
-        palette.splice(gone, 1);
+        const colours = palette.filter((_, i) => i !== gone), left = palette.map((_, i) => names[i] ?? '').filter((_, i) => i !== gone);
+        // the paint and the palette change in one step, so undo brings both back
+        if (paint) { paint.snapshot(); paint.remap(map); paint.usePalette(colours, left, true); }
+        palette = colours;
+        names = left;
+        edited();
         active = Math.min(map[gone], palette.length - 1);
-        paint?.setPalette(palette);
         renderPalette();
         updatePaintInfo();
         d.close();
@@ -988,22 +1053,72 @@ function setTool(t: Tool) {
   for (const x of ['brush', 'bucket', 'corners', 'text', 'image', 'pick']) $(`tool-${x}`).classList.toggle('hidden', x !== t);
   if (t !== 'corners') clearCorners();
   if (t !== 'brush') paint?.showBrush(null, 0);
+  if (t === 'text') void textShapeNow();
   drawOverlay();
   stage.render();
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button')) b.onclick = () => setTool(b.dataset.tool as Tool);
 
-/** A slider and its number box kept together. */
+/** The coloured part of a slider's track. */
 function fillSlider(r: HTMLInputElement) {
   const min = Number(r.min), max = Number(r.max);
   r.style.setProperty('--fill', `${((Number(r.value) - min) / (max - min || 1)) * 100}%`);
 }
+
+// ---------- number boxes (from Gus Gus Goose) ----------
+// A typed or pasted value is held to the box's min and max and rounded to
+// 0.01 (counts to whole numbers) when it is entered, before anything reads
+// it; no minus sign goes in where the box cannot go below zero; PageUp and
+// PageDown move ten steps.
+const COUNT_BOXES = new Set(['tex-count-num']);
+/** A value to two places, without float dust (2.1300000001 → "2.13"). */
+const fine = (v: number) => String(Number((Math.round(v * 100) / 100).toFixed(2)));
+const within = (el: HTMLInputElement, v: number) => {
+  if (el.min !== '') v = Math.max(Number(el.min), v);
+  if (el.max !== '') v = Math.min(Number(el.max), v);
+  return v;
+};
+/** PageUp and PageDown on a slider or a box: ten steps up or down. */
+function pageKeys(el: HTMLInputElement) {
+  el.addEventListener('keydown', (e) => {
+    const dir = e.key === 'PageUp' ? 1 : e.key === 'PageDown' ? -1 : 0;
+    if (!dir || el.disabled) return;
+    e.preventDefault();
+    const step = Number(el.step) || 1;
+    el.value = fine(within(el, (Number(el.value) || 0) + dir * 10 * step));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+function setupNumberBoxes() {
+  for (const box of document.querySelectorAll<HTMLInputElement>('input[type="number"]')) {
+    const count = COUNT_BOXES.has(box.id);
+    box.addEventListener('keydown', (e) => { if (e.key === '-' && box.min !== '' && Number(box.min) >= 0) e.preventDefault(); });
+    pageKeys(box);
+    // in the capture phase, so it runs before the box's other change handlers and they read the clamped value
+    box.addEventListener('change', () => {
+      if (box.value === '' || !Number.isFinite(Number(box.value))) {
+        // text the box can't read (a lone minus): back to its floor
+        if (box.validity.badInput && box.min !== '') box.value = box.min;
+        return;
+      }
+      const v = within(box, Number(box.value));
+      box.value = count ? String(Math.round(v)) : fine(v);
+    }, { capture: true });
+  }
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[type="range"]')) pageKeys(r);
+}
+setupNumberBoxes();
+
+/** A slider and its number box kept together: typing moves the slider, and the box takes the slider's value. */
 function pair(slider: string, box: string, onChange?: () => void) {
   const r = $<HTMLInputElement>(slider), n = $<HTMLInputElement>(box);
   n.value = r.value;
   fillSlider(r);
   r.addEventListener('input', () => { n.value = r.value; fillSlider(r); onChange?.(); });
-  n.addEventListener('input', () => { if (n.value !== '' && Number.isFinite(Number(n.value))) { r.value = n.value; fillSlider(r); onChange?.(); } });
+  const typed = () => { if (n.value !== '' && Number.isFinite(Number(n.value))) { r.value = String(within(r, Number(n.value))); fillSlider(r); onChange?.(); } };
+  n.addEventListener('input', typed);
+  n.addEventListener('change', typed);
 }
 pair('brush', 'brush-num', () => updateHover());
 pair('bucket-angle', 'bucket-angle-num');
@@ -1027,14 +1142,18 @@ for (const r of $('fill-modes').querySelectorAll<HTMLInputElement>('input')) r.a
   try { localStorage.setItem(FILL_KEY, fillMode()); } catch { /* not kept */ }
 });
 showFillMode();
-pair('text-size', 'text-size-num', () => drawOverlay());
+pair('text-size', 'text-size-num', () => textChanged());
 pair('text-angle', 'text-angle-num', () => drawOverlay());
+pair('text-spacing', 'text-spacing-num', () => textChanged());
+pair('text-lines', 'text-lines-num', () => textChanged());
+pair('text-radius', 'text-radius-num', () => textChanged());
+pair('text-outline-width', 'text-outline-width-num', () => textChanged());
 pair('stamp-width', 'stamp-width-num', () => drawOverlay());
 pair('stamp-angle', 'stamp-angle-num', () => drawOverlay());
 pair('tex-count', 'tex-count-num');
-for (const id of ['text-value', 'text-font']) $(id).addEventListener('input', () => drawOverlay());
+$('text-value').addEventListener('input', () => textChanged());
 
-const brushRadius = () => Math.max(0.05, Number($<HTMLInputElement>('brush-num').value) || num('brush'));
+const brushRadius = () => Math.max(0.1, Number($<HTMLInputElement>('brush-num').value) || num('brush'));
 const local = (e: { clientX: number; clientY: number }): [number, number] => { const r = view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 
 let hover: [number, number] | null = null;
@@ -1139,14 +1258,26 @@ stage.controls.addEventListener('end', () => { orbiting = false; });
 new ResizeObserver(() => { faceMapCache = null; drawOverlay(); }).observe($('stage'));
 
 $('fill-all').onclick = () => { ensurePaint(); if (paint) { paint.snapshot(); paint.fillAll(active); updatePaintInfo(); status(`Everything is colour ${active + 1} now.`); } };
-$('undo').onclick = () => { if (paint?.undo()) updatePaintInfo(); else status('Nothing to undo.'); };
-$('redo').onclick = () => { if (paint?.redo()) updatePaintInfo(); else status('Nothing to redo.'); };
+/** After undo or redo: the palette as the paint has it (a step that changed the colours puts the old ones back). */
+function takePalette() {
+  if (!paint) return;
+  const p = paint.palette;
+  if (JSON.stringify(p.colours) === JSON.stringify(palette) && JSON.stringify(p.names) === JSON.stringify(palette.map((_, i) => names[i] ?? ''))) return;
+  palette = p.colours.map((c) => [c[0], c[1], c[2]] as RGB);
+  names = p.names.slice();
+  active = Math.min(active, palette.length - 1);
+  renderPalette();
+}
+$('undo').onclick = () => { if (paint?.undo()) { takePalette(); updatePaintInfo(); } else status('Nothing to undo.'); };
+$('redo').onclick = () => { if (paint?.redo()) { takePalette(); updatePaintInfo(); } else status('Nothing to redo.'); };
 
 window.addEventListener('keydown', (e) => {
   if (typing(e.target) || document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').click(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); $('redo').click(); return; }
+  const side = NUMPAD_VIEWS[e.code];
+  if (side && !e.altKey && !e.shiftKey) { e.preventDefault(); lookFrom(side[mod ? 1 : 0]); return; }
   if (mod) return;
   if (e.key === 'f' || e.key === 'F') { $('view-fit').click(); return; }
   if (e.key === 'h' || e.key === 'H') { setMoveOn(!moveOn); return; }
@@ -1165,18 +1296,35 @@ window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') clearCorners();
     if (e.key === 'Enter') applyCorners();
   }
-  if (e.key >= '1' && e.key <= '9' && Number(e.key) <= palette.length) { active = Number(e.key) - 1; renderPalette(); updateHover(); }
+  const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1] ?? (/^\d$/.test(e.key) ? e.key : undefined);
+  if (digit !== undefined) {
+    const d = Number(digit);
+    const colour = e.shiftKey ? (d >= 1 && d <= 6 ? 10 + d : 0) : d === 0 ? 10 : d;
+    if (colour >= 1 && colour <= palette.length) { e.preventDefault(); active = colour - 1; renderPalette(); updateHover(); }
+  }
 });
 
 // ---------- stamps: corners, text and pictures, painted as the camera sees them ----------
 const overlay = $<HTMLCanvasElement>('overlay');
 let corners: [number, number][] = [];
 let faceMapCache: { ids: Int32Array; w: number; h: number } | null = null;
+/** Stamps are drawn at the screen's own pixels (two to a CSS pixel on a HiDPI screen), as fine as the view shows them. */
+const stampScale = () => stage.renderer.getPixelRatio();
+const stampSize = () => { const k = stampScale(); return { k, w: Math.max(1, Math.round(stage.width * k)), h: Math.max(1, Math.round(stage.height * k)) }; };
 function faceMap() {
   if (!picker) return null;
-  const w = stage.width, h = stage.height;
+  const { w, h } = stampSize();
   if (!faceMapCache || faceMapCache.w !== w || faceMapCache.h !== h) faceMapCache = { ids: picker.map(stage.camera, w, h), w, h };
   return faceMapCache;
+}
+/** A canvas the size of the stamp's pixels, drawn on in CSS pixels. */
+function stampCanvas() {
+  const { k, w, h } = stampSize();
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  return { ctx, w, h };
 }
 const faceAt = (x: number, y: number) => picker?.faceAt(stage.camera, x, y, stage.width, stage.height) ?? -1;
 function centroidPoint(f: number): THREE.Vector3 | null {
@@ -1189,7 +1337,7 @@ function centroidPoint(f: number): THREE.Vector3 | null {
  * Paints a screen stamp (a palette index per pixel, −1 for none) onto the
  * triangles that show under it, splitting them where its colours change.
  */
-function paintStamp(labels: Int16Array, what: string) {
+function paintStamp(labels: Int16Array, what: string, colours?: RGB[]) {
   const map = faceMap();
   if (!map || !paint) return;
   const { ids, w, h } = map;
@@ -1216,58 +1364,165 @@ function paintStamp(labels: Int16Array, what: string) {
   paint.snapshot();
   const t0 = performance.now();
   const n = paint.paintLabels({ labels, width: w, height: h }, stampView, candidates);
+  if (n && colours) {
+    // the stamp's new colours join the palette in its step: undo takes them off again
+    while (names.length < colours.length) names.push('');
+    palette = colours;
+    paint.usePalette(palette, names, true);
+    renderPalette();
+  }
   updatePaintInfo();
   const ms = performance.now() - t0;
   status(n ? `${what}: ${plural(n, 'triangle')} painted (${ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`}).` : `${what}: nothing under it. Point at the model, or zoom in.`);
 }
 
+/** The active colour wherever `inMask` (in CSS pixels) holds, at the stamp's pixels. */
 function maskLabels(inMask: (x: number, y: number) => boolean): Int16Array {
-  const w = stage.width, h = stage.height, labels = new Int16Array(w * h).fill(-1);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (inMask(x, y)) labels[y * w + x] = active;
+  const { k, w, h } = stampSize(), labels = new Int16Array(w * h).fill(-1);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (inMask((x + 0.5) / k, (y + 0.5) / k)) labels[y * w + x] = active;
   return labels;
 }
 function canvasLabels(ctx: CanvasRenderingContext2D, labels: Int16Array, colour: number) {
-  const w = stage.width, h = stage.height;
+  const w = ctx.canvas.width, h = ctx.canvas.height;
   const data = ctx.getImageData(0, 0, w, h).data;
   for (let i = 0; i < w * h; i++) if (data[i * 4 + 3] > 127) labels[i] = colour;
 }
 
-const textOptions = () => ({
-  text: $<HTMLInputElement>('text-value').value,
-  size: Number($<HTMLInputElement>('text-size-num').value) || num('text-size'),
-  angle: Number($<HTMLInputElement>('text-angle-num').value) || 0,
-  font: $<HTMLSelectElement>('text-font').value,
+// ---------- text: laid out in a bundled font or one of the person's own (text-engine.ts, loaded when first used) ----------
+interface TextLayer { role: 'outline' | 'letters'; path: Path2D }
+interface TextShape { key: string; layers: TextLayer[]; cx: number; cy: number; empty: boolean; missing: string[]; turn: number }
+let textFont = 'montserrat-700'; // the old default, bold sans
+let textEngine: Promise<typeof import('./text-engine.ts')> | null = null;
+const engine = () => (textEngine ??= import('./text-engine.ts').catch((err) => { textEngine = null; throw err; }));
+let textShape: TextShape | null = null;
+let textBuilding: { key: string; done: Promise<TextShape | null> } | null = null;
+let outlineColourSet = false;
+
+const segmentValue = (id: string, key: string) => $(id).querySelector<HTMLButtonElement>('button.active')?.dataset[key] ?? '';
+function textSettings(): TextStampSettings {
+  const n = (box: string, slider: string, min: number, max: number) => {
+    const v = Number($<HTMLInputElement>(box).value);
+    return Math.max(min, Math.min(max, $<HTMLInputElement>(box).value !== '' && Number.isFinite(v) ? v : num(slider)));
+  };
+  return {
+    text: $<HTMLTextAreaElement>('text-value').value,
+    capHeight: n('text-size-num', 'text-size', 0.2, 300),
+    letterSpacing: n('text-spacing-num', 'text-spacing', -50, 100),
+    lineHeight: n('text-lines-num', 'text-lines', 0.3, 10),
+    align: (segmentValue('text-align', 'align') || 'center') as TextStampSettings['align'],
+    curve: (segmentValue('text-curve', 'curve') || 'none') as TextStampSettings['curve'],
+    radius: n('text-radius-num', 'text-radius', 1, 2000),
+    outline: (segmentValue('text-outline', 'outline') || 'none') as TextStampSettings['outline'],
+    outlineWidth: n('text-outline-width-num', 'text-outline-width', 0.05, 50),
+  };
+}
+const contoursPath = (contours: Contour[]) => {
+  const path = new Path2D();
+  for (const c of contours) { for (let i = 0; i < c.length; i += 2) (i ? path.lineTo(c[i], c[i + 1]) : path.moveTo(c[i], c[i + 1])); path.closePath(); }
+  return path;
+};
+/** The text's shape for the settings as they are now: made again (in the text engine) when they change. */
+function textShapeNow(): Promise<TextShape | null> {
+  const s = textSettings();
+  const key = JSON.stringify([textFont, s]);
+  if (textShape?.key === key) return Promise.resolve(textShape);
+  if (textBuilding?.key === key) return textBuilding.done;
+  const font = textFont;
+  const done = engine().then((e) => e.buildText(font, s)).then((t): TextShape => {
+    const all = [...t.letters, ...t.outline];
+    const b = all.length ? contourBounds(all) : { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+    const layers: TextLayer[] = [];
+    if (t.outline.length) layers.push({ role: 'outline', path: contoursPath(t.outline) });
+    layers.push({ role: 'letters', path: contoursPath(t.letters) });
+    return { key, layers, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, empty: !t.letters.length, missing: t.missing, turn: t.turn };
+  }).then((shape) => {
+    if (textBuilding?.key === key) { textShape = shape; textBuilding = null; showTextInfo(shape); drawOverlay(); }
+    return shape;
+  }, (err) => {
+    if (textBuilding?.key === key) textBuilding = null;
+    status(`The text couldn't be made: ${errorText(err)}`);
+    return null;
+  });
+  textBuilding = { key, done };
+  return done;
+}
+function textChanged() {
+  $('text-radius-row').classList.toggle('hidden', segmentValue('text-curve', 'curve') === 'none');
+  $('text-outline-rows').classList.toggle('hidden', segmentValue('text-outline', 'outline') === 'none');
+  if (tool === 'text') void textShapeNow();
+}
+function showTextInfo(t: TextShape) {
+  const notes: string[] = [];
+  if (t.missing.length) notes.push(`This font has no ${t.missing.join(' ')}; ${t.missing.length > 1 ? 'they are' : 'it is'} left out.`);
+  if (t.turn > 360) notes.push('The text goes more than once round the circle: make the radius bigger or the letters smaller.');
+  $('text-info').textContent = notes.length ? notes.join(' ') : 'Move over the model to see where it goes, click to stamp it as seen from the camera. Letter height is the height of a capital.';
+}
+for (const id of ['text-align', 'text-curve', 'text-outline']) for (const b of $(id).querySelectorAll<HTMLButtonElement>('button')) b.addEventListener('click', () => {
+  for (const o of $(id).querySelectorAll('button')) o.classList.toggle('active', o === b);
+  textChanged();
 });
-function placeText(ctx: CanvasRenderingContext2D, x: number, y: number, fontPx: number, mode: 'fill' | 'stroke') {
-  const o = textOptions();
+$('text-font').onclick = async () => {
+  try {
+    const e = await engine();
+    const id = await e.pickFont(textFont, $<HTMLTextAreaElement>('text-value').value);
+    if (!id) return;
+    textFont = id;
+    $('text-font').textContent = e.fontLabel(id);
+    textChanged();
+  } catch (err) {
+    status(`The fonts couldn't be loaded: ${errorText(err)}`);
+  }
+};
+/** The colour the outline is painted in: the one chosen, else one other than the highlighted colour. */
+function outlineColour(): number {
+  const v = Number($<HTMLSelectElement>('text-outline-colour').value);
+  return Number.isInteger(v) && v >= 0 && v < palette.length ? v : 0;
+}
+function renderOutlineColours() {
+  const sel = $<HTMLSelectElement>('text-outline-colour');
+  const keep = outlineColour();
+  sel.replaceChildren(...palette.map((c, i) => h('option', { value: String(i), title: hex(c).toUpperCase() }, `Colour ${i + 1}`)));
+  sel.value = String(outlineColourSet && keep < palette.length ? keep : palette.length > 1 && active === 0 ? 1 : 0);
+  $('text-outline-swatch').style.background = hex(palette[outlineColour()]);
+}
+$('text-outline-colour').addEventListener('change', () => { outlineColourSet = true; renderOutlineColours(); drawOverlay(); });
+/** Draws the text's layers at (x, y), `pxPerMm` screen pixels to the mm, turned by the angle set. */
+function placeText(ctx: CanvasRenderingContext2D, x: number, y: number, pxPerMm: number, draw: (layer: TextLayer, scale: number) => void) {
+  const t = textShape;
+  if (!t || t.empty) return;
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(THREE.MathUtils.degToRad(-o.angle));
-  ctx.font = o.font.replace('1px', `${fontPx.toFixed(1)}px`);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  if (mode === 'fill') { ctx.fillStyle = '#fff'; ctx.fillText(o.text, 0, 0); }
-  else { ctx.lineWidth = 1.5; ctx.strokeStyle = '#f2b84b'; ctx.strokeText(o.text, 0, 0); ctx.fillStyle = 'rgba(242,184,75,0.25)'; ctx.fillText(o.text, 0, 0); }
+  ctx.rotate(THREE.MathUtils.degToRad(-(Number($<HTMLInputElement>('text-angle-num').value) || 0)));
+  ctx.scale(pxPerMm, -pxPerMm); // the letters' y is up
+  ctx.translate(-t.cx, -t.cy);
+  for (const layer of t.layers) draw(layer, pxPerMm);
   ctx.restore();
 }
-function stampText(x: number, y: number) {
-  const o = textOptions();
-  if (!o.text.trim()) { status('Type some text first.'); return; }
+async function stampText(x: number, y: number) {
+  const s = textSettings();
+  if (!s.text.trim()) { status('Type some text first.'); return; }
+  if (faceAt(x, y) < 0) { status('Point at the model to stamp the text on it.'); return; }
+  const t = await textShapeNow();
+  if (!t) return;
+  if (t.empty) { status(`This font has none of the letters in "${s.text.trim()}".`); return; }
+  if (t !== textShape) return; // the settings changed while it was made
   const f = faceAt(x, y);
   if (f < 0) { status('Point at the model to stamp the text on it.'); return; }
-  const w = stage.width, h = stage.height;
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  placeText(ctx, x, y, o.size * pixelsPerMm(centroidPoint(f)), 'fill');
+  const { ctx, w, h } = stampCanvas();
   const labels = new Int16Array(w * h).fill(-1);
-  canvasLabels(ctx, labels, active);
-  paintStamp(labels, `"${o.text}"`);
+  const ppm = pixelsPerMm(centroidPoint(f));
+  // the outline first, then the letters over it
+  for (const layer of t.layers) {
+    ctx.clearRect(0, 0, w, h);
+    placeText(ctx, x, y, ppm, (l) => { if (l === layer) { ctx.fillStyle = '#fff'; ctx.fill(l.path, 'nonzero'); } });
+    canvasLabels(ctx, labels, layer.role === 'outline' ? outlineColour() : active);
+  }
+  paintStamp(labels, `"${s.text.trim().replace(/\s*\n\s*/g, ' / ')}"`);
 }
 function applyCorners() {
   if (corners.length < 3) { status('Click at least three corners first.'); return; }
   const poly = corners;
-  paintStamp(maskLabels((x, y) => insidePolygon(poly, x + 0.5, y + 0.5)), plural(poly.length, 'corner'));
+  paintStamp(maskLabels((x, y) => insidePolygon(poly, x, y)), plural(poly.length, 'corner'));
   clearCorners();
 }
 function clearCorners() {
@@ -1300,38 +1555,49 @@ function drawOverlay() {
     ctx.strokeStyle = '#f2b84b'; ctx.lineWidth = 1.5; ctx.stroke();
     for (const [x, y] of corners) { ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = '#f2b84b'; ctx.fill(); }
   }
-  if (tool === 'text' && hover) placeText(ctx, hover[0], hover[1], textOptions().size * pixelsPerMm(centroidPoint(faceAt(hover[0], hover[1]))), 'stroke');
+  if (tool === 'text' && hover && textShape) {
+    const ppm = pixelsPerMm(centroidPoint(faceAt(hover[0], hover[1])));
+    placeText(ctx, hover[0], hover[1], ppm, (layer, scale) => {
+      if (layer.role === 'outline') {
+        ctx.globalAlpha = 0.6; ctx.fillStyle = hex(palette[outlineColour()]); ctx.fill(layer.path, 'nonzero'); ctx.globalAlpha = 1;
+        ctx.lineWidth = 1 / scale; ctx.strokeStyle = '#f2b84b'; ctx.stroke(layer.path);
+      } else {
+        ctx.fillStyle = 'rgba(242,184,75,0.25)'; ctx.fill(layer.path, 'nonzero');
+        ctx.lineWidth = 1.5 / scale; ctx.strokeStyle = '#f2b84b'; ctx.stroke(layer.path);
+      }
+    });
+  }
   if (tool === 'image' && hover && stamp) {
     const ppm = pixelsPerMm(centroidPoint(faceAt(hover[0], hover[1])));
     ctx.save();
     ctx.globalAlpha = 0.7;
-    placeStamp(ctx, hover[0], hover[1], ppm, (layer) => { ctx.fillStyle = hex(layer.color); ctx.fill(layer.path, layer.rule); });
+    placeStamp(ctx, hover[0], hover[1], ppm, (layer) => { ctx.fillStyle = hex(stamp?.single ? palette[active] : layer.color); ctx.fill(layer.path, layer.rule); });
     ctx.restore();
     placeStamp(ctx, hover[0], hover[1], ppm, (layer, scale) => { ctx.lineWidth = 1.2 / scale; ctx.strokeStyle = '#f2b84b'; ctx.stroke(layer.path); });
   }
 }
 
 interface StampLayer { color: RGB; contours: Contour[]; rule: CanvasFillRule; path: Path2D }
-let stamp: { name: string; width: number; cx: number; cy: number; layers: StampLayer[] } | null = null;
+let stamp: { name: string; width: number; cx: number; cy: number; layers: StampLayer[]; single: boolean } | null = null;
+let stampIcon = '';
 let stampRaster: Raster | null = null;
 let stampSettings: Partial<ImageSettings> = {};
 
-function setStamp(name: string, layers: Omit<StampLayer, 'path'>[]) {
+function setStamp(name: string, layers: Omit<StampLayer, 'path'>[], single = false) {
   const all = layers.flatMap((l) => l.contours);
   if (!all.length) throw new Error('nothing is left to stamp');
   const b = contourBounds(all);
   stamp = {
-    name, width: Math.max(1e-6, b.maxX - b.minX), cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2,
-    layers: layers.map((l) => {
-      const path = new Path2D();
-      for (const c of l.contours) { for (let i = 0; i < c.length; i += 2) (i ? path.lineTo(c[i], c[i + 1]) : path.moveTo(c[i], c[i + 1])); path.closePath(); }
-      return { ...l, path };
-    }),
+    name, width: Math.max(1e-6, b.maxX - b.minX), cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, single,
+    layers: layers.map((l) => ({ ...l, path: contoursPath(l.contours) })),
   };
+  if (!single) stampIcon = '';
   $('stamp-preview').replaceChildren(tracedPreview({ width: stamp.width, height: b.maxY - b.minY, regions: stamp.layers }));
   $<HTMLButtonElement>('stamp-adjust').disabled = !stampRaster;
   const colours = new Set(stamp.layers.map((l) => hex(l.color))).size;
-  $('stamp-info').textContent = `${name}: ${plural(colours, 'colour')}. Move over the model to place it, click to paint. Right-drag turns the view.`;
+  $('stamp-info').textContent = single
+    ? `${name}: painted in the highlighted colour. Move over the model to place it, click to paint. Right-drag turns the view.`
+    : `${name}: ${plural(colours, 'colour')}. Move over the model to place it, click to paint. Right-drag turns the view.`;
   setTool('image');
 }
 function placeStamp(ctx: CanvasRenderingContext2D, x: number, y: number, pxPerMm: number, draw: (layer: StampLayer, scale: number) => void) {
@@ -1346,35 +1612,37 @@ function placeStamp(ctx: CanvasRenderingContext2D, x: number, y: number, pxPerMm
   for (const layer of stamp.layers) draw(layer, scale);
   ctx.restore();
 }
-/** The palette colour for a stamp's colour: one already that colour, else a new one while there is room, else the nearest. */
-function paletteIndexOf(c: RGB): number {
-  const i = palette.findIndex((p) => p[0] === c[0] && p[1] === c[1] && p[2] === c[2]);
+/**
+ * The palette colour for a stamp's colour, in `colours` (the palette with the
+ * stamp's new colours added): one already that colour, else a new one while
+ * there is room, else the nearest (in Oklab, as the rest of the app measures).
+ */
+function paletteIndexOf(c: RGB, colours: RGB[]): number {
+  const i = colours.findIndex((p) => p[0] === c[0] && p[1] === c[1] && p[2] === c[2]);
   if (i >= 0) return i;
-  if (palette.length < MAX_COLOURS) { palette.push(c); paint?.setPalette(palette); return palette.length - 1; }
+  if (colours.length < MAX_COLOURS) { colours.push(c); return colours.length - 1; }
+  const lab = (p: RGB) => oklab(p[0] / 255, p[1] / 255, p[2] / 255);
+  const want = lab(c);
   let best = 0, bd = Infinity;
-  palette.forEach((p, k) => { const d = (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2; if (d < bd) { bd = d; best = k; } });
+  colours.forEach((p, k) => { const q = lab(p); const d = (q[0] - want[0]) ** 2 + (q[1] - want[1]) ** 2 + (q[2] - want[2]) ** 2; if (d < bd) { bd = d; best = k; } });
   return best;
 }
 function stampImage(x: number, y: number) {
   if (!stamp) { status('Choose a picture first.'); return; }
   const f = faceAt(x, y);
   if (f < 0) { status('Point at the model to stamp the picture on it.'); return; }
-  const w = stage.width, h = stage.height;
-  const one = $<HTMLInputElement>('stamp-one').checked;
-  const before = palette.length;
-  const colours = stamp.layers.map((l) => (one ? active : paletteIndexOf(l.color)));
-  if (palette.length !== before) renderPalette();
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  const one = stamp.single || $<HTMLInputElement>('stamp-one').checked;
+  const next = palette.slice();
+  const colours = stamp.layers.map((l) => (one ? active : paletteIndexOf(l.color, next)));
+  const { ctx, w, h } = stampCanvas();
   const labels = new Int16Array(w * h).fill(-1);
   const ppm = pixelsPerMm(centroidPoint(f));
   stamp.layers.forEach((layer, i) => {
-    ctx.clearRect(0, 0, w, h);
+    ctx.clearRect(0, 0, stage.width, stage.height);
     placeStamp(ctx, x, y, ppm, (l) => { if (l === layer) { ctx.fillStyle = '#fff'; ctx.fill(l.path, l.rule); } });
     canvasLabels(ctx, labels, colours[i]);
   });
-  paintStamp(labels, stamp.name);
+  paintStamp(labels, stamp.name, next.length > palette.length ? next : undefined);
 }
 function cssColour(s: string): RGB {
   const g = document.createElement('canvas').getContext('2d')!;
@@ -1412,6 +1680,21 @@ $<HTMLInputElement>('stamp-file').onchange = async (e) => {
   const file = input.files?.[0];
   input.value = '';
   if (file) await loadStamp(file);
+};
+$('stamp-icon').onclick = async () => {
+  try {
+    const icons = await import('./symbol-picker.ts');
+    const pick = await icons.pickSymbol(stampIcon);
+    if (!pick) return;
+    const shapes = await icons.symbolShapes(pick.id, 24);
+    if (!shapes.length) throw new Error('it has no shapes');
+    stampRaster = null; stampSettings = {};
+    setStamp(`The ${pick.name} icon`, shapes.map((sh) => ({ color: palette[active], contours: sh.contours, rule: sh.fillRule })), true);
+    stampIcon = pick.id;
+    status(`The ${pick.name} icon is ready: click the model to paint it in colour ${active + 1}.`);
+  } catch (err) {
+    status(`The icons couldn't be loaded: ${errorText(err)}`);
+  }
 };
 $('stamp-adjust').onclick = async () => {
   if (!stampRaster || !stamp) return;
@@ -1455,6 +1738,7 @@ function setExportWhat(w: 'model' | 'pieces') {
   exportWhat = w;
   for (const b of $('export-what').querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('active', b.dataset.what === w);
   $('export-flat-row').classList.toggle('hidden', w !== 'pieces');
+  $('export-one-row').classList.toggle('hidden', w !== 'pieces');
   $<HTMLButtonElement>('export-split').disabled = w === 'pieces' ? !cut.painted : !paint;
 }
 for (const b of $('export-what').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => setExportWhat(b.dataset.what as 'model' | 'pieces');
@@ -1463,7 +1747,7 @@ for (const b of $('export-what').querySelectorAll<HTMLButtonElement>('button')) 
 async function savePieces(format: PieceFormat): Promise<boolean> {
   if (exportWhat !== 'pieces' || !cut.pieces) return false;
   try {
-    const done = await cut.save(format, exportName(), { thumbnail: $<HTMLInputElement>('export-thumb').checked, depth: num('split-depth') || 1.2 });
+    const done = await cut.save(format, exportName(), { thumbnail: $<HTMLInputElement>('export-thumb').checked, depth: splitDepth(), baked: !$<HTMLInputElement>('export-keep').checked, oneFile: $<HTMLInputElement>('export-one').checked });
     if (done) $('export-info').textContent = done;
   } catch (e) {
     const msg = errorText(e);
@@ -1479,12 +1763,19 @@ $('export-3mf').onclick = async () => {
   progress('Writing the painted 3MF…', 0.3);
   await frame();
   try {
-    const codes = paint ? paint.paintCodes() : [];
     const used = paint ? [...paint.materialsUsed()].sort((a, b) => a - b) : [0];
-    const parts = await painted3mf({ name, mesh: loaded.model.mesh, codes, palette, thumbnail: await thumbnail() });
+    const bake = !!paint && !$<HTMLInputElement>('export-keep').checked;
+    const baked = bake ? paint!.baked() : null;
+    const model = baked
+      ? { mesh: baked.mesh, codes: [], faceMaterial: baked.faceMaterial }
+      : { mesh: loaded.model.mesh, codes: paint ? paint.paintCodes() : [], faceMaterial: paint?.faceMaterial };
+    const parts = await painted3mf({ name, ...model, palette, names, thumbnail: await thumbnail() });
     progress(null);
     if (await save(`${name}.3mf`, parts)) {
-      $('export-info').textContent = `${name}.3mf: ${plural(palette.length, 'filament')} in the palette, ${used.length} used (${used.map((u) => u + 1).join(', ')}). In the slicer give filament n the colour shown under Filaments; Bambu Studio and OrcaSlicer read the colours from the file.`;
+      $('export-info').textContent = `${name}.3mf: ${plural(palette.length, 'filament')} in the palette, ${used.length} used (${used.map((u) => u + 1).join(', ')}). `
+        + (baked
+          ? `The paint is cut into ${plural(baked.mesh.triangles.length / 3, 'triangle')} of its own colours: any 3MF reader shows them, and Bambu Studio asks which filament prints each colour.`
+          : 'In the slicer give filament n the colour shown under Filaments (the file says it, but the slicers keep their own filament colours).');
     }
   } catch (e) {
     status(`The 3MF couldn't be written: ${errorText(e)}`);
@@ -1497,7 +1788,22 @@ $('export-stl').onclick = async () => {
   await save(`${name}.stl`, [stl(loaded.model.mesh, name)]);
 };
 
-$('export-split').addEventListener('mouseenter', () => $('split-depth-row').classList.remove('hidden'));
+/** How deep each colour reaches into a split by colour, mm. */
+const splitDepth = () => { const v = num('split-depth'); return Number.isFinite(v) && v > 0 ? Math.max(0.2, Math.min(10, v)) : 1.2; };
+
+// the Save column's choices, kept between runs
+const SAVE_KEY = 'model-painter-save';
+try {
+  const saved = JSON.parse(localStorage.getItem(SAVE_KEY) ?? '{}') as Record<string, unknown>;
+  for (const id of ['export-keep', 'export-one', 'export-thumb']) if (typeof saved[id] === 'boolean') $<HTMLInputElement>(id).checked = saved[id] as boolean;
+  if (typeof saved['split-depth'] === 'string' && saved['split-depth']) $<HTMLInputElement>('split-depth').value = saved['split-depth'] as string;
+} catch { /* the defaults */ }
+for (const id of ['export-keep', 'export-one', 'export-thumb', 'split-depth']) $(id).addEventListener('change', () => {
+  const out: Record<string, unknown> = {};
+  for (const k of ['export-keep', 'export-one', 'export-thumb']) out[k] = $<HTMLInputElement>(k).checked;
+  out['split-depth'] = $<HTMLInputElement>('split-depth').value;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(out)); } catch { /* not kept */ }
+});
 $('export-split').onclick = async () => {
   if (await savePieces('split') || !paint) return;
   const name = exportName();
@@ -1505,14 +1811,14 @@ $('export-split').onclick = async () => {
   await frame();
   try {
     const baked = paint.baked();
-    const split = await splitByMaterial(baked.mesh, baked.faceMaterial, palette.length, { depth: num('split-depth') || 1.2 });
+    const split = await splitByMaterial(baked.mesh, baked.faceMaterial, palette.length, { depth: splitDepth() });
     progress('Writing the 3MF…', 0.8);
     await frame();
     const parts = split.parts.map((p) => ({ name: `Colour ${p.material + 1}`, mesh: p.mesh, colour: p.material }));
-    const bytes = await parts3mf(name, parts, palette, await thumbnail());
+    const bytes = await parts3mf(name, parts, palette, await thumbnail(), names);
     progress(null);
     if (await save(`${name} by colour.3mf`, bytes)) {
-      $('export-info').textContent = `${plural(parts.length, 'part')}, one per colour, each ${num('split-depth') || 1.2} mm deep under its paint.` + (split.warnings.length ? ` ${split.warnings.join('; ')}.` : '');
+      $('export-info').textContent = `${plural(parts.length, 'part')}, one per colour, each ${splitDepth()} mm deep under its paint.` + (split.warnings.length ? ` ${split.warnings.join('; ')}.` : '');
     }
   } catch (e) {
     const msg = errorText(e);
@@ -1520,13 +1826,380 @@ $('export-split').onclick = async () => {
   } finally { progress(null); }
 };
 
+// ---------- projects: the work saved and opened again, and the library ----------
+// A project (core/project.ts) keeps the model as it came, its textures, the
+// watertight model, the cuts and pieces, the paint and palette of each, and
+// the settings of every tab and tool. Save to library (Ctrl+S) keeps it in the
+// library (library-view.ts), Save file writes its .mpaint; opening one, from
+// the library, a file, a drop or the desktop's Open with, puts it all back.
+// Autosave keeps the work in the library every so often once it changes.
+
+/** changes to the work, and how many there were when it was last saved or opened */
+let edits = 0;
+let savedEdits = 0;
+let lastEdit = 0;
+let lastSave = 0;
+let saving = false;
+/** the project open: where it is in the library (null when it is not there yet) and what was typed when it was saved */
+let project: ProjectInfo = { id: null, name: '', description: '', tags: [], named: false, keepLast: false };
+/** `keepLast`: an earlier save of it was opened, so its last save is kept in its history when it is saved over, autosave or not */
+interface ProjectInfo { id: string | null; name: string; description: string; tags: string[]; named: boolean; keepLast: boolean }
+function edited() { edits++; lastEdit = performance.now(); }
+
+/** What the page keeps with a project besides the models. */
+interface PageState {
+  tab: string;
+  tool: Tool;
+  active: number;
+  inputs: InputValues;
+  finishBase: FinishSettings['base'];
+  cutWall: string;
+  cutSpread: string;
+  plan: TexturePlan | null;
+  finishInfo: { request: string; out: Omit<FinishOutput, 'model'>; triangles: number; before: number; stale: boolean } | null;
+  stamp: { name: string; layers: { color: RGB; contours: Contour[]; rule: CanvasFillRule }[] } | null;
+  stampSettings: Partial<ImageSettings>;
+  exportWhat: 'model' | 'pieces';
+  camera: { position: number[]; target: number[] };
+  paintResult: string;
+  /** the picture stamp is one colour (an icon), painted in the highlighted colour */
+  stampSingle?: boolean;
+  /** the text tool's font and its button choices (alignment, curve, outline) */
+  text?: { font: string; label: string; align: string; curve: string; outline: string };
+}
+
+/** The panels whose inputs a project keeps (the Cut tab's own are kept with each cut). */
+const inputRoots = () => [$('tab-paint'), $('tab-textures'), $('tab-finish'), $('export-panel')];
+const NOT_KEPT = new Set(['autosave']);
+
+function pageState(): PageState {
+  return {
+    tab, tool, active,
+    inputs: readInputs(inputRoots(), NOT_KEPT),
+    finishBase: finishSettings().base,
+    cutWall: $<HTMLInputElement>('cut-wall').value,
+    cutSpread: $<HTMLInputElement>('cut-spread').value,
+    plan,
+    finishInfo: finishInfo && { request: finishInfo.request, out: finishInfo.out, triangles: finishInfo.triangles, before: finishInfo.before, stale: finishInfo.from !== changes },
+    stamp: stamp && { name: stamp.name, layers: stamp.layers.map((l) => ({ color: l.color, contours: l.contours, rule: l.rule })) },
+    stampSettings,
+    exportWhat,
+    camera: { position: stage.camera.position.toArray(), target: stage.controls.target.toArray() },
+    paintResult: $('paint-result').textContent ?? '',
+    stampSingle: stamp?.single ?? false,
+    text: { font: textFont, label: $('text-font').textContent ?? '', align: segmentValue('text-align', 'align'), curve: segmentValue('text-curve', 'curve'), outline: segmentValue('text-outline', 'outline') },
+  };
+}
+
+/** A model and its paint as a project keeps them: copies of what changes, so painting on while it is written changes nothing in it. */
+function slotProject(s: Slot): ProjectModel {
+  const l = s.loaded;
+  const { paint: _paint, ...model } = l.model;
+  return {
+    model: { ...model, materials: model.materials.map((m) => ({ ...m })), mesh: { positions: l.original, triangles: l.model.mesh.triangles } },
+    turn: l.turn.slice(), scale: l.scale, use: l.use.slice(),
+    paint: s.paint ? { faceMaterial: s.paint.faceMaterial.slice(), codes: new Map(s.paint.codes) } : null,
+    palette: s.palette.map((c) => c.slice() as RGB), names: s.palette.map((_, i) => s.names[i] ?? ''), look: s.look,
+  };
+}
+
+/** The work as it is now. */
+function projectNow(thumbnail: Uint8Array | null): Project {
+  if (!loaded) throw new Error('No model is open');
+  const now: Slot = { loaded, paint, picker, look, palette, names };
+  const original = shown === 'original' ? now : other!;
+  const finished = shown === 'finished' ? now : other;
+  return {
+    version: PROJECT_VERSION, name: exportName(), saved: Date.now(), app: 'Model Painter',
+    original: slotProject(original), finished: finished ? slotProject(finished) : null, shown,
+    cut: cut.state(), page: pageState() as unknown as Record<string, unknown>,
+    images: stampRaster ? { stamp: stampRaster } : {},
+    thumbnail,
+  };
+}
+
+/** A picture of the work for the library and the project: its paint when it has any. The view never shows the paint for it. */
+async function projectThumbnail(): Promise<Uint8Array | null> {
+  const flip = !!paint && !!loaded && look !== 'painted';
+  if (flip) { paint!.object.visible = true; loaded!.textured.object.visible = false; }
+  // the picture is drawn before the first wait in it, so the view is as it was before it is shown again
+  const pending = stage.thumbnail(384);
+  if (flip) { paint!.object.visible = false; loaded!.textured.object.visible = true; stage.render(); }
+  try { return await pending; } catch { return null; }
+}
+
+/** What the library lists of the work. */
+function summary() {
+  const sourceName = (shown === 'original' ? loaded : other?.loaded)?.model.name ?? loaded?.model.name ?? '';
+  return {
+    sourceName, triangles: loaded ? loaded.model.mesh.triangles.length / 3 : 0, colours: palette.map((c) => hex(c)),
+    watertight: shown === 'finished' || !!other, pieces: cut.pieces?.length ?? 0,
+  };
+}
+
+/** The project's file, as bytes. */
+async function projectBytes(thumbnail: Uint8Array | null): Promise<Uint8Array> {
+  return join(await writeProject(projectNow(thumbnail)));
+}
+
+/** Saves the work to the library: over the project open, or (Save as, or never named) as one named in the dialog. */
+async function saveToLibrary(asNew: boolean): Promise<boolean> {
+  if (!loaded) { status('Open a model first.'); return false; }
+  if (saving) { status('Saving already…'); return false; }
+  saving = true;
+  try {
+    const thumb = await projectThumbnail();
+    let details = { name: project.name || exportName(), description: project.description, tags: project.tags };
+    if (asNew || !project.id || !project.named) {
+      const d = await library.details(asNew ? 'Save as a new project' : 'Save to library', details, thumb);
+      if (!d) { status('Not saved.'); return false; }
+      details = d;
+    }
+    const at = edits;
+    progress('Saving to the library…', 0.3);
+    await frame();
+    const bytes = await projectBytes(thumb);
+    progress('Saving to the library…', 0.8);
+    const origin = asNew && project.id ? { id: project.id, name: project.name } : undefined;
+    const was = project;
+    const meta = await library.save({ id: asNew ? null : project.id, ...details, auto: false, keepLast: project.keepLast, origin, project: bytes, thumbnail: thumb, ...summary() });
+    // (unless other work was opened meanwhile)
+    if (project === was) {
+      project = { id: meta.id, name: meta.name, description: meta.description, tags: meta.tags, named: true, keepLast: false };
+      savedEdits = at;
+    }
+    lastSave = performance.now();
+    status(`Saved ${meta.name} to the library (${(bytes.length / 1e6).toFixed(1)} MB).`);
+    return true;
+  } catch (e) {
+    status(`It couldn't be saved to the library: ${errorText(e)}`);
+    return false;
+  } finally {
+    saving = false;
+    progress(null);
+    renderProject();
+  }
+}
+
+/** Saves the project as a .mpaint file (a download in a browser). */
+async function saveProjectFile() {
+  if (!loaded) return;
+  progress('Writing the project…', 0.3);
+  await frame();
+  try {
+    const bytes = await projectBytes(await projectThumbnail());
+    progress(null);
+    await save(`${exportName()}${PROJECT_EXTENSION}`, [bytes]);
+  } catch (e) {
+    status(`The project couldn't be written: ${errorText(e)}`);
+  } finally { progress(null); }
+}
+
+// ---------- autosave ----------
+const AUTOSAVE_KEY = 'model-painter-autosave';
+let autosaveOn = true;
+try { autosaveOn = localStorage.getItem(AUTOSAVE_KEY) !== 'off'; } catch { /* on */ }
+$<HTMLInputElement>('autosave').checked = autosaveOn;
+$('autosave').addEventListener('change', () => {
+  autosaveOn = $<HTMLInputElement>('autosave').checked;
+  try { localStorage.setItem(AUTOSAVE_KEY, autosaveOn ? 'on' : 'off'); } catch { /* not kept */ }
+  renderProject();
+});
+
+/** Saves the work to the library when it changed: after a pause in the changes, or at least every two minutes while they go on (`now`: at once). */
+async function autosave(now = false) {
+  if (!autosaveOn || !loaded || saving || jobs.busy || stroke || edits === savedEdits) return;
+  const t = performance.now();
+  if (!now && t - lastEdit < 8000 && t - lastSave < 120_000) return;
+  saving = true;
+  const at = edits, was = project;
+  try {
+    const thumb = await projectThumbnail();
+    const bytes = await projectBytes(thumb);
+    if (project !== was) return; // other work was opened meanwhile
+    const meta = await library.save({
+      id: project.id, name: project.name || exportName(), description: project.description, tags: project.tags,
+      auto: true, keepLast: project.keepLast, project: bytes, thumbnail: thumb, ...summary(),
+    });
+    if (project === was) {
+      project = { ...project, id: meta.id, name: meta.name, keepLast: false };
+      savedEdits = at;
+    }
+    lastSave = performance.now();
+    renderProject();
+  } catch (e) {
+    lastSave = performance.now(); // not again at once
+    status(`Autosave failed: ${errorText(e)}`);
+  } finally { saving = false; }
+}
+setInterval(() => void autosave(), 4000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void autosave(true); });
+
+/** The Project group: where the work is saved. */
+function renderProject() {
+  const has = !!loaded;
+  for (const id of ['project-save', 'project-save-as', 'project-file']) $<HTMLButtonElement>(id).disabled = !has;
+  const unsaved = edits !== savedEdits;
+  $('project-info').textContent = !has ? 'Open a model, or a project from the library.'
+    : project.id && project.named ? `In the library as ${project.name}${unsaved ? ', with changes since it was saved' : ''}.`
+    : project.id ? `Autosaved to the library${unsaved ? '; changed since' : ''}. Save to library names it.`
+    : unsaved ? (autosaveOn ? 'Not saved yet: autosave keeps it in the library when you pause.' : 'Not saved yet.') : 'Not saved yet.';
+}
+setInterval(renderProject, 5000);
+
+// ---------- opening a project ----------
+/** A model of a project, made ready to show (its textures read, its paint on it). */
+async function slotOf(pm: ProjectModel, at: number, span: number): Promise<Slot> {
+  const pictures = await readPictures(pm.model, at, span);
+  const l: Loaded = { id: ++models, version: 0, model: pm.model, original: pm.model.mesh.positions.slice(), turn: pm.turn.slice(), scale: pm.scale, pictures, use: pm.use.slice() as Use[], textured: null as unknown as TexturedView };
+  place(l);
+  l.textured = new TexturedView(l.model, looks(l));
+  let p: PaintView | null = null, pick: Picker | null = null;
+  const colours = pm.palette.slice(0, MAX_COLOURS);
+  const named = colours.map((_, i) => pm.names?.[i] ?? '');
+  if (pm.paint) {
+    p = new PaintView(l.model.mesh, colours, named);
+    p.restore(pm.paint.faceMaterial, pm.paint.codes);
+    p.onChange = onPaintChange;
+    pick = new Picker(stage.renderer, p);
+  }
+  return { loaded: l, paint: p, picker: pick, look: p ? pm.look : 'original', palette: colours.length ? colours : DEFAULT_PALETTE.slice(0, 4), names: colours.length ? named : [] };
+}
+
+async function openProjectBytes(bytes: Uint8Array, name: string, from?: { meta: ProjectMeta; version?: ProjectVersion }) {
+  if (jobs.busy) jobs.cancel();
+  progress(`Opening ${name}…`, 0.03);
+  status(`Opening ${name}…`);
+  await frame();
+  let p: Project;
+  try { p = await readProject(bytes); } catch (e) { progress(null); status(`${name}: ${errorText(e)}`); return; }
+  try {
+    await openProject(p);
+  } catch (e) {
+    progress(null);
+    status(`${name} couldn't be opened: ${errorText(e)}`);
+    return;
+  }
+  project = from
+    ? { id: from.meta.id, name: from.meta.name, description: from.meta.description, tags: from.meta.tags, named: from.meta.named, keepLast: !!from.version }
+    : { id: null, name: p.name, description: '', tags: [], named: false, keepLast: false };
+  savedEdits = edits;
+  lastSave = performance.now();
+  renderProject();
+  const what = from?.version ? `${from.meta.name} as saved ${new Date(from.version.at).toLocaleString()}` : from ? from.meta.name : name;
+  status(`${what} is open as it was saved${p.cut?.result ? ', with its pieces' : ''}.`);
+}
+
+/** Puts a project's work back: its models, paint, palettes, the tab and tool, settings, cuts and pieces, the stamp and the view. */
+async function openProject(p: Project) {
+  const page = p.page as Partial<PageState>;
+  closeModel();
+  const o = await slotOf(p.original, 0.1, 0.5);
+  const f = p.finished ? await slotOf(p.finished, 0.6, 0.3) : null;
+  progress('Showing it…', 0.95);
+  await frame();
+  loaded = o.loaded; paint = o.paint; picker = o.picker; palette = o.palette; names = o.names;
+  stage.content.add(loaded.textured.object);
+  if (paint) stage.content.add(paint.object);
+  other = f;
+  faceMapCache = null;
+  setLook(o.look);
+  applyTransform(false);
+  // the settings, after the size (which sets how big the brush can be)
+  if (page.inputs) writeInputs(inputRoots(), page.inputs, NOT_KEPT);
+  for (const root of inputRoots()) for (const r of root.querySelectorAll<HTMLInputElement>('input[type="range"]')) fillSlider(r);
+  if (page.finishBase) for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('active', b.dataset.base === page.finishBase);
+  showFinishRows();
+  showFillMode();
+  if (page.cutWall) $<HTMLInputElement>('cut-wall').value = page.cutWall;
+  if (page.cutSpread) $<HTMLInputElement>('cut-spread').value = page.cutSpread;
+  plan = page.plan ?? null;
+  if (plan) setCount(planPalette(plan.entries).length, true);
+  finishInfo = f && page.finishInfo ? { request: page.finishInfo.request, out: page.finishInfo.out, triangles: page.finishInfo.triangles, before: page.finishInfo.before, from: page.finishInfo.stale ? -1 : changes } : null;
+  if (p.shown === 'finished' && other) show('finished');
+  active = Math.max(0, Math.min(palette.length - 1, page.active ?? 1));
+  if (p.cut) cut.restore(p.cut); else cut.reset();
+  if (page.stamp?.layers.length) {
+    const raster = p.images.stamp;
+    stampRaster = raster ? { width: raster.width, height: raster.height, data: new Uint8ClampedArray(raster.data) } : null;
+    stampSettings = page.stampSettings ?? {};
+    try { setStamp(page.stamp.name, page.stamp.layers, !!page.stampSingle); } catch { stamp = null; }
+  }
+  if (page.text) {
+    if (page.text.font) { textFont = page.text.font; textShape = null; if (page.text.label) $('text-font').textContent = page.text.label; }
+    const seg: [string, string, string][] = [['text-align', 'align', page.text.align], ['text-curve', 'curve', page.text.curve], ['text-outline', 'outline', page.text.outline]];
+    for (const [id, key, v] of seg) if (v) for (const b of $(id).querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('active', b.dataset[key] === v);
+    textChanged();
+  }
+  setExportWhat(page.exportWhat === 'pieces' && cut.pieces ? 'pieces' : 'model');
+  $<HTMLInputElement>('export-name').value = p.name || loaded.model.name;
+  $('export-info').textContent = '';
+  $('paint-result').textContent = page.paintResult ?? '';
+  $('empty').classList.add('hidden');
+  const model = (shown === 'original' ? loaded : other!.loaded).model;
+  $('model-info').textContent = `${p.name}, a project of ${model.name} (${model.format}): ${plural(model.mesh.triangles.length / 3, 'triangle')}, ${plural(model.materials.length, 'material')}.`;
+  $('model-notes').replaceChildren(...model.notes.map((n) => h('li', null, n)));
+  for (const id of ['size-height', 'size-width', 'turn-x', 'turn-y', 'turn-z', 'turn-reset']) $<HTMLInputElement>(id).disabled = false;
+  setTab(page.tab && ['model', 'finish', 'cut', 'textures', 'paint'].includes(page.tab) ? page.tab : 'model');
+  if (page.tool) setTool(page.tool);
+  if (page.camera?.position?.length === 3 && page.camera.target?.length === 3) {
+    stage.camera.position.fromArray(page.camera.position);
+    stage.controls.target.fromArray(page.camera.target);
+    stage.controls.update();
+  } else stage.frame(new THREE.Box3().setFromObject(stage.content));
+  renderMaterials();
+  renderPlan();
+  renderPalette();
+  updatePaintInfo();
+  renderFinish();
+  updateButtons();
+  setMouse();
+  stage.render();
+  progress(null);
+}
+
+const library = new Library({
+  open: (meta, bytes, version) => openProjectBytes(bytes, meta.name, { meta, version }),
+  status,
+  saveFile: (name, bytes) => save(name, [bytes]),
+  currentId: () => project.id,
+});
+
+/** Ctrl+O: a model or a project, from the open dialog. */
+function chooseToOpen() {
+  if (desktop) void openDesktop();
+  else $<HTMLInputElement>('model-file').click();
+}
+
+$('project-save').onclick = () => void saveToLibrary(false);
+$('project-save-as').onclick = () => void saveToLibrary(true);
+$('project-file').onclick = () => void saveProjectFile();
+for (const id of ['library-open', 'library']) $(id).onclick = () => void library.show();
+// every setting changed is a change to the work (the Cut tab says when its cuts change)
+$('app').addEventListener('change', (e) => { if (e.target !== $('autosave')) edited(); });
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k !== 's' && k !== 'o') return;
+  e.preventDefault(); // not the browser's own Save page or Open file
+  if (document.querySelector('dialog[open]')) return;
+  if (k === 's') void saveToLibrary(e.shiftKey);
+  else chooseToOpen();
+});
+
 // ---------- start ----------
 setTab('model');
 renderPalette();
 updateButtons();
 setCount(4);
 if (desktop) $('subtitle').textContent = 'paint models for colour printing';
+renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
   get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, stage, jobs, cut,
+  get shown() { return shown; }, get project() { return project; }, library,
   open: (src: FileSource) => openSource(src),
+  /** the project file of the work open */
+  projectFile: () => projectBytes(null),
+  openProject: (bytes: Uint8Array, name = 'project.mpaint') => openProjectBytes(bytes, name),
+  autosave: () => autosave(true),
 };
