@@ -96,6 +96,18 @@ Parity with Gus Gus Goose and Print Factory, export and view:
   split by colour frees its manifold solids; the colour depth is always shown;
   keys 0 and Shift + 1 to 6 pick colours 10 to 16; a stamp's colours that do
   not fit are matched in Oklab.
+- Text and icons from Print Factory. Its 64 bundled fonts (OFL-1.1 and
+  Apache-2.0, in public/fonts with their licences, fetched when first used)
+  and its text layout (vendor/text.ts: opentype.js 1.3.4, letter height as
+  cap height, letter spacing, lines, alignment, Noto Sans for missing
+  characters, fonts of the person's own); the font picker with previews in
+  the person's text. The letters are outlines drawn into the stamp canvas,
+  so they paint as before; on an arch round a circle (laser-studio's
+  arcText, each line on its own circle); with an outline or bubble in a
+  second colour grown with manifold-3d's CrossSection offset, as the name
+  keychain grows its plate (core/text-stamp.ts). Icons: Tabler's filled set
+  and Phosphor's hands (MIT) in a searchable picker, stamped as one-colour
+  pictures. NOTICE.txt lists what is bundled.
 
 ## Next
 

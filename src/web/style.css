@@ -335,3 +335,35 @@ label.check small.block, .block { display: block; margin-top: 2px; font-size: 11
 #cut-show, #cut-dir, #cut-joint { margin-top: 6px; }
 #cut-joint button { padding: 0 4px; }
 .export-what { margin: 10px 0 8px; }
+
+/* the text tool, the font picker and the icon picker (Print Factory's) */
+textarea { width: 100%; min-height: 52px; margin: 0; padding: 6px 9px; resize: vertical; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); line-height: 1.35; }
+textarea:focus { outline: none; border-color: var(--focus); }
+.field.stack > textarea { max-width: none; }
+.font-button { flex: 1.3; max-width: 62%; justify-content: space-between; overflow: hidden; text-overflow: ellipsis; }
+.font-button::after { content: '\25be'; color: var(--faint); margin-left: 6px; }
+#text-align, #text-curve, #text-outline { margin-top: 6px; }
+#text-curve button, #text-outline button { padding: 0 4px; }
+.outline-colour { display: inline-flex; align-items: center; gap: 6px; flex: 1.3; max-width: 62%; }
+.outline-colour select { margin: 0; }
+.outline-colour .chip-swatch { flex: none; }
+.error-text { color: var(--err); margin: 0; }
+.error-text:empty { display: none; }
+.font-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.font-toolbar > input[type='search'], .font-toolbar > input[type='text'], .font-toolbar > select { flex: 1 1 180px; width: auto; margin: 0; min-height: 32px; padding: 5px 9px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+.font-toolbar > label.check { margin: 0; align-items: center; }
+.font-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; align-content: start; }
+.font-cat { grid-column: 1 / -1; margin: 10px 0 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.font-card { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-height: 76px; padding: 8px 10px; text-align: left; white-space: normal; }
+.font-card.selected, .symbol-cell.selected { border-color: var(--accent); background: var(--accent-soft); }
+.font-sample { display: flex; align-items: center; height: 34px; overflow: hidden; color: var(--text); }
+.font-sample svg { max-width: 100%; height: auto; max-height: 30px; }
+.font-name { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--muted); }
+.font-name small { color: var(--faint); font-size: 11px; }
+.skeleton { display: block; width: 70%; height: 18px; border-radius: 4px; background: var(--panel-2); }
+.symbol-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 6px; align-content: start; }
+.symbol-cell { min-height: 48px; padding: 0; }
+.symbol-cell .skeleton { width: 28px; height: 28px; }
+.symbol-preview { display: inline-block; color: var(--text); }
+.symbol-preview svg { width: 100%; height: 100%; display: block; }
+.symbol-more { align-self: center; }

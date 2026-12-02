@@ -3,9 +3,9 @@
 // texture (or vertex colours) and saved as a painted 3MF, which is read back.
 // Then a model of overlapping parts made watertight on the Finish tab, cut
 // into pieces with joints on the Cut tab and each piece saved, and the hand
-// tools on a cube, the views, and the Save choices (baked paint, every piece
-// in one file). Run with `npm run smoke` (it builds first); it needs
-// Playwright's Chromium.
+// tools on a cube, with text in a bundled font and an icon stamped on it,
+// the views, and the Save choices (baked paint, every piece in one file).
+// Run with `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
@@ -571,6 +571,75 @@ await page.dispatchEvent('#brush-num', 'change');
   check(tris > 12 && !xml.includes('paint_color') && colours.has('3') && colours.has('2'), `baked: ${tris} triangles, colours ${[...colours].join(', ')}, no slicer paint`);
   check(/cut into .* triangles of its own colours/.test(await page.textContent('#export-info')), `the save says what baking did: ${await page.textContent('#export-info')}`);
   await page.check('#export-keep');
+}
+
+// text in a bundled font picked in the font picker, with a bubble in another colour, then on an arch; and an icon
+{
+  const areas = () => page.evaluate(() => Array.from(window.modelPainter.paint.colourAreas()).map((a) => Math.round(a * 10) / 10));
+  const stamped = (what) => page.waitForFunction((w) => new RegExp(`${w}: \\d+ triangles? painted`).test(document.getElementById('status').textContent), what, { timeout: 30000 });
+  await page.click('#paint-tools button[data-tool="text"]');
+  await page.fill('#text-value', 'Hi');
+  await page.fill('#text-size-num', '12');
+  await page.dispatchEvent('#text-size-num', 'input');
+  await page.click('#text-font');
+  await page.waitForSelector('dialog .font-card[data-id="bebas-neue"]', { timeout: 15000 });
+  await page.fill('dialog .font-search', 'bebas');
+  await page.waitForSelector('dialog .font-card[data-id="bebas-neue"] .font-sample svg path', { timeout: 15000 });
+  check((await page.locator('dialog .font-card').count()) === 1, `the font picker's search finds Bebas Neue: ${await page.locator('dialog .font-card').count()} card(s)`);
+  await page.click('dialog .font-card[data-id="bebas-neue"]');
+  check((await page.textContent('#text-font')) === 'Bebas Neue', `the font chosen: ${await page.textContent('#text-font')}`);
+  await page.click('#text-outline button[data-outline="bubble"]');
+  check(await page.isVisible('#text-outline-rows'), 'Bubble shows the outline width and colour');
+  await page.keyboard.press('2');
+  await page.selectOption('#text-outline-colour', '0');
+  await page.mouse.move(...mid);
+  await page.waitForTimeout(300);
+  const ghost = await page.evaluate(() => { const c = document.getElementById('overlay'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; });
+  check(ghost > 200, `the text shows under the pointer before it is stamped (${ghost} pixels)`);
+  const a0 = await areas();
+  await page.mouse.click(...mid);
+  await stamped('"Hi"');
+  const a1 = await areas();
+  await page.screenshot({ path: join(out, 'text.png') });
+  check(a1[1] > a0[1] + 20 && a1[0] > a0[0] + 20, `"Hi" painted in colour 2 with its bubble in colour 1: ${await statusText()} (colour 2 ${a0[1]} → ${a1[1]} mm², colour 1 ${a0[0]} → ${a1[0]} mm²)`);
+  // the letters are 12 mm capitals: Bebas Neue's H and I come to about 75 mm² (more where the face is seen at a slant)
+  check(a1[1] - a0[1] > 50 && a1[1] - a0[1] < 200, `the letters' area fits 12 mm capitals: ${(a1[1] - a0[1]).toFixed(1)} mm²`);
+  await undo();
+  check(JSON.stringify(await areas()) === JSON.stringify(a0), 'one undo takes the text and its bubble off');
+  await page.click('#text-outline button[data-outline="none"]');
+  await page.fill('#text-value', 'ARCH');
+  await page.fill('#text-size-num', '5');
+  await page.dispatchEvent('#text-size-num', 'input');
+  await page.click('#text-curve button[data-curve="top"]');
+  check(await page.isVisible('#text-radius-row'), 'a curve shows its radius');
+  await page.fill('#text-radius-num', '12');
+  await page.dispatchEvent('#text-radius-num', 'input');
+  await page.mouse.click(...mid);
+  await stamped('"ARCH"');
+  check((await areas())[1] > a0[1] + 5, `text on an arch: ${await statusText()}`);
+  await undo();
+  await page.click('#text-curve button[data-curve="none"]');
+
+  await page.click('#paint-tools button[data-tool="image"]');
+  await page.click('#stamp-icon');
+  await page.waitForSelector('dialog .symbol-cell', { timeout: 15000 });
+  await page.fill('dialog .font-search', 'heart');
+  await page.waitForSelector('dialog .symbol-cell[data-id="tabler:heart"] svg', { timeout: 15000 });
+  await page.click('dialog .symbol-cell[data-id="tabler:heart"]');
+  check(/heart icon: painted in the highlighted colour/.test(await page.textContent('#stamp-info')), `an icon is a one-colour picture stamp: ${await page.textContent('#stamp-info')}`);
+  await page.keyboard.press('2');
+  await page.fill('#stamp-width-num', '15');
+  await page.dispatchEvent('#stamp-width-num', 'input');
+  const p0 = await page.evaluate(() => window.modelPainter.palette.length);
+  const b0 = await areas();
+  await page.mouse.click(...mid);
+  await stamped('The heart icon');
+  const b1 = await areas();
+  const p1 = await page.evaluate(() => window.modelPainter.palette.length);
+  // a 15 mm heart covers about 60 % of its square
+  check(b1[1] - b0[1] > 60 && b1[1] - b0[1] < 225 && p1 === p0, `the heart painted in colour 2, the palette unchanged: ${await statusText()} (${(b1[1] - b0[1]).toFixed(1)} mm², ${p0} → ${p1} colours)`);
+  await undo();
+  await page.screenshot({ path: join(out, 'text-and-icon.png') });
 }
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
