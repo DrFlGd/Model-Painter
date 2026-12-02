@@ -131,3 +131,42 @@ test('decimation brings a dense sphere down to its target, staying closed and ro
   }
   assert.ok(ms < 5000, `${ms} ms`);
 });
+
+test('a stamp\'s layers and its flat sticker border take their own heights over the colours\'', async () => {
+  const { PaintModel } = await import('../src/core/paint-model.ts');
+  const { StampStack, makeStamp, withBorder } = await import('../src/core/stamps.ts');
+  const { reliefClasses } = await import('../src/core/relief/relief-classes.ts');
+  const m = box(20, 20, 10, 1);
+  const paint = new PaintModel(m);
+  const stack = new StampStack(paint);
+  // the triangle under the middle of the top
+  let face = 0, bd = Infinity;
+  for (let f = 0; f < m.triangles.length / 3; f++) { const c = centroid(m, f); const d = Math.hypot(c[0] - 10, c[1] - 10, c[2] - 10); if (d < bd) { bd = d; face = f; } }
+  const sq = (h: number) => [-h, -h, h, -h, h, h, -h, h];
+  let r = makeStamp(paint, { name: 's', kind: 'picture', layers: [{ contours: [sq(4)], rule: 'nonzero', colour: 1 }, { contours: [sq(2)], rule: 'nonzero', colour: 2 }], width: 8, angle: 0, mode: 'projection', face, weights: [1 / 3, 1 / 3, 1 / 3], up: [0, 1, 0], look: [0, 0, -1] });
+  r = await withBorder(r, 1, 0, 3);
+  r = { ...r, relief: [1, -0.5], border: { ...r.border!, relief: 0.4, flat: true } };
+  stack.add(r);
+  const baked = paint.baked();
+  // colour 1 is raised 2 mm everywhere else; the stamp's layers say otherwise
+  const { cls, classes, byStamps } = reliefClasses({ baked, painted: m, colours: [null, { height: 2 }], stamps: stack });
+  assert.ok(byStamps > 0);
+  const heightAt = (x: number, y: number) => {
+    for (let t = 0; t < cls.length; t++) {
+      const c = centroid(baked.mesh, t);
+      if (c[2] > 9.99 && Math.abs(c[0] - x) < 0.35 && Math.abs(c[1] - y) < 0.35) return cls[t] < 0 ? 0 : classes[cls[t]].height;
+    }
+    return NaN;
+  };
+  assert.equal(heightAt(10, 10), -0.5);
+  assert.equal(heightAt(13, 10), 1);
+  assert.equal(heightAt(14.5, 10), 0.4);
+  assert.equal(heightAt(17, 10), 0);
+  const flat = classes.find((c) => c.flat)!;
+  assert.ok(flat.flat![2] > 0.99, `the border lies square to the stamp: ${flat.flat}`);
+  const out = await raiseColours({ mesh: baked.mesh, colour: baked.faceMaterial, cls, classes });
+  assert.ok(isClosed(out.mesh.triangles, out.mesh.positions.length / 3), 'closed');
+  // + the ring (64 − 16 mm²) × 1, − the middle 16 × 0.5, + the border (100 − 64) × 0.4
+  const v = signedVolume(out.mesh.positions, out.mesh.triangles);
+  assert.ok(Math.abs(v - (4000 + 48 - 8 + 14.4)) < 1.5, `volume ${v}`);
+});
