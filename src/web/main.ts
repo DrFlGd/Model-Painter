@@ -25,8 +25,9 @@ import { decodePicture, setBrowserDecoder } from '../core/images/index.ts';
 import { baseName, isPicture, PICTURE_EXTENSIONS, stem, type FileSource, type ImportedModel } from '../core/model.ts';
 import { DEFAULT_SETTINGS, MANY_LEAVES, type ColourSource, type PaintInput, type PaintResult, type Picture, type TextureSettings } from '../core/texpaint.ts';
 import { MAX_COLOURS, MAX_PAINT } from '../core/paint-model.ts';
+import { untouched } from '../core/working.ts';
 import { isMixPalette, mixing3mf, painted3mf, parts3mf, stl, type MixLayer } from '../core/export.ts';
-import { DEFAULT_SPOOLS } from '../core/mixing/recipes.ts';
+import { DEFAULT_SPOOLS, parseRecipeId } from '../core/mixing/recipes.ts';
 import { filamentName } from '../core/colour-name.ts';
 import { join } from '../core/zip-write.ts';
 import { insidePolygon, type FillMode, type FillRule } from '../core/paint-fill.ts';
@@ -266,7 +267,7 @@ function closeModel() {
   if (paint) { stage.content.remove(paint.object); paint.dispose(); paint = null; }
   picker?.dispose(); picker = null;
   loaded = null;
-  shown = 'original'; finishInfo = null; changes = 0;
+  shown = 'original'; finishInfo = null; changes = 0; finishedWork = 0;
   plan = null; lastPaint = null;
   dropRelief();
   reliefTab?.reset();
@@ -301,8 +302,22 @@ async function openSource(src: FileSource) {
   await openModel(model, src.name);
 }
 
+/**
+ * Whether the work open may be closed for `what`: it is when nothing changed
+ * since it was saved, or autosave keeps it in the library now; else it asks.
+ */
+async function mayClose(what: string): Promise<boolean> {
+  if (!loaded || edits === savedEdits) return true;
+  if (autosaveOn) {
+    await autosave(true);
+    if (edits === savedEdits) return true;
+  }
+  return ask('Close the open model?', `${loaded.model.name} has changes that aren't saved${autosaveOn ? '' : ' (autosave is off)'}. ${what} closes it, and they're lost.`, 'Close it', 'close-unsaved');
+}
+
 /** Opens a model read from a file or made here (a lithophane), in place of the one open. */
 async function openModel(model: ImportedModel, fileName: string) {
+  if (!(await mayClose(`Opening ${fileName}`))) { progress(null); status(`${fileName} not opened: the open model is kept.`); return; }
   // the old model goes, and the one made watertight from it
   closeModel();
   project = { id: null, name: '', description: '', tags: [], named: false, keepLast: false };
@@ -685,6 +700,8 @@ $('prepare-texture').onclick = async () => {
   await paintFromTextures();
 };
 
+/** paint edits as they stood after the last painting from the textures */
+let texturePaintEdits = -1;
 async function paintFromTextures() {
   if (!loaded || !anyPaintSource()) return;
   const settings = textureSettings();
@@ -698,6 +715,9 @@ async function paintFromTextures() {
     palette = r.palette.slice(0, MAX_PAINT);
     // painted in mixes: each colour is named for its recipe, which is how it is saved for colour mixing
     names = plan?.mixing ? planNames(plan.entries).slice(0, palette.length) : [];
+    // paint and stamps this replaces (changed since the last painting from the textures): said after, Undo brings them back
+    const handWork = !!paint && paintEdits !== texturePaintEdits;
+    const stampsGone = stamps.stackOf(paint)?.records.length ?? 0;
     ensurePaint();
     // the paint before and its colours come back together on undo
     paint!.restore(r.faceMaterial, r.codes, true);
@@ -714,7 +734,9 @@ async function paintFromTextures() {
     if (r.unpainted) text += ` ${plural(r.unpainted, 'triangle')} had nothing to paint from and took colour 1.`;
     if (r.notes.length) text += ' ' + r.notes.join(' ');
     $('paint-result').textContent = text;
-    status(plan?.mixing ? 'Painted from the textures in colour mixes. Save it as a Bambu mixing 3MF (P3C), or touch it up on the Paint tab.' : `Painted from the textures. Save it as a painted 3MF, or touch it up on the Paint tab.`);
+    const replaced = handWork || stampsGone ? ` It replaced ${handWork ? 'the paint that was on it' : ''}${handWork && stampsGone ? ' and ' : ''}${stampsGone ? plural(stampsGone, 'stamp') : ''}: Undo brings ${handWork && !stampsGone ? 'it' : 'them'} back.` : '';
+    status((plan?.mixing ? 'Painted from the textures in colour mixes. Save it as a Bambu mixing 3MF (P3C), or touch it up on the Paint tab.' : `Painted from the textures. Save it as a painted 3MF, or touch it up on the Paint tab.`) + replaced);
+    texturePaintEdits = paintEdits;
   } catch (e) {
     status(e instanceof Cancelled ? 'Painting stopped.' : `Painting from the textures failed: ${errorText(e)}`);
   } finally {
@@ -741,6 +763,8 @@ let finishInfo: { request: string; from: number; out: Omit<FinishOutput, 'model'
 let changes = 0;
 /** while one model is swapped for the other (its paint shown again is no change) */
 let switching = false;
+/** changes made on the watertight model itself since it was made (its paint, stamps, size, relief): making it again loses them */
+let finishedWork = 0;
 const FINISH_KEY = 'model-painter-finish';
 
 function dropSlot(s: Slot | null) {
@@ -864,6 +888,7 @@ function renderFinish() {
   $('finish-stale').textContent = changed
     ? 'The original changed since this was made (its size, turn or paint): make it again to take that in.'
     : 'Made with other settings than these: make it again to see the change.';
+  if (finishedWork) $('finish-stale').textContent += ' What you did on the watertight model itself would be lost.';
   const f = shown === 'finished' ? loaded : other?.loaded;
   const P = f?.model.mesh.positions;
   let size = '';
@@ -887,7 +912,39 @@ function renderFinish() {
   $('finish-notes').replaceChildren(...r.notes.map((n) => h('li', null, n)));
 }
 
+/** Asks a yes-or-no question in a dialog; resolves true for yes. */
+function ask(title: string, text: string, yes: string, id: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let answer = false;
+    const d = dialog(title, false, () => resolve(answer));
+    d.element.id = id;
+    d.body.append(h('p', null, text));
+    d.footer.append(
+      h('button', { type: 'button', id: `${id}-no`, onclick: () => d.close() }, 'Cancel'),
+      h('button', { type: 'button', id: `${id}-yes`, class: 'primary', onclick: () => { answer = true; d.close(); } }, yes),
+    );
+  });
+}
+
+/** What making the watertight model again would throw away, in words, or '' when nothing. */
+function finishedWorkLost(): string {
+  const f = finishedSlot();
+  if (!f || !finishedWork) return '';
+  const stampCount = stamps.stackOf(f.paint)?.records.length ?? 0;
+  const relief = stepsOn('finished').length;
+  const parts = [
+    ...(relief ? [plural(relief, 'relief step')] : []),
+    ...(stampCount ? [plural(stampCount, 'stamp')] : []),
+    'the paint and changes made on it',
+  ];
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+}
+
 async function runFinish() {
+  if (!loaded || jobs.busy) return;
+  // it is made again from the original: what was done on the watertight model goes
+  const lost = finishedWorkLost();
+  if (lost && !(await ask('Make it watertight again?', `The watertight model is made again from the original, so what you did on the watertight model is lost: ${lost}. Undo can't bring it back.`, 'Make it again', 'finish-again'))) return;
   if (!loaded || jobs.busy) return;
   // it is always made from the original
   if (shown === 'finished') show('original');
@@ -914,6 +971,7 @@ async function runFinish() {
     finishInfo = { request, from, out: rest, triangles: model.mesh.triangles.length / 3, before: l.model.mesh.triangles.length / 3 };
     show('finished');
     edited();
+    finishedWork = 0;
     recipePanel?.watertight();
     const secs = (performance.now() - t0) / 1000;
     status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This is the model painted and saved now; Original on the Finish tab goes back.`);
@@ -1223,6 +1281,10 @@ function updateButtons() {
   what.title = pieces ? 'Every piece of the cut model: each in its own file in a new folder, or all in one file' : 'Cut it first (Cut tab)';
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateMixExport();
+  // the Save buttons write the model shown: say so while the original is shown beside a watertight one
+  const which = $('export-which');
+  which.classList.toggle('hidden', !(has && shown === 'original' && other));
+  which.textContent = 'Saves the original model shown now, not the watertight one: show Watertight on the Finish tab to save that.';
   updateHistory();
   recipePanel?.update();
 }
@@ -2212,12 +2274,20 @@ $('export-3mf').onclick = async () => {
 // Painted in colour mixes (Prepare texture's Colour mixing), each colour is
 // named for its recipe: saved as a project whose five spools are filaments 1
 // to 5 and whose mixes follow, the paint renumbered to them (export.ts).
+let wasMixing = false;
 function updateMixExport() {
   const b = $<HTMLButtonElement>('export-mixing');
   const ok = !!loaded && !!paint && isMixPalette(palette, names);
+  // colours that aren't mixes in a palette that otherwise is (added, matched or renamed since)
+  const mixed = palette.map((_, i) => !!parseRecipeId(names[i] ?? ''));
+  const notMixes = mixed.some((m) => m) ? mixed.map((m, i) => (m ? 0 : i + 1)).filter((i) => i) : [];
+  const which = notMixes.length === 1 ? `Colour ${notMixes[0]} isn't` : `Colours ${notMixes.slice(0, -1).join(', ')} and ${notMixes[notMixes.length - 1]} aren't`;
   b.disabled = !ok;
   b.title = ok ? 'A Bambu Studio project for the P3C: the five spools, then a mixed filament per colour (the whole model)'
+    : notMixes.length ? `${which} a colour mix (added, matched or renamed since): remove ${notMixes.length === 1 ? 'it' : 'them'}, or choose mixes again in Prepare texture, to save for colour mixing`
     : 'Paint the model in colour mixes first: Textures tab, Prepare texture, Colour mixing (CMYK + white)';
+  if (wasMixing && !ok && loaded && paint && notMixes.length) status(`${which} a colour mix, so the Bambu mixing 3MF (P3C) can't be saved until ${notMixes.length === 1 ? 'it is' : 'they are'} removed or made mixes again.`);
+  wasMixing = ok;
 }
 
 $('export-mixing').onclick = async () => {
@@ -2311,7 +2381,7 @@ let saving = false;
 let project: ProjectInfo = { id: null, name: '', description: '', tags: [], named: false, keepLast: false };
 /** `keepLast`: an earlier save of it was opened, so its last save is kept in its history when it is saved over, autosave or not */
 interface ProjectInfo { id: string | null; name: string; description: string; tags: string[]; named: boolean; keepLast: boolean }
-function edited() { edits++; lastEdit = performance.now(); }
+function edited() { edits++; lastEdit = performance.now(); if (shown === 'finished' && !switching) finishedWork++; }
 
 /** What the page keeps with a project besides the models. */
 interface PageState {
@@ -2554,6 +2624,7 @@ async function slotOf(pm: ProjectModel, at: number, span: number): Promise<Slot>
 
 async function openProjectBytes(bytes: Uint8Array, name: string, from?: { meta: ProjectMeta; version?: ProjectVersion }) {
   if (jobs.busy) jobs.cancel();
+  if (!(await mayClose(`Opening ${name}`))) { status(`${name} not opened: the open model is kept.`); return; }
   progress(`Opening ${name}…`, 0.03);
   status(`Opening ${name}…`);
   await frame();
@@ -2588,6 +2659,8 @@ async function openProject(p: Project) {
   stage.content.add(loaded.textured.object);
   if (paint) stage.content.add(paint.object);
   other = f;
+  // what was done on its watertight model before it was saved isn't known: making it again asks first
+  finishedWork = f ? 1 : 0;
   faceMapCache = null;
   setLook(o.look);
   applyTransform(false);
@@ -2712,8 +2785,14 @@ function turnBy(R: M3, what: string) {
 }
 
 /** Mirrors the model shown across a plane of the view (its paint, UVs and colours mirrored with it). */
-function mirrorShown(axis: Axis) {
+async function mirrorShown(axis: Axis) {
   if (!loaded || jobs.busy) return;
+  // the Pose and Clean tabs make the model again from it as imported, unmirrored: mirroring keeps their work as it is now
+  const src = loaded.source, rigged = !!(src?.base.rig ?? loaded.model.rig);
+  if ((src && !untouched(src.state)) || rigged) {
+    if (!(await ask('Mirror the model?', 'Mirroring keeps the model as it is posed and cleaned now. Afterwards its pose and Clean steps can no longer be changed or taken away.', 'Mirror', 'mirror-keep'))) return;
+    if (!loaded || jobs.busy) return;
+  }
   const l = loaded, R = l.turn;
   // the mirror in the model's own frame: Rᵀ M R
   const Rt = [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]];
@@ -2722,7 +2801,9 @@ function mirrorShown(axis: Axis) {
     faceMaterial: l.model.faceMaterial, faceGroup: l.model.faceGroup, paint: paint ? { colour: paint.faceMaterial.slice(), codes: new Map(paint.codes) } : null,
   }, multiply(Rt, multiply(mirrorOf(axis), R)));
   l.original = m.original;
-  l.model = { ...l.model, mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours, faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, paint: undefined };
+  // its skeleton (unmirrored) and the Pose and Clean work stay behind: what they made is the model now
+  l.model = { ...l.model, mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours, faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, paint: undefined, rig: undefined };
+  l.source = undefined;
   stage.content.remove(l.textured.object);
   l.textured.dispose();
   l.textured = new TexturedView(l.model, looks(l));
@@ -2738,6 +2819,8 @@ function mirrorShown(axis: Axis) {
   applyTransform();
   updatePaintInfo();
   updateHistory();
+  sources.reset();
+  poseTab.reset();
   status(`Mirrored ${axis === 'x' ? 'left to right' : axis === 'y' ? 'front to back' : 'top to bottom'}, its paint with it. Mirror again to undo it (the paint's undo starts afresh).`);
 }
 

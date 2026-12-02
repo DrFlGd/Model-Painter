@@ -341,7 +341,8 @@ await page.goto(url);
 
 async function open(files) {
   await page.click('button[data-tab="model"]');
-  await page.evaluate(() => { document.getElementById('model-info').textContent = ''; });
+  // the status cleared too: a line left from before (with a colon) mustn't count as this one opening
+  await page.evaluate(() => { document.getElementById('model-info').textContent = ''; document.getElementById('status').textContent = ''; });
   await page.setInputFiles('#model-file', files.map((f) => join(out, f)));
   await page.waitForFunction(() => /triangle/.test(document.getElementById('model-info').textContent) || /:/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
   return page.textContent('#model-info');
@@ -400,6 +401,19 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(/Separate pieces1/.test(stats) && /2 parts joined|3 parts joined/.test(notes) && /thickened/.test(notes) && /round base/.test(notes), `what finishing did: ${stats} / ${notes}`);
   const after = await page.evaluate(() => { const p = window.modelPainter.paint; const l = window.modelPainter.loaded; return { n: p.count, codes: p.codes.size, used: [...p.materialsUsed()].length, materials: l.model.materials.length, uvs: !!l.model.uvs }; });
   check(after.n > before.n && after.codes > 0 && after.used >= 3 && after.materials === 2 && after.uvs, `the watertight model keeps its paint and UVs, with a base: ${JSON.stringify(after)}`);
+  // paint on the watertight model itself: making it again asks first, and Cancel keeps it
+  const own = await page.evaluate(() => { const p = window.modelPainter.paint; p.paintFaces([0], 1); return Array.from(p.faceMaterial).join(''); });
+  await page.click('#finish-run');
+  await page.waitForSelector('dialog#finish-again', { timeout: 10000 });
+  const asked = await page.textContent('dialog#finish-again');
+  await page.click('#finish-again-no');
+  const kept = await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''));
+  check(/is lost/.test(asked) && kept === own && /Watertight in/.test(await page.textContent('#status')), `making it watertight again asks before losing what was done on it, and Cancel keeps it: ${asked}`);
+  // the original shown to compare: the Save panel says that is what it writes
+  check(await page.isHidden('#export-which'), 'the Save panel says nothing while the watertight model is shown');
+  await page.click('#finish-show button[data-show="original"]');
+  check(await page.isVisible('#export-which') && /original/.test(await page.textContent('#export-which')), `with the original shown, the Save panel says it saves that: ${await page.textContent('#export-which')}`);
+  await page.click('#finish-show button[data-show="finished"]');
   const size = await page.textContent('#size-info');
   check(/× 37\.0 mm/.test(size) || /mm/.test(size), `its size: ${size}`);
   await page.screenshot({ path: join(out, 'finish.png') });
@@ -699,6 +713,18 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check((await faces()) === 24 && JSON.stringify(await colours()) === '{"1":12,"3":12}', `taking the first step away brings the body back with its paint: ${await faces()} faces, ${JSON.stringify(await colours())}`);
   const steps = await page.evaluate(() => JSON.stringify(window.modelPainter.sources.host.session().state.clean.steps.map((s) => [s.op, s.kind])));
   check(steps === '[["remove","sheets"]]', `the list keeps the other step: ${steps}`);
+  // mirrored after cleaning: it asks, then keeps the cleaned model mirrored (a later Clean change no longer brings the unmirrored model back)
+  const meanX = () => page.evaluate(() => { const P = window.modelPainter.loaded.model.mesh.positions; let i = 0; while (i < P.length && Math.abs(P[i]) < 1e-3) i += 3; return Math.round(P[i] * 100) / 100; });
+  const x0 = await meanX(), c0 = JSON.stringify(await colours());
+  await page.click('button[data-tab="model"]');
+  await page.click('#mirror-x');
+  await page.waitForSelector('dialog#mirror-keep', { timeout: 10000 });
+  await page.click('#mirror-keep-yes');
+  await page.waitForFunction(() => /Mirrored left to right/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
+  const x1 = await meanX();
+  await page.click('button[data-tab="clean"]');
+  const stepsAfter = await page.evaluate(() => JSON.stringify(window.modelPainter.sources.host.session().state.clean.steps));
+  check(x0 !== 0 && x1 === -x0 && JSON.stringify(await colours()) === c0 && stepsAfter === '[]' && (await faces()) === 24, `mirroring a cleaned model asks first, then keeps it cleaned and mirrored, its paint with it: x ${x0} → ${x1}, steps ${stepsAfter}`);
   await page.click('button[data-tab="finish"]');
   await page.click('#finish-run');
   await page.waitForFunction(() => !document.getElementById('finish-result').classList.contains('hidden') || /couldn't|failed/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
@@ -1512,6 +1538,27 @@ await smokeMixing({ page, check, open, out, unzip });
   check(/Hollowed with 3 mm walls/.test(hollowNotes) && /drain hole/.test(hollowNotes) && /Inside/.test(inside), `hollowed: ${hollowNotes} (${vol}; ${inside})`);
   await page.uncheck('#finish-hollow');
   await page.click('#finish-show button[data-show="original"]');
+}
+
+// ---------- opening over unsaved work: autosave keeps it, or (autosave off) it asks first ----------
+{
+  await open(['cube.obj', 'cube.mtl', 'quarters.png']);
+  await page.uncheck('#autosave');
+  await paintAndSave('unsaved-cube', 3);
+  const name0 = await page.evaluate(() => window.modelPainter.loaded.id);
+  await page.click('button[data-tab="model"]');
+  await page.setInputFiles('#model-file', [join(out, 'cube.ply')]);
+  await page.waitForSelector('dialog#close-unsaved', { timeout: 10000 });
+  await page.click('#close-unsaved-no');
+  await page.waitForFunction(() => /not opened/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
+  check(await page.evaluate(() => window.modelPainter.loaded.id) === name0, `opening a model over unsaved work (autosave off) asks first, and Cancel keeps it: ${await page.textContent('#status')}`);
+  await page.evaluate(() => { document.getElementById('model-info').textContent = ''; });
+  await page.setInputFiles('#model-file', [join(out, 'cube.ply')]);
+  await page.waitForSelector('dialog#close-unsaved', { timeout: 10000 });
+  await page.click('#close-unsaved-yes');
+  await page.waitForFunction(() => /triangle/.test(document.getElementById('model-info').textContent), null, { timeout: 30000 });
+  check(await page.evaluate(() => window.modelPainter.loaded.id) !== name0, 'and Close it opens the new one');
+  await page.check('#autosave');
 }
 
 // ---------- the Relief tab: raised and sunk colours, texture, simplify, thickness, a lithophane ----------
