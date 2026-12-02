@@ -134,13 +134,52 @@ Parity with Gus Gus Goose and Print Factory:
   a project of its own, and the last 20 of those are kept.
 - Not kept in a project: the undo history.
 
+## 0.5 (in progress)
+
+- Fast brush (E1): a triangle index (core/bvh.ts: a bounding volume
+  hierarchy in flat typed arrays, refitted when the model turns or scales)
+  for the brush's sphere, picking by a ray instead of reading a GPU face-id
+  picture, dabs queued and painted within 10 ms a frame (web/stroke.ts), the
+  paint view's triangles caught up once a frame, and the paint info counted
+  a triangle at a time. Split by colour runs in the worker. On a sphere of
+  1.5 million triangles (`npm run bench`, Node) a 3 mm dab went from 12.3 ms
+  to 1.6 ms (median 11.4 to 1.2) and the paint info from 511 ms to 3 ms;
+  building the index takes 0.6 s.
+- History panel (E3): the undo steps are a tree; each has a label and a
+  picture, click one to go there, painting after going back starts a branch
+  (the old one stays). At most 100 steps on the line, 300 in all and 384 MB.
+- Recipes (E5, core/recipe.ts, web/recipes.ts): PaintModel.observe tells of
+  each undoable change; a recorder turns them into steps, points relative to
+  the model's box (per axis for fills, from its middle in diagonals for a
+  stamp's camera), stamps as run-length label pictures. Done again: palette,
+  colour swaps, fill all, fills by rule, stamps (the camera rebuilt as a
+  pinhole, what shows found by rays into the triangle index), making it
+  watertight, with the Finish and Save settings. Listed only: brush
+  strokes, paint from textures, colour per triangle. Kept in IndexedDB (the
+  desktop's too), passed on as .mprecipe.json; applied to the model open, a
+  folder of models on the desktop, or chosen files in a browser.
+  Limits: stamps scale with the box and assume a similar pose; a stamp
+  painted by another tool that does not go through paintLabels is not
+  recorded.
+- Tests and CI (E7): Node tests for the glTF, OBJ with MTL and PSK
+  importers and the vendored picture code; Playwright pinned as a dev
+  dependency; the smoke test runs on pull requests.
+- Prepare texture shows the reduced texture on the model (D4).
+- Coloured GLB (D5, core/glb.ts): vertex colours as 16-bit linear values,
+  one primitive and material per filament; optionally the paint baked into a
+  texture atlas (two triangles a cell, nearest sampling) on the model's own
+  triangles.
+- Look (B9): smooth shading (corner normals, creases over 50 degrees kept
+  sharp), a finish per filament, layer lines in the shader, and the too-thin
+  view: the paint seen from the camera, measured with two exact distance
+  transforms (core/thin.ts: an opening by a disc the nozzle's width).
+  Approximate: measured in the view's pixels at the orbit target's depth.
+
 ## Next
 
 - Dark STL retires its Finish, Cut and Paint tabs now that Model Painter has
   them (Jerred, 2026-11-09).
 
-- Smooth (non-faceted) shading in the paint view for organic models.
-- Show the reduced textures on the model inside Prepare texture.
 - Library: move the library folder (Gus Gus Goose's Settings), duplicate a
   project, a file association for `.mpaint` in the installer.
 - Skeletal poses for game models (Dark STL has them).
