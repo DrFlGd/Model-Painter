@@ -30,6 +30,25 @@ export interface ModelMaterial {
   tint?: RGB;
   /** how its texture was found, or why not */
   note?: string;
+  /** its normal, height and detail normal maps, for Displace (docs/INTERCHANGE.md §4.2–4.4) */
+  maps?: MaterialMaps;
+}
+
+/** A map on a material: its picture, how many times it repeats across the UVs and where it starts (KHR_texture_transform). */
+export interface MapRef {
+  texture: TextureRef;
+  repeat?: [number, number];
+  offset?: [number, number];
+}
+
+/** A material's relief maps (docs/INTERCHANGE.md §4.2–4.4). */
+export interface MaterialMaps {
+  /** tangent space, OpenGL convention (green up); `scale` times X and Y */
+  normal?: MapRef & { scale?: number };
+  /** grey, `midLevel` stays on the surface; `depth` mm from it to white or black */
+  height?: MapRef & { midLevel?: number; depth?: number };
+  /** a fine normal map repeated across the UVs, X and Y times `strength` */
+  detailNormal?: MapRef & { strength?: number };
 }
 
 /** Slicer paint the file already had (a painted 3MF): every triangle's colour, the codes of those painted in part, and the colours. */
