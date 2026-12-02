@@ -264,30 +264,60 @@
               <p id="corners-info" class="small muted">No corners yet.</p>
             </div>
             <div id="tool-text" class="tool hidden">
-              <div class="field"><span>Text</span><input type="text" id="text-value" value="TEXT" /></div>
+              <div class="field stack"><span>Text</span><textarea id="text-value" rows="2" spellcheck="false" aria-label="Text">TEXT</textarea></div>
+              <div class="field"><span>Font</span><button type="button" id="text-font" class="font-button" title="Choose a font: every one is shown with your text">Montserrat Bold</button></div>
               <div class="slider">
-                <div class="slider-head"><span>Letter height</span><span class="val"><input type="number" id="text-size-num" step="0.5" min="1" max="60" /><span class="unit">mm</span></span></div>
+                <div class="slider-head"><span title="The height of a capital letter">Letter height</span><span class="val"><input type="number" id="text-size-num" step="0.5" min="1" max="60" /><span class="unit">mm</span></span></div>
                 <input type="range" id="text-size" min="1" max="60" step="0.5" value="8" />
               </div>
               <div class="slider">
                 <div class="slider-head"><span>Angle</span><span class="val"><input type="number" id="text-angle-num" step="5" min="-180" max="180" /><span class="unit">°</span></span></div>
                 <input type="range" id="text-angle" min="-180" max="180" step="5" value="0" />
               </div>
-              <div class="field"><span>Font</span>
-                <select id="text-font">
-                  <option value="bold 1px sans-serif">Sans, bold</option>
-                  <option value="1px sans-serif">Sans</option>
-                  <option value="bold 1px serif">Serif, bold</option>
-                  <option value="1px serif">Serif</option>
-                  <option value="bold 1px monospace">Mono, bold</option>
-                </select>
+              <div class="slider">
+                <div class="slider-head"><span>Letter spacing</span><span class="val"><input type="number" id="text-spacing-num" step="0.1" min="-3" max="10" /><span class="unit">mm</span></span></div>
+                <input type="range" id="text-spacing" min="-3" max="10" step="0.1" value="0" />
               </div>
-              <p class="small muted">Move over the model to see where it goes, click to stamp it as seen from the camera.</p>
+              <div class="slider">
+                <div class="slider-head"><span title="Baseline to baseline, as a multiple of the font's size">Line spacing</span><span class="val"><input type="number" id="text-lines-num" step="0.05" min="0.7" max="3" /><span class="unit">×</span></span></div>
+                <input type="range" id="text-lines" min="0.7" max="3" step="0.05" value="1.2" />
+              </div>
+              <span class="field-label">Lines</span>
+              <div class="segmented" id="text-align" role="group" aria-label="Line alignment">
+                <button type="button" data-align="left">Left</button>
+                <button type="button" data-align="center" class="active">Centre</button>
+                <button type="button" data-align="right">Right</button>
+              </div>
+              <span class="field-label">Curve</span>
+              <div class="segmented" id="text-curve" role="group" aria-label="Curve">
+                <button type="button" data-curve="none" class="active">Straight</button>
+                <button type="button" data-curve="top" title="Along the top of a circle, letters standing outwards">Arch up</button>
+                <button type="button" data-curve="bottom" title="Along the bottom of a circle, letters standing inwards">Arch down</button>
+              </div>
+              <div class="slider hidden" id="text-radius-row">
+                <div class="slider-head"><span title="The circle the letters stand on">Radius</span><span class="val"><input type="number" id="text-radius-num" step="1" min="3" max="300" /><span class="unit">mm</span></span></div>
+                <input type="range" id="text-radius" min="3" max="300" step="1" value="30" />
+              </div>
+              <span class="field-label">Outline</span>
+              <div class="segmented" id="text-outline" role="group" aria-label="Outline">
+                <button type="button" data-outline="none" class="active">None</button>
+                <button type="button" data-outline="around" title="A border round each letter">Around letters</button>
+                <button type="button" data-outline="bubble" title="One patch round the whole text, its gaps and holes filled">Bubble</button>
+              </div>
+              <div id="text-outline-rows" class="hidden">
+                <div class="slider">
+                  <div class="slider-head"><span>Outline width</span><span class="val"><input type="number" id="text-outline-width-num" step="0.1" min="0.2" max="10" /><span class="unit">mm</span></span></div>
+                  <input type="range" id="text-outline-width" min="0.2" max="10" step="0.1" value="1.5" />
+                </div>
+                <div class="field"><span>Outline colour</span><span class="outline-colour"><span id="text-outline-swatch" class="chip-swatch"></span><select id="text-outline-colour" aria-label="Outline colour"></select></span></div>
+              </div>
+              <p id="text-info" class="small muted">Move over the model to see where it goes, click to stamp it as seen from the camera. Letter height is the height of a capital.</p>
             </div>
             <div id="tool-image" class="tool hidden">
-              <div id="stamp-preview" class="image-preview checker"><div class="image-empty">No picture yet<br /><span class="muted small">PNG, JPG, WebP, DDS, TGA or SVG</span></div></div>
+              <div id="stamp-preview" class="image-preview checker"><div class="image-empty">No picture yet<br /><span class="muted small">PNG, JPG, WebP, DDS, TGA or SVG, or an icon</span></div></div>
               <div class="row">
                 <label class="btn primary file-btn"><input type="file" id="stamp-file" accept="image/*,.svg,.dds,.tga" />Choose picture…</label>
+                <button id="stamp-icon" title="Over 1,000 one-colour icons, painted in the highlighted colour">Icon…</button>
                 <button id="stamp-adjust" disabled title="Background, colours, cleanup and exposure">Prepare image…</button>
               </div>
               <div class="slider">
@@ -299,7 +329,7 @@
                 <input type="range" id="stamp-angle" min="-180" max="180" step="5" value="0" />
               </div>
               <label class="check"><input type="checkbox" id="stamp-one" /><span>All of it in the highlighted colour</span></label>
-              <p id="stamp-info" class="small muted">Choose a picture, move over the model to see where it goes, click to paint it on as seen from the camera. Its colours are added to the palette.</p>
+              <p id="stamp-info" class="small muted">Choose a picture or an icon, move over the model to see where it goes, click to paint it on as seen from the camera. Its colours are added to the palette.</p>
             </div>
             <div id="tool-pick" class="tool hidden">
               <p class="small muted">Click the model to paint with the colour under the pointer.</p>

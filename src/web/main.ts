@@ -31,6 +31,7 @@ import { insidePolygon, type FillMode, type FillRule } from '../core/paint-fill.
 import { FINISH_DEFAULTS, type FinishSettings } from '../core/finish.ts';
 import { openEdges } from '../core/mesh.ts';
 import type { StampView } from '../core/paint-model.ts';
+import type { TextStampSettings } from '../core/text-stamp.ts';
 import type { RGB } from '../core/colour.ts';
 import { parseSvg } from '../vendor/svg.ts';
 import { bounds as contourBounds, type Contour } from '../vendor/contour.ts';
@@ -873,6 +874,7 @@ function renderPalette() {
     });
     return h('div', { class: `swatch ${i === active ? 'active' : ''}` }, pick, edit, input);
   }));
+  renderOutlineColours();
   $<HTMLButtonElement>('palette-add').disabled = palette.length >= MAX_COLOURS;
   $<HTMLButtonElement>('palette-remove').disabled = palette.length <= 1;
 }
@@ -988,6 +990,7 @@ function setTool(t: Tool) {
   for (const x of ['brush', 'bucket', 'corners', 'text', 'image', 'pick']) $(`tool-${x}`).classList.toggle('hidden', x !== t);
   if (t !== 'corners') clearCorners();
   if (t !== 'brush') paint?.showBrush(null, 0);
+  if (t === 'text') void textShapeNow();
   drawOverlay();
   stage.render();
 }
@@ -1027,12 +1030,16 @@ for (const r of $('fill-modes').querySelectorAll<HTMLInputElement>('input')) r.a
   try { localStorage.setItem(FILL_KEY, fillMode()); } catch { /* not kept */ }
 });
 showFillMode();
-pair('text-size', 'text-size-num', () => drawOverlay());
+pair('text-size', 'text-size-num', () => textChanged());
 pair('text-angle', 'text-angle-num', () => drawOverlay());
+pair('text-spacing', 'text-spacing-num', () => textChanged());
+pair('text-lines', 'text-lines-num', () => textChanged());
+pair('text-radius', 'text-radius-num', () => textChanged());
+pair('text-outline-width', 'text-outline-width-num', () => textChanged());
 pair('stamp-width', 'stamp-width-num', () => drawOverlay());
 pair('stamp-angle', 'stamp-angle-num', () => drawOverlay());
 pair('tex-count', 'tex-count-num');
-for (const id of ['text-value', 'text-font']) $(id).addEventListener('input', () => drawOverlay());
+$('text-value').addEventListener('input', () => textChanged());
 
 const brushRadius = () => Math.max(0.05, Number($<HTMLInputElement>('brush-num').value) || num('brush'));
 const local = (e: { clientX: number; clientY: number }): [number, number] => { const r = view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
@@ -1232,37 +1239,139 @@ function canvasLabels(ctx: CanvasRenderingContext2D, labels: Int16Array, colour:
   for (let i = 0; i < w * h; i++) if (data[i * 4 + 3] > 127) labels[i] = colour;
 }
 
-const textOptions = () => ({
-  text: $<HTMLInputElement>('text-value').value,
-  size: Number($<HTMLInputElement>('text-size-num').value) || num('text-size'),
-  angle: Number($<HTMLInputElement>('text-angle-num').value) || 0,
-  font: $<HTMLSelectElement>('text-font').value,
+// ---------- text: laid out in a bundled font or one of the person's own (text-engine.ts, loaded when first used) ----------
+interface TextLayer { role: 'outline' | 'letters'; path: Path2D }
+interface TextShape { key: string; layers: TextLayer[]; cx: number; cy: number; empty: boolean; missing: string[]; turn: number }
+let textFont = 'montserrat-700'; // the old default, bold sans
+let textEngine: Promise<typeof import('./text-engine.ts')> | null = null;
+const engine = () => (textEngine ??= import('./text-engine.ts').catch((err) => { textEngine = null; throw err; }));
+let textShape: TextShape | null = null;
+let textBuilding: { key: string; done: Promise<TextShape | null> } | null = null;
+let outlineColourSet = false;
+
+const segmentValue = (id: string, key: string) => $(id).querySelector<HTMLButtonElement>('button.active')?.dataset[key] ?? '';
+function textSettings(): TextStampSettings {
+  const n = (box: string, slider: string, min: number, max: number) => {
+    const v = Number($<HTMLInputElement>(box).value);
+    return Math.max(min, Math.min(max, $<HTMLInputElement>(box).value !== '' && Number.isFinite(v) ? v : num(slider)));
+  };
+  return {
+    text: $<HTMLTextAreaElement>('text-value').value,
+    capHeight: n('text-size-num', 'text-size', 0.2, 300),
+    letterSpacing: n('text-spacing-num', 'text-spacing', -50, 100),
+    lineHeight: n('text-lines-num', 'text-lines', 0.3, 10),
+    align: (segmentValue('text-align', 'align') || 'center') as TextStampSettings['align'],
+    curve: (segmentValue('text-curve', 'curve') || 'none') as TextStampSettings['curve'],
+    radius: n('text-radius-num', 'text-radius', 1, 2000),
+    outline: (segmentValue('text-outline', 'outline') || 'none') as TextStampSettings['outline'],
+    outlineWidth: n('text-outline-width-num', 'text-outline-width', 0.05, 50),
+  };
+}
+const contoursPath = (contours: Contour[]) => {
+  const path = new Path2D();
+  for (const c of contours) { for (let i = 0; i < c.length; i += 2) (i ? path.lineTo(c[i], c[i + 1]) : path.moveTo(c[i], c[i + 1])); path.closePath(); }
+  return path;
+};
+/** The text's shape for the settings as they are now: made again (in the text engine) when they change. */
+function textShapeNow(): Promise<TextShape | null> {
+  const s = textSettings();
+  const key = JSON.stringify([textFont, s]);
+  if (textShape?.key === key) return Promise.resolve(textShape);
+  if (textBuilding?.key === key) return textBuilding.done;
+  const font = textFont;
+  const done = engine().then((e) => e.buildText(font, s)).then((t): TextShape => {
+    const all = [...t.letters, ...t.outline];
+    const b = all.length ? contourBounds(all) : { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+    const layers: TextLayer[] = [];
+    if (t.outline.length) layers.push({ role: 'outline', path: contoursPath(t.outline) });
+    layers.push({ role: 'letters', path: contoursPath(t.letters) });
+    return { key, layers, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, empty: !t.letters.length, missing: t.missing, turn: t.turn };
+  }).then((shape) => {
+    if (textBuilding?.key === key) { textShape = shape; textBuilding = null; showTextInfo(shape); drawOverlay(); }
+    return shape;
+  }, (err) => {
+    if (textBuilding?.key === key) textBuilding = null;
+    status(`The text couldn't be made: ${errorText(err)}`);
+    return null;
+  });
+  textBuilding = { key, done };
+  return done;
+}
+function textChanged() {
+  $('text-radius-row').classList.toggle('hidden', segmentValue('text-curve', 'curve') === 'none');
+  $('text-outline-rows').classList.toggle('hidden', segmentValue('text-outline', 'outline') === 'none');
+  if (tool === 'text') void textShapeNow();
+}
+function showTextInfo(t: TextShape) {
+  const notes: string[] = [];
+  if (t.missing.length) notes.push(`This font has no ${t.missing.join(' ')}; ${t.missing.length > 1 ? 'they are' : 'it is'} left out.`);
+  if (t.turn > 360) notes.push('The text goes more than once round the circle: make the radius bigger or the letters smaller.');
+  $('text-info').textContent = notes.length ? notes.join(' ') : 'Move over the model to see where it goes, click to stamp it as seen from the camera. Letter height is the height of a capital.';
+}
+for (const id of ['text-align', 'text-curve', 'text-outline']) for (const b of $(id).querySelectorAll<HTMLButtonElement>('button')) b.addEventListener('click', () => {
+  for (const o of $(id).querySelectorAll('button')) o.classList.toggle('active', o === b);
+  textChanged();
 });
-function placeText(ctx: CanvasRenderingContext2D, x: number, y: number, fontPx: number, mode: 'fill' | 'stroke') {
-  const o = textOptions();
+$('text-font').onclick = async () => {
+  try {
+    const e = await engine();
+    const id = await e.pickFont(textFont, $<HTMLTextAreaElement>('text-value').value);
+    if (!id) return;
+    textFont = id;
+    $('text-font').textContent = e.fontLabel(id);
+    textChanged();
+  } catch (err) {
+    status(`The fonts couldn't be loaded: ${errorText(err)}`);
+  }
+};
+/** The colour the outline is painted in: the one chosen, else one other than the highlighted colour. */
+function outlineColour(): number {
+  const v = Number($<HTMLSelectElement>('text-outline-colour').value);
+  return Number.isInteger(v) && v >= 0 && v < palette.length ? v : 0;
+}
+function renderOutlineColours() {
+  const sel = $<HTMLSelectElement>('text-outline-colour');
+  const keep = outlineColour();
+  sel.replaceChildren(...palette.map((c, i) => h('option', { value: String(i), title: hex(c).toUpperCase() }, `Colour ${i + 1}`)));
+  sel.value = String(outlineColourSet && keep < palette.length ? keep : palette.length > 1 && active === 0 ? 1 : 0);
+  $('text-outline-swatch').style.background = hex(palette[outlineColour()]);
+}
+$('text-outline-colour').addEventListener('change', () => { outlineColourSet = true; renderOutlineColours(); drawOverlay(); });
+/** Draws the text's layers at (x, y), `pxPerMm` screen pixels to the mm, turned by the angle set. */
+function placeText(ctx: CanvasRenderingContext2D, x: number, y: number, pxPerMm: number, draw: (layer: TextLayer, scale: number) => void) {
+  const t = textShape;
+  if (!t || t.empty) return;
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(THREE.MathUtils.degToRad(-o.angle));
-  ctx.font = o.font.replace('1px', `${fontPx.toFixed(1)}px`);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  if (mode === 'fill') { ctx.fillStyle = '#fff'; ctx.fillText(o.text, 0, 0); }
-  else { ctx.lineWidth = 1.5; ctx.strokeStyle = '#f2b84b'; ctx.strokeText(o.text, 0, 0); ctx.fillStyle = 'rgba(242,184,75,0.25)'; ctx.fillText(o.text, 0, 0); }
+  ctx.rotate(THREE.MathUtils.degToRad(-(Number($<HTMLInputElement>('text-angle-num').value) || 0)));
+  ctx.scale(pxPerMm, -pxPerMm); // the letters' y is up
+  ctx.translate(-t.cx, -t.cy);
+  for (const layer of t.layers) draw(layer, pxPerMm);
   ctx.restore();
 }
-function stampText(x: number, y: number) {
-  const o = textOptions();
-  if (!o.text.trim()) { status('Type some text first.'); return; }
+async function stampText(x: number, y: number) {
+  const s = textSettings();
+  if (!s.text.trim()) { status('Type some text first.'); return; }
+  if (faceAt(x, y) < 0) { status('Point at the model to stamp the text on it.'); return; }
+  const t = await textShapeNow();
+  if (!t) return;
+  if (t.empty) { status(`This font has none of the letters in "${s.text.trim()}".`); return; }
+  if (t !== textShape) return; // the settings changed while it was made
   const f = faceAt(x, y);
   if (f < 0) { status('Point at the model to stamp the text on it.'); return; }
   const w = stage.width, h = stage.height;
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  placeText(ctx, x, y, o.size * pixelsPerMm(centroidPoint(f)), 'fill');
   const labels = new Int16Array(w * h).fill(-1);
-  canvasLabels(ctx, labels, active);
-  paintStamp(labels, `"${o.text}"`);
+  const ppm = pixelsPerMm(centroidPoint(f));
+  // the outline first, then the letters over it
+  for (const layer of t.layers) {
+    ctx.clearRect(0, 0, w, h);
+    placeText(ctx, x, y, ppm, (l) => { if (l === layer) { ctx.fillStyle = '#fff'; ctx.fill(l.path, 'nonzero'); } });
+    canvasLabels(ctx, labels, layer.role === 'outline' ? outlineColour() : active);
+  }
+  paintStamp(labels, `"${s.text.trim().replace(/\s*\n\s*/g, ' / ')}"`);
 }
 function applyCorners() {
   if (corners.length < 3) { status('Click at least three corners first.'); return; }
@@ -1300,38 +1409,49 @@ function drawOverlay() {
     ctx.strokeStyle = '#f2b84b'; ctx.lineWidth = 1.5; ctx.stroke();
     for (const [x, y] of corners) { ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = '#f2b84b'; ctx.fill(); }
   }
-  if (tool === 'text' && hover) placeText(ctx, hover[0], hover[1], textOptions().size * pixelsPerMm(centroidPoint(faceAt(hover[0], hover[1]))), 'stroke');
+  if (tool === 'text' && hover && textShape) {
+    const ppm = pixelsPerMm(centroidPoint(faceAt(hover[0], hover[1])));
+    placeText(ctx, hover[0], hover[1], ppm, (layer, scale) => {
+      if (layer.role === 'outline') {
+        ctx.globalAlpha = 0.6; ctx.fillStyle = hex(palette[outlineColour()]); ctx.fill(layer.path, 'nonzero'); ctx.globalAlpha = 1;
+        ctx.lineWidth = 1 / scale; ctx.strokeStyle = '#f2b84b'; ctx.stroke(layer.path);
+      } else {
+        ctx.fillStyle = 'rgba(242,184,75,0.25)'; ctx.fill(layer.path, 'nonzero');
+        ctx.lineWidth = 1.5 / scale; ctx.strokeStyle = '#f2b84b'; ctx.stroke(layer.path);
+      }
+    });
+  }
   if (tool === 'image' && hover && stamp) {
     const ppm = pixelsPerMm(centroidPoint(faceAt(hover[0], hover[1])));
     ctx.save();
     ctx.globalAlpha = 0.7;
-    placeStamp(ctx, hover[0], hover[1], ppm, (layer) => { ctx.fillStyle = hex(layer.color); ctx.fill(layer.path, layer.rule); });
+    placeStamp(ctx, hover[0], hover[1], ppm, (layer) => { ctx.fillStyle = hex(stamp?.single ? palette[active] : layer.color); ctx.fill(layer.path, layer.rule); });
     ctx.restore();
     placeStamp(ctx, hover[0], hover[1], ppm, (layer, scale) => { ctx.lineWidth = 1.2 / scale; ctx.strokeStyle = '#f2b84b'; ctx.stroke(layer.path); });
   }
 }
 
 interface StampLayer { color: RGB; contours: Contour[]; rule: CanvasFillRule; path: Path2D }
-let stamp: { name: string; width: number; cx: number; cy: number; layers: StampLayer[] } | null = null;
+let stamp: { name: string; width: number; cx: number; cy: number; layers: StampLayer[]; single: boolean } | null = null;
+let stampIcon = '';
 let stampRaster: Raster | null = null;
 let stampSettings: Partial<ImageSettings> = {};
 
-function setStamp(name: string, layers: Omit<StampLayer, 'path'>[]) {
+function setStamp(name: string, layers: Omit<StampLayer, 'path'>[], single = false) {
   const all = layers.flatMap((l) => l.contours);
   if (!all.length) throw new Error('nothing is left to stamp');
   const b = contourBounds(all);
   stamp = {
-    name, width: Math.max(1e-6, b.maxX - b.minX), cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2,
-    layers: layers.map((l) => {
-      const path = new Path2D();
-      for (const c of l.contours) { for (let i = 0; i < c.length; i += 2) (i ? path.lineTo(c[i], c[i + 1]) : path.moveTo(c[i], c[i + 1])); path.closePath(); }
-      return { ...l, path };
-    }),
+    name, width: Math.max(1e-6, b.maxX - b.minX), cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, single,
+    layers: layers.map((l) => ({ ...l, path: contoursPath(l.contours) })),
   };
+  if (!single) stampIcon = '';
   $('stamp-preview').replaceChildren(tracedPreview({ width: stamp.width, height: b.maxY - b.minY, regions: stamp.layers }));
   $<HTMLButtonElement>('stamp-adjust').disabled = !stampRaster;
   const colours = new Set(stamp.layers.map((l) => hex(l.color))).size;
-  $('stamp-info').textContent = `${name}: ${plural(colours, 'colour')}. Move over the model to place it, click to paint. Right-drag turns the view.`;
+  $('stamp-info').textContent = single
+    ? `${name}: painted in the highlighted colour. Move over the model to place it, click to paint. Right-drag turns the view.`
+    : `${name}: ${plural(colours, 'colour')}. Move over the model to place it, click to paint. Right-drag turns the view.`;
   setTool('image');
 }
 function placeStamp(ctx: CanvasRenderingContext2D, x: number, y: number, pxPerMm: number, draw: (layer: StampLayer, scale: number) => void) {
@@ -1360,7 +1480,7 @@ function stampImage(x: number, y: number) {
   const f = faceAt(x, y);
   if (f < 0) { status('Point at the model to stamp the picture on it.'); return; }
   const w = stage.width, h = stage.height;
-  const one = $<HTMLInputElement>('stamp-one').checked;
+  const one = stamp.single || $<HTMLInputElement>('stamp-one').checked;
   const before = palette.length;
   const colours = stamp.layers.map((l) => (one ? active : paletteIndexOf(l.color)));
   if (palette.length !== before) renderPalette();
@@ -1412,6 +1532,21 @@ $<HTMLInputElement>('stamp-file').onchange = async (e) => {
   const file = input.files?.[0];
   input.value = '';
   if (file) await loadStamp(file);
+};
+$('stamp-icon').onclick = async () => {
+  try {
+    const icons = await import('./symbol-picker.ts');
+    const pick = await icons.pickSymbol(stampIcon);
+    if (!pick) return;
+    const shapes = await icons.symbolShapes(pick.id, 24);
+    if (!shapes.length) throw new Error('it has no shapes');
+    stampRaster = null; stampSettings = {};
+    setStamp(`The ${pick.name} icon`, shapes.map((sh) => ({ color: palette[active], contours: sh.contours, rule: sh.fillRule })), true);
+    stampIcon = pick.id;
+    status(`The ${pick.name} icon is ready: click the model to paint it in colour ${active + 1}.`);
+  } catch (err) {
+    status(`The icons couldn't be loaded: ${errorText(err)}`);
+  }
 };
 $('stamp-adjust').onclick = async () => {
   if (!stampRaster || !stamp) return;
