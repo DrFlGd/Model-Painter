@@ -3,8 +3,11 @@
 // where it is on disk, so the textures beside it (in its folder, or a
 // sibling folder such as "../textures") are found without choosing them;
 // save exports through the system's save dialog, and a cut model's pieces
-// into a new folder; and open the model the app was started with (dropped on
-// its icon, or "Open with").
+// into a new folder; open the model the app was started with (dropped on
+// its icon, or "Open with"); and keep the library of saved projects as a
+// folder of files (library.rs).
+
+mod library;
 
 use std::collections::HashSet;
 use std::fs;
@@ -219,7 +222,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Made::default())
-        .invoke_handler(tauri::generate_handler![read_file, path_kind, list_files, pick_file, export_file, pick_folder, make_folder, write_file, startup_file])
+        .manage(library::Place::default())
+        .invoke_handler(tauri::generate_handler![
+            read_file, path_kind, list_files, pick_file, export_file, pick_folder, make_folder, write_file, startup_file,
+            library::library_dir, library::library_list, library::library_read, library::library_write, library::library_rename, library::library_remove
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Model Painter");
 }
