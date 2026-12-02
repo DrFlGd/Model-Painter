@@ -17,7 +17,8 @@ export class KdTree {
     this.P = Float64Array.from(points);
     this.n = this.P.length / 3;
     this.idx = Uint32Array.from({ length: this.n }, (_, i) => i);
-    const cap = Math.max(1, Math.ceil((2 * this.n) / KdTree.LEAF) + 2);
+    // leaves hold at least LEAF / 2 points, so there are at most n / 2 nodes
+    const cap = Math.ceil(this.n / 2) + 8;
     this.lo = new Int32Array(cap); this.hi = new Int32Array(cap); this.axis = new Uint8Array(cap); this.split = new Float64Array(cap);
     this.left = new Int32Array(cap); this.right = new Int32Array(cap);
     if (this.n) this.build(0, this.n);
