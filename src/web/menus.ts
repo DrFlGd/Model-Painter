@@ -201,6 +201,19 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
     ],
   },
   {
+    title: 'The parts in Scene',
+    keys: [
+      ['Click', 'Select a part'],
+      ['Ctrl+click', 'Add a part to the selection, or take it away'],
+      ['Shift+click', 'Select the parts from the last one clicked'],
+      ['Up and Down', 'Move through the list'],
+      ['Space', 'Select the part, or take it away'],
+      ['F2', 'Rename the part (or double-click its name)'],
+      ['Delete', 'Leave the parts out, or put them back'],
+      ['Esc', 'Clear the selection'],
+    ],
+  },
+  {
     title: 'A placed stamp',
     keys: [
       ['Shift+scroll', 'Size it, the pointer over it'],

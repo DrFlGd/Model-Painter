@@ -22,6 +22,21 @@
 //   away, they are in the parts they came from again. A made part left out
 //   (its group in `partsOff`) is taken out right after the step that makes it.
 // - `keep`: every face but those named (`faces`) taken out.
+// - `rename`: the part `group` (the model's own or a made one) called `name`
+//   from here on; `from` is what it was called, for the step's words. Nothing
+//   else changes.
+// - `merge`: the parts `groups` made one: every face of the others is put in
+//   the first (it keeps its number and name, so it is listed where it was);
+//   `names` are what they were called, for the step's words. Faces keep their
+//   ids and nothing is welded or moved, so taken away, each face is in its
+//   own part again. Parts are named by number, not by faces, and a merge
+//   gathers whatever faces the parts hold when it is done. A part it names
+//   that is not there (its `part` step taken away) is passed over, the next
+//   one there gathering the rest; a part merged already stands for the part
+//   it is in. A merged part is left out only when every part in it is in
+//   `partsOff` (Scene's eye on it puts all of them in or takes all out), so
+//   taking the merge away leaves each part out or in as it was (see
+//   `partsPlan`).
 // Dark STL's `transform` step is the Model tab's size and turn here.
 //
 // Millimetres are on the print. A step keeps `scale`, the print's
@@ -33,7 +48,7 @@ import { findHiddenFaces, findHiddenParts, findHoles, findSheets, type Progress 
 import { KdTree } from './spatial.ts';
 import { ATTACH_PART } from '../pose/attach.ts';
 
-export const OPS = ['remove', 'fill_holes', 'dedupe', 'weld', 'fix_normals', 'part', 'keep'] as const;
+export const OPS = ['remove', 'fill_holes', 'dedupe', 'weld', 'fix_normals', 'part', 'keep', 'rename', 'merge'] as const;
 export const REMOVE_KINDS = ['hidden_parts', 'hidden_faces', 'sheets', 'selection'] as const;
 export type CleanOpName = (typeof OPS)[number];
 export type RemoveKind = (typeof REMOVE_KINDS)[number];
@@ -55,9 +70,14 @@ export interface CleanOp {
   sheet_kinds?: SheetKind[];
   size_mm?: number;
   distance_mm?: number;
-  /** `part`: the part the faces are put in, and its name */
+  /** `part`: the part the faces are put in, and its name; `rename`: the part and its new name */
   group?: number;
   name?: string;
+  /** `rename`: what the part was called */
+  from?: string;
+  /** `merge`: the parts made one (the first gathers the others), and what they were called */
+  groups?: number[];
+  names?: string[];
   /** the print's millimetres per unit of the model when the step was made */
   scale?: number;
 }
@@ -176,6 +196,10 @@ function facesOf(raw: unknown): Record<string, number[]> | null {
 
 /** The longest name a made part keeps. */
 export const PART_NAME_MAX = 80;
+/** A part's name as kept: one line, spaces single, at most PART_NAME_MAX long. */
+export const cleanName = (raw: unknown) => (typeof raw === 'string' ? raw : '').replace(/\s+/g, ' ').trim().slice(0, PART_NAME_MAX);
+/** A part a step may name: the model's own or one made (not a part of a model attached to it). */
+const partNumber = (raw: unknown) => { const g = Number(raw); return Number.isInteger(g) && g >= 0 && g < ATTACH_PART ? g : null; };
 
 function num(value: unknown, fallback: number, lo: number, hi: number): number {
   const v = typeof value === 'string' && value.trim() !== '' ? Number(value) : typeof value === 'number' ? value : NaN;
@@ -207,8 +231,30 @@ export function checkOp(raw: unknown): CleanOp {
       const group = Number(op.group);
       if (!Number.isInteger(group) || group < 0 || group >= ATTACH_PART) throw new Error(`a part made needs its part number: ${JSON.stringify(raw)}`);
       out.group = group;
-      out.name = (typeof op.name === 'string' ? op.name : '').replace(/\s+/g, ' ').trim().slice(0, PART_NAME_MAX) || `Part ${group + 1}`;
+      out.name = cleanName(op.name) || `Part ${group + 1}`;
     }
+  } else if (kind === 'rename') {
+    const group = partNumber(op.group);
+    if (group === null) throw new Error(`a part renamed needs its part number: ${JSON.stringify(raw)}`);
+    const name = cleanName(op.name);
+    if (!name) throw new Error('a part renamed needs its new name');
+    out.group = group;
+    out.name = name;
+    const from = cleanName(op.from);
+    if (from) out.from = from;
+  } else if (kind === 'merge') {
+    const raws = Array.isArray(op.groups) ? op.groups : [];
+    const groups: number[] = [];
+    const names: string[] = [];
+    raws.forEach((x, i) => {
+      const g = partNumber(x);
+      if (g === null || groups.includes(g)) return;
+      groups.push(g);
+      names.push(cleanName(Array.isArray(op.names) ? op.names[i] : '') || `Part ${g + 1}`);
+    });
+    if (groups.length < 2) throw new Error(`a merge names two parts or more: ${JSON.stringify(raw)}`);
+    out.groups = groups;
+    out.names = names;
   } else if (kind === 'fill_holes') out.size_mm = num(op.size_mm, 5, 0.01, 10000);
   else if (kind === 'dedupe') out.distance_mm = num(op.distance_mm, 0.01, 0, 10);
   else if (kind === 'weld') out.distance_mm = num(op.distance_mm, 0.01, 0, 100);
@@ -258,16 +304,70 @@ export function nextPartGroup(faceGroup: ArrayLike<number>, steps: readonly Clea
   return top + 1;
 }
 
-/** The parts' names with the made parts' added (by part number, '' for one without a name); undefined when none has a name. */
+/** The parts' names with the made parts' added and the renames done (by part number, '' for one without a name); undefined when none has a name. */
 export function partNames(names: readonly string[] | undefined, steps: readonly CleanOp[]): string[] | undefined {
-  const made = madeParts(steps);
-  if (!made.length) return names ? names.slice() : undefined;
+  const named = steps.filter((op) => (op.op === 'part' || op.op === 'rename') && op.group !== undefined && op.name);
+  if (!named.length) return names ? names.slice() : undefined;
   const out = names ? names.slice() : [];
-  for (const p of made) {
-    while (out.length < p.group) out.push('');
-    out[p.group] = p.name;
+  for (const op of named) {
+    while (out.length < op.group!) out.push('');
+    out[op.group!] = op.name!;
   }
   for (let i = 0; i < out.length; i++) if (typeof out[i] !== 'string') out[i] = '';
+  return out;
+}
+
+/** What the merges in a list do: for each, the part gathering and those it takes in; and at the end, which part each part is in. */
+export interface PartsPlan {
+  /** by the merge step's place in the list: the part the others go into, and the parts that go (none when fewer than two of its parts are there) */
+  merges: Map<number, { into: number; from: number[] }>;
+  /** the part `g` is in at the end of the list (itself, unless merged into another) */
+  into(g: number): number;
+  /** the parts in each part others were merged into, itself first, in the order they went in */
+  members: Map<number, number[]>;
+}
+
+/**
+ * The merges of a list worked out. `known` says which parts the model has as
+ * it came (its own and those of models attached); parts made by a `part`
+ * step are there from that step on. A merge's parts are each taken as the
+ * part they are in by then; those not there are passed over; the first left
+ * gathers the others (a merge with fewer than two left does nothing).
+ */
+export function partsPlan(steps: readonly CleanOp[], known: (g: number) => boolean): PartsPlan {
+  const parent = new Map<number, number>();
+  const into = (g: number) => { let x = g; for (let guard = 0; parent.has(x) && guard < 1e6; guard++) x = parent.get(x)!; return x; };
+  const made = new Set<number>();
+  const merges = new Map<number, { into: number; from: number[] }>();
+  steps.forEach((op, at) => {
+    if (op.op === 'part' && op.group !== undefined) made.add(op.group);
+    if (op.op !== 'merge') return;
+    const there: number[] = [];
+    for (const g of op.groups ?? []) {
+      const r = into(g);
+      if ((known(r) || made.has(r)) && !there.includes(r)) there.push(r);
+    }
+    if (there.length < 2) { merges.set(at, { into: there[0] ?? -1, from: [] }); return; }
+    for (const r of there.slice(1)) parent.set(r, there[0]);
+    merges.set(at, { into: there[0], from: there.slice(1) });
+  });
+  const members = new Map<number, number[]>();
+  for (const g of parent.keys()) {
+    const r = into(g);
+    if (!members.has(r)) members.set(r, [r]);
+    members.get(r)!.push(g);
+  }
+  return { merges, into, members };
+}
+
+/** The parts left out as the list has them: a part in `partsOff` is, unless it was merged with one that is not (a merged part is out only when every part in it is). */
+export function partsLeftOut(partsOff: readonly number[], plan: PartsPlan): Set<number> {
+  const off = new Set(partsOff);
+  const out = new Set<number>();
+  for (const g of off) {
+    const r = plan.into(g);
+    if ((plan.members.get(r) ?? [r]).every((x) => off.has(x))) out.add(g);
+  }
   return out;
 }
 
@@ -496,13 +596,18 @@ export function stepLabel(op: CleanOp): string {
   }
   if (op.op === 'part') return `Part made: ${op.name ?? `Part ${(op.group ?? 0) + 1}`}`;
   if (op.op === 'keep') return 'Only the selected faces kept';
+  if (op.op === 'rename') return `Part renamed: ${op.from || `Part ${(op.group ?? 0) + 1}`} to ${op.name}`;
+  if (op.op === 'merge') return `Parts merged: ${listed(op.names ?? (op.groups ?? []).map((g) => `Part ${g + 1}`))}`;
   return {
     fill_holes: `Small holes filled (up to ${g(op.size_mm ?? 5)} mm across)`,
     dedupe: 'Duplicate two-sided sheets dropped (one side kept)',
     weld: `Vertices welded (within ${g(op.distance_mm ?? 0.01)} mm)`,
     fix_normals: 'Flipped faces turned the right way',
-  }[op.op as Exclude<CleanOpName, 'remove' | 'part' | 'keep'>];
+  }[op.op as Exclude<CleanOpName, 'remove' | 'part' | 'keep' | 'rename' | 'merge'>];
 }
+
+/** Words joined as a list: "a", "a and b", "a, b and c". */
+export const listed = (words: readonly string[]) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`);
 
 const n = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
 
@@ -520,9 +625,15 @@ export interface CleanOptions {
  * per step saying what it did.
  */
 export function applyClean(input: CleanMesh, state: CleanState, options: CleanOptions = {}): { mesh: CleanMesh; rows: StepRow[] } {
-  let m = withParts(input, state.partsOff);
-  const rows: StepRow[] = [];
   const steps = state.steps;
+  // the parts the model has as it came, the merges worked out, and so the parts left out
+  const known = new Set<number>();
+  if (steps.some((op) => op.op === 'merge')) for (const g of input.faceGroup) known.add(g);
+  const plan = partsPlan(steps, (g) => known.has(g));
+  const off = partsLeftOut(state.partsOff, plan);
+  let m = withParts(input, [...off]);
+  const rows: StepRow[] = [];
+  const count = (group: number) => { let c = 0; for (const x of m.faceGroup) if (x === group) c++; return c; };
   steps.forEach((op, at) => {
     options.progress?.(at / Math.max(steps.length, 1), stepLabel(op));
     const unitsPerMm = 1 / Math.max(op.scale ?? options.scale ?? 1, 1e-12);
@@ -562,11 +673,31 @@ export function applyClean(input: CleanMesh, state: CleanState, options: CleanOp
       let made = 0;
       for (let f = 0; f < faceGroup.length; f++) if (want.has(m.ids[f])) { faceGroup[f] = group; made++; }
       m = { ...m, faceGroup };
-      const off = made > 0 && state.partsOff.includes(group);
-      if (off) m = keepFaces(m, Uint8Array.from(faceGroup, (g) => (g === group ? 0 : 1)));
+      const out = made > 0 && off.has(group);
+      if (out) m = keepFaces(m, Uint8Array.from(faceGroup, (g) => (g === group ? 0 : 1)));
       row.faces_made = made;
       row.wanted = idCount(op.faces);
-      row.text = !made ? 'none of its faces are here now (their parts may be left out)' : `${n(made, 'face')}${off ? ', left out in Scene' : ''}`;
+      row.text = !made ? 'none of its faces are here now (their parts may be left out)' : `${n(made, 'face')}${out ? ', left out in Scene' : ''}`;
+    } else if (op.op === 'rename') {
+      // only the name changes (partNames)
+      const c = count(op.group ?? -1);
+      row.faces = c;
+      row.text = c ? n(c, 'face') : 'none of its faces are here now (it may be left out)';
+    } else if (op.op === 'merge') {
+      // the faces of the parts that go put in the part gathering them; nothing else changes
+      const { into, from } = plan.merges.get(at) ?? { into: -1, from: [] };
+      const going = new Set(from);
+      let moved = 0;
+      if (going.size) {
+        const faceGroup = m.faceGroup.slice();
+        for (let f = 0; f < faceGroup.length; f++) if (going.has(faceGroup[f])) { faceGroup[f] = into; moved++; }
+        m = { ...m, faceGroup };
+      }
+      const c = going.size ? count(into) : 0;
+      row.faces_moved = moved;
+      row.faces = c;
+      row.text = !going.size ? 'nothing to merge now (fewer than two of its parts are here)'
+        : `${n(going.size + 1, 'part')} made one, ${c ? n(c, 'face') : off.has(into) ? 'left out in Scene' : 'no faces left'}`;
     } else if (op.op === 'keep') {
       const want = new Set(decodeIds(op.faces));
       const keep = Uint8Array.from(m.ids, (id) => (want.has(id) ? 1 : 0));

@@ -1,5 +1,5 @@
-// The surface repairs on Repair (Dark STL's Clean tab, core/clean): parts left out
-// (the Scene list on the right, with the parts made under Select, each with an eye),
+// The surface repairs on Repair (Dark STL's Clean tab, core/clean): parts left out,
+// renamed and merged (the Scene list on the right, scene-parts.ts),
 // parts hidden inside others, faces hidden deep inside, thin sheets (listed
 // biggest first, shown when hovered, removed when ticked), and repairs: small
 // holes filled, duplicate faces dropped, vertices welded, flipped faces
@@ -13,9 +13,9 @@ import { h } from './prepare-image.ts';
 import { icon, type IconName } from './icons.ts';
 import { FaceOverlay } from './face-overlay.ts';
 import type { SourceControl } from './source.ts';
-import { checkOp, encodeIds, idCount, madeParts, stepLabel, type CleanOp, type CleanState } from '../core/clean/steps.ts';
+import { checkOp, encodeIds, stepLabel, type CleanOp, type CleanState } from '../core/clean/steps.ts';
 import { findSheets, type Region } from '../core/clean/finders.ts';
-import { attachPart, slotOfPart } from '../core/pose/attach.ts';
+import { PartsList } from './scene-parts.ts';
 import type { SourceState } from '../core/working.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -37,7 +37,7 @@ export async function addStep(control: SourceControl, op: CleanOp, what: string)
 /** The icon of a repair step in History's timeline. */
 export function stepIcon(op: CleanOp): IconName {
   if (op.op === 'remove') return op.kind === 'hidden_parts' || op.kind === 'hidden_faces' ? 'hidden' : op.kind === 'sheets' ? 'sheet' : 'remove';
-  return ({ fill_holes: 'holes', dedupe: 'duplicates', weld: 'weld', fix_normals: 'normals', part: 'part', keep: 'keepOnly' } as Record<string, IconName>)[op.op] ?? 'repair';
+  return ({ fill_holes: 'holes', dedupe: 'duplicates', weld: 'weld', fix_normals: 'normals', part: 'part', keep: 'keepOnly', rename: 'rename', merge: 'merge' } as Record<string, IconName>)[op.op] ?? 'repair';
 }
 
 export class CleanTab {
@@ -48,12 +48,20 @@ export class CleanTab {
   private regions: { list: Region[]; more: number; ticked: Set<number>; key: string } | null = null;
   /** after the parts are listed again: how many (the Scene panel's count) */
   onParts: ((count: number) => void) | null = null;
+  /** the parts in Scene: selected, renamed, merged, left out (scene-parts.ts) */
+  readonly parts: PartsList;
 
   constructor(control: SourceControl) {
     this.control = control;
     const host = control.host;
     this.overlay = new FaceOverlay(host.stage, 0xff5a36);
     this.hoverOverlay = new FaceOverlay(host.stage, 0x2f8cff);
+    this.parts = new PartsList(control, {
+      hover: (faces) => this.hover(faces),
+      add: (op, what) => addStep(control, op, what),
+      setClean: (clean, what) => this.setClean(clean, what),
+      listed: (n) => this.onParts?.(n),
+    });
     control.onChange(() => { this.regions = null; this.render(); });
     this.wire();
   }
@@ -111,7 +119,7 @@ export class CleanTab {
   }
 
   /** Something else changed the model's vertices (its size or turn): what is shown over it follows. */
-  moved(): void { if (this.active) this.showFaces(); }
+  moved(): void { if (this.active) this.showFaces(); this.parts.moved(); }
 
   private stamp(): number {
     const P = this.control.host.model()?.model.mesh.positions;
@@ -169,7 +177,7 @@ export class CleanTab {
 
   /** The parts (Scene, on the right) and the steps (Model steps, under History there), which show elsewhere than this tab. */
   renderLists(): void {
-    this.renderParts();
+    this.parts.render();
     this.renderSteps();
   }
 
@@ -180,91 +188,6 @@ export class CleanTab {
     const n = m.model.mesh.triangles.length / 3;
     const steps = s?.clean.steps.length ?? 0;
     return `${plural(n, 'face')} now${steps ? `, after ${plural(steps, 'step')}` : ''}.`;
-  }
-
-  private partLabel(g: number, s = this.control.host.session()): string {
-    const made = s ? madeParts(s.state.clean.steps).find((p) => p.group === g) : undefined;
-    if (made) return made.name;
-    const slot = slotOfPart(g);
-    if (slot >= 0) {
-      const a = s?.state.attachments.find((x) => x.slot === slot);
-      const named = a?.model.groupNames?.[g & 1023];
-      return `${a?.label ?? 'Attached'}${named ? ` / ${named}` : (g & 1023) ? ` / part ${(g & 1023) + 1}` : ''}`;
-    }
-    // the name the file gives it (docs/INTERCHANGE.md §3.1), else its number
-    return s?.base.groupNames?.[g] || `Part ${g + 1}`;
-  }
-
-  private renderParts() {
-    const list = $('clean-parts');
-    const blocked = this.control.host.blocked();
-    // while the edited model is shown the parts are those of the original, listed but not to be changed
-    const s = blocked ? this.control.host.original?.() ?? null : this.control.host.session();
-    $('elements-note').textContent = blocked ?? 'Each part of the model, with the parts made under Select. The eye leaves one out or puts it back; hover over one to see it.';
-    $('elements-note').classList.remove('refused');
-    if (!s || (blocked && !this.control.host.original)) { list.replaceChildren(); $('clean-parts-none').classList.add('hidden'); this.onParts?.(0); return; }
-    // every part of the model and those attached, with how many faces each has as imported, and the parts the steps make
-    const counts = new Map<number, number>();
-    const add = (groups: ArrayLike<number>, map = (g: number) => g) => { for (let f = 0; f < groups.length; f++) { const g = map(groups[f]); counts.set(g, (counts.get(g) ?? 0) + 1); } };
-    add(s.base.faceGroup);
-    for (const a of s.state.attachments) add(a.model.faceGroup, (g) => attachPart(a.slot, g));
-    const steps = s.state.clean.steps;
-    const made = new Set<number>();
-    for (const p of madeParts(steps)) {
-      made.add(p.group);
-      const row = blocked ? undefined : this.control.rows?.[p.step];
-      counts.set(p.group, typeof row?.faces_made === 'number' ? row.faces_made : idCount(steps[p.step].faces));
-    }
-    const off = new Set(s.state.clean.partsOff);
-    const working = blocked ? null : this.control.host.model()?.model ?? null;
-    // how many faces each has now (a part left out: as it came, or as made); with the edited model shown, as it came
-    const now = new Map<number, number>();
-    if (working) for (let f = 0; f < working.faceGroup.length; f++) now.set(working.faceGroup[f], (now.get(working.faceGroup[f]) ?? 0) + 1);
-    const rows = [...counts.entries()].sort((a, b) => a[0] - b[0]).map(([g, was]) => {
-      const name = this.partLabel(g, s);
-      const isOff = off.has(g);
-      const eye = h('button', {
-        type: 'button', class: 'icon eye', 'aria-pressed': String(!isOff),
-        'aria-label': `${isOff ? 'Put back' : 'Leave out'} ${name}`,
-        'aria-disabled': blocked ? 'true' : undefined,
-        title: blocked
-          ? `${isOff ? 'Left out' : 'In the model'}. Parts can only be left out or put back on the original: use Start from original under History first.`
-          : isOff ? 'Left out: click to put it back in the model (parts are left out of the original, before Make watertight)' : 'In the model: click to leave it out (parts are left out of the original, before Make watertight)',
-      }, icon(isOff ? 'eyeOff' : 'eye', 18));
-      eye.onclick = () => {
-        if (blocked) {
-          // refused: the note says why, and so does the status line
-          const note = $('elements-note');
-          note.textContent = blocked;
-          note.classList.remove('refused');
-          void note.offsetWidth;
-          note.classList.add('refused');
-          this.control.host.status(blocked);
-          return;
-        }
-        const parts = new Set(s.state.clean.partsOff);
-        if (isOff) parts.delete(g); else parts.add(g);
-        void this.setClean({ partsOff: [...parts].sort((a, b) => a - b), steps: s.state.clean.steps }, isOff ? 'Putting a part back' : 'Leaving a part out');
-      };
-      const n = isOff || !working ? was : now.get(g) ?? 0;
-      const extra = [made.has(g) ? 'made under Select' : '', isOff ? 'left out' : '', n ? '' : 'no faces left'].filter(Boolean).join(', ');
-      const li = h('li', { 'data-part': String(g), class: isOff ? 'off' : undefined, title: `${name}: ${n ? plural(n, 'face') : 'no faces left'}${extra && n ? `, ${extra}` : ''}` },
-        h('span', { class: 'part-icon', 'aria-hidden': 'true' }, icon('part', 18)),
-        h('span', { class: 'part-name' }, name, extra ? h('small', { class: 'block' }, extra) : null),
-        h('span', { class: 'part-faces', 'data-faces': String(n), title: plural(n, 'face') }, n.toLocaleString()),
-        eye);
-      li.onmouseenter = () => {
-        if (!working) return;
-        const faces: number[] = [];
-        for (let f = 0; f < working.faceGroup.length; f++) if (working.faceGroup[f] === g) faces.push(f);
-        this.hover(faces);
-      };
-      li.onmouseleave = () => this.hover(null);
-      return li;
-    });
-    list.replaceChildren(...(rows.length > 1 ? rows : []));
-    $('clean-parts-none').classList.toggle('hidden', rows.length > 1);
-    this.onParts?.(rows.length);
   }
 
   private renderSheets() {
@@ -306,5 +229,5 @@ export class CleanTab {
     $('clean-none').classList.toggle('hidden', steps.length > 0);
   }
 
-  dispose(): void { this.overlay.dispose(); this.hoverOverlay.dispose(); }
+  dispose(): void { this.overlay.dispose(); this.hoverOverlay.dispose(); this.parts.dispose(); }
 }

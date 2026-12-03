@@ -23,7 +23,7 @@ const FAMILIES = {
   Workspaces: ['cube', 'pose', 'repair', 'texture', 'paint', 'remesh', 'cut', 'review'],
   'Select modes': ['face', 'surface', 'piece', 'material', 'part'],
   'Place and turn': ['pick', 'move', 'rotate', 'resize', 'flip', 'mirror', 'layFlat', 'reset', 'autoOrient', 'symmetry'],
-  'With the selection': ['grow', 'shrink', 'invert', 'clear', 'remove', 'keepOnly', 'merge', 'seam', 'weld', 'duplicate'],
+  'With the selection': ['grow', 'shrink', 'invert', 'clear', 'remove', 'keepOnly', 'merge', 'selectFaces', 'seam', 'weld', 'duplicate'],
   'How it is drawn': ['textured', 'clay', 'wireframe', 'vertexColours', 'painted', 'overhang', 'thickness', 'sideBySide', 'compare'],
   'View': ['eye', 'eyeOff', 'fit', 'hand', 'perspective', 'home', 'zoomIn', 'zoomOut', 'grid', 'light', 'dark', 'measure', 'ruler', 'section'],
   Paint: ['brush', 'fill', 'wholePart', 'stamp', 'text', 'image', 'eyedropper', 'erase', 'corners', 'wand', 'photo', 'mix', 'emoji', 'projection', 'wrap'],

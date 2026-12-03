@@ -11,9 +11,9 @@ export class FaceOverlay {
   private mesh: THREE.Mesh;
   private stage: Stage;
 
-  constructor(stage: Stage, colour = 0xff5a36) {
+  constructor(stage: Stage, colour = 0xff5a36, opacity = 0.55) {
     this.stage = stage;
-    const material = new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    const material = new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity, side: THREE.DoubleSide, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
     this.mesh.renderOrder = 5;
     this.mesh.visible = false;
@@ -33,6 +33,12 @@ export class FaceOverlay {
     this.mesh.geometry = g;
     this.mesh.visible = !!(faces && faces.length);
     this.stage.render();
+  }
+
+  /** Draws in another colour (a CSS colour: the theme's, read when shown). */
+  colour(css: string): void {
+    const m = this.mesh.material as THREE.MeshBasicMaterial;
+    if (css && m.userData.css !== css) { m.color.setStyle(css); m.userData.css = css; }
   }
 
   dispose(): void {

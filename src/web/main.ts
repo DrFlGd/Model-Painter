@@ -2021,7 +2021,14 @@ const sources = new SourceControl({
 const poseTab = new PoseTab(sources);
 const cleanTab = new CleanTab(sources);
 // Select on Model: faces picked on the original, removed or made a part (select-tool.ts)
-const selectTool = new SelectTool(sources, { moving: () => moving(), mouseChanged: () => setMouse() });
+const selectTool = new SelectTool(sources, {
+  moving: () => moving(), mouseChanged: () => { setMouse(); cleanTab.parts.showPicked(); },
+  partPicked: (g, how) => cleanTab.parts.mark(g, how),
+});
+// Scene's parts: their faces selected under Select on Model; renames and merges recorded by a recipe (scene-parts.ts)
+cleanTab.parts.faceSelecting = () => selectTool.selecting();
+cleanTab.parts.onSelectFaces = async (faces, what) => { setTab('model'); await selectTool.selectFaces(faces, what); };
+cleanTab.parts.onRecipe = (step) => recipePanel?.partStep(step);
 
 /** the work before the Pose or Clean tab makes the model again, for Undo */
 let poseCleanBefore: { what: string; work: WorkState | null } | null = null;
@@ -2426,9 +2433,11 @@ function renderHint() {
     : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`
     : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
     : tab === 'model' && selectTool.selecting() ? 'Click: select · Shift: add · Alt: take away · Left drag: turn the view · Right drag: move it · Scroll: zoom'
+    : document.activeElement?.id === 'clean-parts' ? 'Up and Down: move · Space: select · Shift: a range · F2: rename · Delete: leave out or put back · Esc: clear'
     : `${turnLeft} · F: fit${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`;
   $('view-hint').replaceChildren(...(marker ? [marker] : []), text);
 }
+for (const t of ['focusin', 'focusout']) $('clean-parts').addEventListener(t, () => setTimeout(renderHint, 0));
 function setMoveOn(on: boolean) { moveOn = on; setMouse(); }
 $('view-move').onclick = () => setMoveOn(!moveOn);
 // a middle-button drag moves the view; it must not start the browser's own scrolling
@@ -3884,6 +3893,7 @@ recipePanel = new RecipePanel($<HTMLButtonElement>('recipe-record'), $<HTMLButto
   },
   watertight: async () => { await runFinish(); return shown === 'finished' && !!finishInfo; },
   repair: (op) => applyRepair(op),
+  parts: (step) => cleanTab.parts.replay(step),
   applied: () => { if (paint) setLook('painted'); updatePaintInfo(); updateButtons(); stage.render(); },
   open: async (src) => { const was = loaded; await openSource(src); return !!loaded && loaded !== was; },
   make3mf: async () => { const { name, parts } = await make3mf(); return { name, parts }; },
