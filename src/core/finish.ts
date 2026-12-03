@@ -32,6 +32,13 @@
 // rebuilt from voxels, a bridge), so paint and textures can follow it
 // (finish-map.ts). Sizes in millimetres. Pure apart from manifold's
 // WebAssembly.
+//
+// Steps 2 to 5 (and the base, and cutting the bottom flat) can also be made
+// one at a time on the model made watertight, as it is painted and changed
+// since (repairSolid): it is taken as the solid it is, not split into parts.
+// Of closing open bottoms only the floor (closeUnderside) can: capping a
+// part's own openings is done while that part is made solid, and a
+// watertight model has no openings left.
 
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import { manifold } from './solid.ts';
@@ -741,6 +748,14 @@ function occupancy(s: Manifold, h: number, pad: number): { g: Grid; origin: numb
   const origin = lo.map((x) => x - pad * h);
   const shape = [0, 1, 2].map((d) => Math.ceil((hi[d] - lo[d]) / h) + 2 * pad + 1);
   const g = grid(shape[0], shape[1], shape[2]);
+  occupy(s, g, origin, h);
+  return { g, origin };
+}
+
+/** Sets the cells of `g` (size `h`, its corner at `origin`) whose middles are inside the solid. */
+function occupy(s: Manifold, g: Grid, origin: number[], h: number): void {
+  const bb = s.boundingBox();
+  const lo = [...bb.min], hi = [...bb.max];
   const xs: number[] = [];
   for (let k = 0; k < g.nz; k++) {
     const z = origin[2] + (k + 0.5) * h;
@@ -767,11 +782,14 @@ function occupancy(s: Manifold, h: number, pad: number): { g: Grid; origin: numb
       }
     }
   }
-  return { g, origin };
 }
 
-/** The solid with gaps up to `gap` mm wide bridged: the solid, the volume added, and a note when it could not be done. */
-async function closeGaps(o: Origins, s: Manifold, gap: number, progress?: Progress): Promise<{ solid: Manifold; volume: number; note: string | null }> {
+/**
+ * The solid with gaps up to `gap` mm wide bridged: the solid, the volume
+ * added, and a note when it could not be done. `keepOut`: space never
+ * bridged into (hollows sealed inside the solid that are to stay hollow).
+ */
+async function closeGaps(o: Origins, s: Manifold, gap: number, progress?: Progress, keepOut: Manifold | null = null): Promise<{ solid: Manifold; volume: number; note: string | null }> {
   const bb = s.boundingBox();
   const span = [0, 1, 2].map((d) => bb.max[d] - bb.min[d]);
   const h = gapCell(span, gap);
@@ -785,15 +803,17 @@ async function closeGaps(o: Origins, s: Manifold, gap: number, progress?: Progre
   progress?.(0.3, 'Finding the gaps');
   await idle();
   const closed = fillHoles(erodeBall(dilateBall(g, r), r));
+  let away: Grid | null = null;
+  if (keepOut) { away = grid(g.nx, g.ny, g.nz); occupy(keepOut, away, origin, h); }
   const gaps = grid(g.nx, g.ny, g.nz);
   let any = false;
-  for (let c = 0; c < g.data.length; c++) if (closed.data[c] && !g.data[c]) { gaps.data[c] = 1; any = true; }
+  for (let c = 0; c < g.data.length; c++) if (closed.data[c] && !g.data[c] && !away?.data[c]) { gaps.data[c] = 1; any = true; }
   if (!any) return { solid: s, volume: 0, note: null };
   // the bridges: the gaps grown into the model on either side, so they are thick enough to hold on, but kept
   // two cells under the outside the closing makes, so they only show in a gap
   const grown = stepCross(gaps, 3), inner = stepCross(closed, 2, true);
   const bridge = grid(g.nx, g.ny, g.nz);
-  for (let c = 0; c < g.data.length; c++) bridge.data[c] = grown.data[c] && inner.data[c] ? 1 : 0;
+  for (let c = 0; c < g.data.length; c++) bridge.data[c] = grown.data[c] && inner.data[c] && !away?.data[c] ? 1 : 0;
   const found = blobs(bridge);
   const made: Manifold[] = [];
   for (let n = 0; n < found.length; n++) {
@@ -1172,4 +1192,281 @@ export async function makeWatertight(mesh: IndexedMesh, groups: ArrayLike<number
   const volume = solid.volume();
   solid.delete();
   return { mesh: out, source, notes, volume, shells, hollows, gapVolume, looseRemoved };
+}
+
+// ---------------------------------------------------------------- repairs on the watertight model
+
+/**
+ * One repair made on its own on a model that is watertight already (the
+ * finished model, painted and changed since), by repairSolid. Sizes in mm.
+ */
+export type RepairOp =
+  | { kind: 'fillHollows' }
+  /** bridge gaps up to `width` mm wide */
+  | { kind: 'closeGaps'; width: number }
+  /** remove loose bits smaller than `percent` % of the biggest piece's volume */
+  | { kind: 'removeLoose'; percent: number }
+  /** cut `depth` mm off the bottom */
+  | { kind: 'flatten'; depth: number }
+  | { kind: 'base'; shape: 'round' | 'square'; height: number; margin: number }
+  /** hollow with walls `wall` thick, `drainHoles` (0 to 2) holes `drainDiameter` wide in each hollow */
+  | { kind: 'hollow'; wall: number; drainHoles: number; drainDiameter: number }
+  /**
+   * the second half of closing open bottoms (closeUnderside): a floor where the walls ring a space under a roof at
+   * the bottom, and pieces stopping just above the bottom carried down; with `fill`, the space under the roof
+   * filled too. For a model made with Close open bottoms off: capping each part's own openings can't be done after.
+   */
+  | { kind: 'closeUnderside'; fill: boolean };
+
+export interface Repaired extends Finished {
+  /** false when the repair found nothing to do: the mesh is the one given as it was (bar triangles with no area, when its corners had to be joined), each triangle its own source */
+  changed: boolean;
+  /** the model given wasn't a clean closed solid, so it was made solid first, part by part as makeWatertight does */
+  remade: boolean;
+}
+
+/** One closed surface of a solid: its triangles, the volume it holds (negative: a hollow sealed inside) and its box. */
+interface Shell { faces: number[]; volume: number; lo: number[]; hi: number[] }
+
+/** A solid's surface and its shells (apart where they share no corner). */
+function shellsOf(o: Origins, s: Manifold): { mesh: IndexedMesh; source: Int32Array; shells: Shell[] } {
+  const { mesh, source } = o.read(s);
+  const P = mesh.positions, T = mesh.triangles;
+  const labels = cornerParts(T, P.length / 3);
+  const by = new Map<number, number[]>();
+  for (let f = 0; f < labels.length; f++) { let g = by.get(labels[f]); if (!g) by.set(labels[f], (g = [])); g.push(f); }
+  const shells: Shell[] = [];
+  for (const faces of by.values()) {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    const tri: number[] = [];
+    for (const f of faces) {
+      tri.push(T[f * 3], T[f * 3 + 1], T[f * 3 + 2]);
+      for (let k = 0; k < 3; k++) for (let d = 0; d < 3; d++) { const x = P[T[f * 3 + k] * 3 + d]; if (x < lo[d]) lo[d] = x; if (x > hi[d]) hi[d] = x; }
+    }
+    shells.push({ faces, volume: signedVolume(P, tri), lo, hi });
+  }
+  return { mesh, source, shells };
+}
+
+/** The solid made of some of a solid's shells (read by shellsOf); null when they aren't a clean solid. */
+function fromShells(o: Origins, mesh: IndexedMesh, source: Int32Array, shells: Shell[]): Manifold | null {
+  const p = partOf(mesh.positions, mesh.triangles, shells.flatMap((x) => x.faces), source);
+  return o.solid(p.P, p.T, p.src);
+}
+
+/** For each hollow (a shell facing in), the outer shell round it: the smallest whose box holds its box; −1 for an outer shell, or a hollow in none. */
+function ownersOf(shells: Shell[]): Int32Array {
+  const out = new Int32Array(shells.length).fill(-1);
+  const size = (x: Shell) => (x.hi[0] - x.lo[0]) * (x.hi[1] - x.lo[1]) * (x.hi[2] - x.lo[2]);
+  for (let i = 0; i < shells.length; i++) {
+    if (shells[i].volume >= 0) continue;
+    let least = Infinity;
+    for (let j = 0; j < shells.length; j++) {
+      if (shells[j].volume <= 0) continue;
+      if (![0, 1, 2].every((d) => shells[j].lo[d] <= shells[i].lo[d] + 1e-6 && shells[j].hi[d] >= shells[i].hi[d] - 1e-6)) continue;
+      if (size(shells[j]) < least) { least = size(shells[j]); out[i] = j; }
+    }
+  }
+  return out;
+}
+
+/**
+ * removeLoose for a solid that may have hollows sealed in it (hollowed, or
+ * made with hollows kept): manifold's decompose gives each hollow as a piece
+ * of its own, with a negative volume, and compose drops it, so here a hollow
+ * goes with the piece round it.
+ */
+function removeLooseKeepingHollows(o: Origins, s: Manifold, percent: number): { solid: Manifold; removed: number } {
+  if (percent <= 0) return { solid: s, removed: 0 };
+  const { mesh, source, shells } = shellsOf(o, s);
+  if (!shells.some((x) => x.volume < 0)) return removeLoose(o, s, percent);
+  const outer = shells.filter((x) => x.volume > 0);
+  if (outer.length < 2) return { solid: s, removed: 0 };
+  const least = (Math.max(...outer.map((x) => x.volume)) * percent) / 100;
+  const owner = ownersOf(shells);
+  const keep = shells.map((x, i) => (x.volume > 0 ? x.volume >= least : owner[i] >= 0 && shells[owner[i]].volume >= least));
+  const removed = shells.filter((x, i) => x.volume > 0 && !keep[i]).length;
+  if (!removed) return { solid: s, removed: 0 };
+  const out = fromShells(o, mesh, source, shells.filter((_, i) => keep[i]));
+  if (!out) return removeLoose(o, s, percent);
+  s.delete();
+  return { solid: out, removed };
+}
+
+/** The hollows sealed inside a solid, as solids of their own, and their boxes; null when it has none. */
+function hollowsIn(o: Origins, s: Manifold): { solid: Manifold; boxes: { lo: number[]; hi: number[] }[] } | null {
+  const { mesh, source, shells } = shellsOf(o, s);
+  const inner = shells.filter((x) => x.volume < 0);
+  if (!inner.length) return null;
+  const p = partOf(mesh.positions, mesh.triangles, inner.flatMap((x) => x.faces), source);
+  const solid = o.solid(p.P, flip(p.T), p.src);
+  return solid ? { solid, boxes: inner.map(({ lo, hi }) => ({ lo, hi })) } : null;
+}
+
+/** The solid with the hollows in it filled but for those in the same place as `kept` (the hollows it had before): the solid and how many were filled. */
+function fillNewHollows(o: Origins, s: Manifold, kept: { lo: number[]; hi: number[] }[]): { solid: Manifold; hollows: number } {
+  if (!kept.length) { const r = fillHollows(o, s); return { solid: r.solid, hollows: r.hollows }; }
+  const { mesh, source, shells } = shellsOf(o, s);
+  const same = (x: Shell) => kept.some((k) => [0, 1, 2].every((d) => Math.abs(k.lo[d] - x.lo[d]) < 1e-4 && Math.abs(k.hi[d] - x.hi[d]) < 1e-4));
+  const keep = shells.filter((x) => x.volume > 0 || same(x));
+  const filled = shells.length - keep.length;
+  if (!filled) return { solid: s, hollows: 0 };
+  const out = fromShells(o, mesh, source, keep);
+  if (!out) return { solid: s, hollows: 0 };
+  s.delete();
+  return { solid: out, hollows: filled };
+}
+
+/**
+ * One repair on a model that is watertight already: the model made watertight
+ * (makeWatertight's result, as painted and changed since) taken as the solid
+ * it is, as cutting takes it, and only that repair made on it. Nothing is
+ * split by part or material first (finishGroups is for a model as opened: on
+ * a solid it would tear it apart), and nothing else makeWatertight does is
+ * done again. Every triangle of the result says where it came from as
+ * makeWatertight's do (`source` into `mesh`, −1, or BASE), so finish-map.ts
+ * carries the paint, UVs and materials over.
+ *
+ * A model that isn't a clean closed solid (a later step may have opened it) is
+ * made solid first, part by part as makeWatertight does (`sheet` mm for an
+ * open surface), and the notes say so. Hollows sealed inside it are kept
+ * (bar Fill hollows): bridging gaps doesn't fill them, and removing loose bits
+ * keeps them with the piece round them.
+ */
+export async function repairSolid(mesh: IndexedMesh, op: RepairOp, options: { sheet?: number } = {}, progress?: Progress): Promise<Repaired> {
+  if (!mesh.triangles.length) throw new Error('There is nothing to repair: the model has no triangles.');
+  const sheet = options.sheet ?? FINISH_DEFAULTS.sheet;
+  const m = await manifold();
+  const o = new Origins(m);
+  const n = mesh.triangles.length / 3;
+  const own = Int32Array.from({ length: n }, (_, i) => i);
+  const notes: string[] = [];
+  progress?.(0.01, 'Reading the solid');
+  let start = o.solid(mesh.positions, mesh.triangles, own);
+  let welded = false, remade = false;
+  if (!start) {
+    // the same surface, its triangles joined where their corners meet (a model whose triangles are apart)
+    const w = weld(mesh, 1e-4);
+    start = o.solid(w.mesh.positions, w.mesh.triangles, w.kept);
+    welded = !!start;
+  }
+  let lo = 0;
+  const sub = (a: number, b: number): Progress | undefined => (progress ? (f, t) => progress(a + (b - a) * f, t) : undefined);
+  if (!start) {
+    const made = await makeSolid(o, mesh, null, sheet, true, sub(0, 0.4));
+    start = made.solid;
+    remade = true;
+    lo = 0.4;
+    notes.push("The model wasn't a clean closed solid, so it was made solid again first, as Make watertight does.", ...made.notes);
+    if (made.parts > 1) notes.push(`${made.parts} parts joined into one; the surfaces inside one another removed.`);
+  }
+  let solid = start;
+  let hollows = 0, gapVolume = 0, looseRemoved = 0;
+  /** a new solid with the same surface */
+  let same = false;
+  switch (op.kind) {
+    case 'fillHollows': {
+      progress?.(lo + 0.05, 'Filling hollows inside the model');
+      await idle();
+      const r = fillHollows(o, solid);
+      solid = r.solid;
+      hollows = r.hollows;
+      notes.push(r.hollows ? `${plural(r.hollows, 'hollow')} sealed inside the model filled (${cm3(r.volume)} cm³).` : 'No hollows sealed inside the model were found.');
+      break;
+    }
+    case 'closeGaps': {
+      if (!(op.width > 0)) { notes.push('No gaps were closed: the width is 0.'); break; }
+      const before = hollowsIn(o, solid);
+      const r = await closeGaps(o, solid, op.width, sub(lo, 0.9), before?.solid ?? null);
+      before?.solid.delete();
+      solid = r.solid;
+      gapVolume = r.volume;
+      // bridges wholly inside the model (closing also rounds its inside corners) add nothing: the surface is the same
+      if (!(r.volume >= SPECK)) same = true;
+      if (r.note) notes.push(r.note);
+      else if (r.volume > 0) notes.push(`Gaps up to ${op.width} mm wide closed (${cm3(r.volume)} cm³ added).`);
+      else notes.push(`No gaps up to ${op.width} mm wide were found.`);
+      if (!same) {
+        // bridging seals off pockets (and specks of space where a bridge meets the surface); hollows there before stay
+        const f = fillNewHollows(o, solid, before?.boxes ?? []);
+        solid = f.solid;
+        hollows = f.hollows;
+      }
+      break;
+    }
+    case 'removeLoose': {
+      const r = removeLooseKeepingHollows(o, solid, op.percent);
+      solid = r.solid;
+      looseRemoved = r.removed;
+      notes.push(r.removed ? `${plural(r.removed, 'loose bit')} smaller than ${op.percent}% of the model removed.` : `No loose bits smaller than ${op.percent}% of the model were found.`);
+      break;
+    }
+    case 'flatten': {
+      if (!(op.depth > 0)) { notes.push('Nothing was cut off: the depth is 0.'); break; }
+      const bb = solid.boundingBox();
+      if (op.depth >= bb.max[2] - bb.min[2]) { solid.delete(); throw new Error(`Cutting ${op.depth} mm off the bottom would leave nothing: the model is ${(bb.max[2] - bb.min[2]).toFixed(1)} mm tall.`); }
+      const cut = solid.trimByPlane([0, 0, 1], bb.min[2] + op.depth);
+      solid.delete();
+      solid = cut;
+      notes.push(`The bottom ${op.depth} mm cut off, so it stands on a flat face.`);
+      break;
+    }
+    case 'base': {
+      const r = addBase(o, solid, { ...FINISH_DEFAULTS, base: op.shape, baseHeight: op.height, baseMargin: op.margin });
+      solid = r.solid;
+      notes.push(r.note);
+      break;
+    }
+    case 'closeUnderside': {
+      progress?.(lo + 0.05, 'Closing the underside');
+      await idle();
+      const r = closeUnderside(o, solid, sheet, op.fill);
+      solid = r.solid;
+      if (r.closed) notes.push(`The open underside closed with a floor (${r.area >= 100 ? `${(r.area / 100).toFixed(1)} cm²` : `${r.area.toFixed(0)} mm²`}).`);
+      if (r.lowered) notes.push(`${plural(r.lowered, 'piece')} stopping just above the bottom carried down to it.`);
+      if (!r.closed && !r.lowered) notes.push('No open underside was found.');
+      else if (op.fill) {
+        const f = fillHollows(o, solid);
+        solid = f.solid;
+        hollows = f.hollows;
+        if (f.hollows) notes.push(`${plural(f.hollows, 'hollow')} sealed inside the model filled (${cm3(f.volume)} cm³).`);
+      }
+      break;
+    }
+    case 'hollow': {
+      if (!(op.wall > 0)) { notes.push("It wasn't hollowed: the wall thickness is 0."); break; }
+      progress?.(lo + 0.05, 'Hollowing it');
+      await idle();
+      solid = hollowOut(o, solid, { ...FINISH_DEFAULTS, hollow: op.wall, drainHoles: op.drainHoles, drainDiameter: op.drainDiameter }, notes);
+      break;
+    }
+  }
+  const changed = remade || (solid !== start && !same);
+  progress?.(0.95, 'Reading the result');
+  const read = shellsOf(o, solid);
+  let out = read.mesh, source = read.source;
+  let outer = read.shells.filter((x) => x.volume > 0).length;
+  if (changed) {
+    // slivers with next to no volume (and specks of space), left where surfaces met
+    const keep = read.shells.filter((x) => Math.abs(x.volume) >= SPECK);
+    if (keep.length && keep.length < read.shells.length) {
+      const s2 = fromShells(o, read.mesh, read.source, keep);
+      if (s2) {
+        const slivers = read.shells.filter((x) => x.volume > 0 && x.volume < SPECK).length;
+        if (slivers) notes.push(`${plural(slivers, 'sliver')} with no volume, left where parts met, removed.`);
+        solid.delete();
+        solid = s2;
+        ({ mesh: out, source } = o.read(solid));
+        outer = keep.filter((x) => x.volume > 0).length;
+      }
+    }
+  }
+  const shells = Math.max(1, outer);
+  if (shells > 1) notes.push(`${shells} separate pieces don't touch the rest; each is watertight.`);
+  const volume = solid.volume();
+  solid.delete();
+  // nothing done: the model as it was, triangle for triangle (copied, so the caller's mesh is its own)
+  if (!changed && !welded) { out = { positions: Float32Array.from(mesh.positions), triangles: Uint32Array.from(mesh.triangles) }; source = own; }
+  progress?.(1, 'Done');
+  return { mesh: out, source, notes, volume, shells, hollows, gapVolume, looseRemoved, changed, remade };
 }

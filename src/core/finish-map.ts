@@ -180,6 +180,26 @@ export function mapFinished(src: FinishSource, finished: { mesh: IndexedMesh; so
   return { mesh: { positions: Q, triangles: U }, uvs, vertexColours, faceMaterial, faceGroup, paint, nearest };
 }
 
+/**
+ * A repair's result (finish.ts repairSolid) with the model's UVs, colours,
+ * materials and paint, as mapFinished carries them; when the repair did
+ * nothing, the model as it was, exactly (copied), so not even a triangle
+ * with no area is painted again.
+ */
+export function mapRepaired(src: FinishSource, repaired: { mesh: IndexedMesh; source: Int32Array; changed: boolean }, progress?: (fraction: number) => void): FinishedModel {
+  if (repaired.changed) return mapFinished(src, repaired, progress);
+  const p = src.paint;
+  return {
+    mesh: { positions: Float32Array.from(src.mesh.positions), triangles: Uint32Array.from(src.mesh.triangles) },
+    uvs: src.uvs ? Float32Array.from(src.uvs) : null,
+    vertexColours: src.vertexColours ? Uint8Array.from(src.vertexColours) : null,
+    faceMaterial: Uint16Array.from(src.faceMaterial),
+    faceGroup: Uint32Array.from(src.faceGroup),
+    paint: p ? { colour: Uint8Array.from(p.colour), codes: new Map(p.codes) } : null,
+    nearest: 0,
+  };
+}
+
 /** The unit normal of every triangle. */
 function triangleNormals(P: ArrayLike<number>, T: ArrayLike<number>): Float32Array {
   const n = T.length / 3, out = new Float32Array(n * 3);

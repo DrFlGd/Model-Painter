@@ -4,7 +4,7 @@
 
 import type { PaintInput, PaintResult, Picture, Progress, Suggestion, TextureSettings } from '../core/texpaint.ts';
 import { DEFAULT_SETTINGS } from '../core/texpaint.ts';
-import { FINISH_DEFAULTS, type FinishSettings } from '../core/finish.ts';
+import { FINISH_DEFAULTS, type FinishSettings, type RepairOp } from '../core/finish.ts';
 import type { FinishedModel } from '../core/finish-map.ts';
 import type { CutFace, CutPlane, CutSection, CutSettings, JointReport } from '../core/cut.ts';
 import type { SplitOptions, SplitResult } from '../core/split-colours.ts';
@@ -44,6 +44,10 @@ export interface FinishOutput {
   hollows: number;
   gapVolume: number;
   looseRemoved: number;
+  /** a repair (TextureJobs.repair) only: false when it found nothing to do, the model given back as it was */
+  changed?: boolean;
+  /** a repair only: the model wasn't a clean closed solid, so it was made solid again first (the notes say how) */
+  remade?: boolean;
 }
 
 export interface FinishPaint { colour: Uint8Array; codes: Map<number, string> }
@@ -75,6 +79,7 @@ export type Request = { id: number } & (
   | { op: 'reduce'; material: number; palette: string[]; settings: TextureSettings }
   | { op: 'paint'; settings: TextureSettings; suggestion: Suggestion | null; only?: number[] | null }
   | { op: 'finish'; groups: Uint32Array; paint: FinishPaint | null; settings: FinishSettings; baseMaterial: number }
+  | { op: 'repair'; groups: Uint32Array; paint: FinishPaint | null; repair: RepairOp; baseMaterial: number; sheet: number }
   | { op: 'cut'; key: string; groups: Uint32Array; solid: boolean; sheet: number; settings: CutSettings; paint: FinishPaint | null; baseMaterial: number }
   | { op: 'split'; mesh: IndexedMesh; faceMaterial: Uint8Array; count: number; options: SplitOptions }
   | { op: 'section'; key: string; groups: Uint32Array; solid: boolean; sheet: number; plane: CutPlane; wall: number }
@@ -179,6 +184,19 @@ export class TextureJobs {
   async finish(groups: Uint32Array, paint: FinishPaint | null, settings: Partial<FinishSettings>, baseMaterial: number, progress?: Progress): Promise<FinishOutput> {
     await this.ready();
     return this.ask({ op: 'finish', groups, paint, settings: { ...FINISH_DEFAULTS, ...settings }, baseMaterial }, progress);
+  }
+
+  /**
+   * One repair (finish.ts repairSolid) on the model given by setModel, which
+   * is watertight already (the finished model), its paint, UVs, materials and
+   * parts (`groups`, its faceGroup) carried over as finish carries them. New
+   * surfaces of a base or a hollow are in `baseMaterial` and colour 1. `sheet`:
+   * open surfaces are made this thick, mm, should the model have to be made
+   * solid again first.
+   */
+  async repair(groups: Uint32Array, repair: RepairOp, paint: FinishPaint | null, baseMaterial: number, progress?: Progress, sheet = FINISH_DEFAULTS.sheet): Promise<FinishOutput> {
+    await this.ready();
+    return this.ask({ op: 'repair', groups, paint, repair, baseMaterial, sheet }, progress);
   }
 
   /**
