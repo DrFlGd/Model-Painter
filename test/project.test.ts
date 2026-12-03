@@ -9,6 +9,7 @@ import { JOINT_DEFAULTS } from '../src/core/cut.ts';
 import { decodeCodes, encodeCodes, readProject, writeProject, PROJECT_VERSION, type Project } from '../src/core/project.ts';
 import { HISTORY_LIMIT, matches, newId, parseTags, pushVersion, staleAutosaves, validMeta, type ProjectMeta } from '../src/core/library.ts';
 import type { RGB } from '../src/core/colour.ts';
+import { buildWorking, emptySource } from '../src/core/working.ts';
 
 const PALETTE: RGB[] = [[240, 240, 240], [200, 30, 30], [30, 30, 200], [12, 200, 40]];
 
@@ -146,6 +147,36 @@ test('a project comes back as it was saved: models, paint, palettes, cuts and th
   assert.deepEqual(q.page, p.page);
   assert.deepEqual(q.images.stamp, p.images.stamp);
   assert.deepEqual(q.thumbnail, p.thumbnail);
+});
+
+test('the parts\' names and the textures listed with a model (INTERCHANGE.md §3.1, §4.5) come back, the model as imported\'s too', async () => {
+  const p = await project();
+  const model = p.original.model;
+  const skin = model.materials[0].texture!;
+  const other = { name: 'skin2', path: '', bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 5]) };
+  const normal = model.materials[2].maps!.normal!.texture;
+  model.groupNames = ['Body'];
+  model.textures = [{ texture: skin, role: 'colour' }, { texture: other, role: 'colour' }, { texture: normal, role: 'normal' }];
+  const state = emptySource();
+  const work = buildWorking(model, state);
+  assert.deepEqual(work.model.groupNames, ['Body'], 'the working model keeps them');
+  assert.equal(work.model.textures, model.textures);
+  p.original = { ...p.original, model: work.model, source: { base: model, state, faces: work.faces, vsrc: work.vsrc, stash: new Map() } };
+  p.finished!.model = { ...p.finished!.model, groupNames: ['Body', ''], textures: model.textures };
+  const bytes = join(await writeProject(p));
+  // each picture once: the listed ones a material uses are the material's
+  assert.equal([...(await unzip(bytes)).keys()].filter((k) => k.startsWith('textures/')).length, 4);
+  const q = await readProject(bytes);
+  for (const m of [q.original.model, q.original.source!.base, q.finished!.model]) {
+    assert.deepEqual(m.textures?.map((t) => [t.texture.name, t.role, [...t.texture.bytes!]]), [['skin.png', 'colour', [...skin.bytes!]], ['skin2', 'colour', [...other.bytes]], ['n.png', 'normal', [...normal.bytes!]]]);
+  }
+  assert.deepEqual(q.original.model.groupNames, ['Body']);
+  assert.deepEqual(q.original.source!.base.groupNames, ['Body']);
+  assert.deepEqual(q.finished!.model.groupNames, ['Body', '']);
+  // a model without them has none
+  const plain = await readProject(join(await writeProject(await project())));
+  assert.equal(plain.original.model.groupNames, undefined);
+  assert.equal(plain.original.model.textures, undefined);
 });
 
 test('a project without paint, a watertight model or cuts', async () => {

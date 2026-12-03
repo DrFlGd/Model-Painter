@@ -84,7 +84,7 @@ export class SkinReader {
   }
 
   /** Notes the weights of a primitive about to be added: `place` is how its node places it (Z up), `base` its first vertex. */
-  add(node: number, prim: Json, place: ArrayLike<number>, base: number, count: number): void {
+  add(node: number, prim: Json, place: ArrayLike<number>, base: number, count: number, pick?: ArrayLike<number>): void {
     while (this.rawJoints.length < base * 4) { this.rawJoints.push(-1); this.rawWeights.push(0); }
     const skinIndex = node >= 0 ? this.nodes[node]?.skin : undefined;
     const skin = skinIndex !== undefined ? this.gltf.skins?.[skinIndex] : undefined;
@@ -100,8 +100,10 @@ export class SkinReader {
         this.bound[b] = 1;
       });
       const J = this.accessor(a.JOINTS_0), W = this.accessor(a.WEIGHTS_0);
-      const jw = J.length / Math.max(count, 1), ww = W.length / Math.max(count, 1);
-      for (let v = 0; v < count; v++) for (let k = 0; k < 4; k++) {
+      // (`pick`: the vertices of the list that the primitive uses, `count` of them)
+      const jw = J.length / Math.max(this.gltf.accessors[a.JOINTS_0].count, 1), ww = W.length / Math.max(this.gltf.accessors[a.WEIGHTS_0].count, 1);
+      for (let i = 0; i < count; i++) for (let k = 0; k < 4; k++) {
+        const v = pick ? pick[i] : i;
         const local = k < jw ? J[v * jw + k] : -1, w = k < ww ? W[v * ww + k] : 0;
         const bone = local >= 0 && local < skin.joints.length ? this.boneOf.get(skin.joints[local]) ?? -1 : -1;
         this.rawJoints.push(w > 0 ? bone : -1);
