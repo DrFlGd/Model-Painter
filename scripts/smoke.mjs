@@ -23,7 +23,8 @@
 // saved for the P3C (smoke-mixing.mjs), and the Texture tab's planned colours
 // and one material painted on its own (smoke-texture.mjs). Last, the Remesh tab: colours raised
 // and sunk (an inlay saved by Split by colour), undone, knurling,
-// simplifying, and the walls measured on Print Review. Run with
+// simplifying, and the walls measured on Print Review; Refine mesh by both
+// methods, and Displace with its choices per material (smoke-remesh.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -36,6 +37,7 @@ import { smokeInfra } from './smoke-infra.mjs';
 import { smokePicture } from './smoke-picture.mjs';
 import { smokeMixing } from './smoke-mixing.mjs';
 import { smokeTexture } from './smoke-texture.mjs';
+import { smokeRemesh } from './smoke-remesh.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
@@ -1959,19 +1961,33 @@ await smokeTexture({ page, check, open, out, unzip });
   check(await page.isDisabled('#relief-colours-run') && await page.isDisabled('#relief-texture-run') && !(await page.isDisabled('#relief-simplify-run')) && !(await page.isDisabled('#relief-thickness-run')),
     'on the model as opened, Simplify and Show thickness work; raised colours and texture wait for the edited model');
   const why = await page.textContent('#relief-displace-why');
-  check(await page.isDisabled('#relief-displace-run') && /no normal or height maps/.test(why) && /Dark STL/.test(why), `Displace says beside its button why it is off: ${why}`);
+  check(await page.isDisabled('#relief-displace-run') && /no normal or height maps/.test(why) && /Dark STL/.test(why) && /choose a picture/.test(why), `Displace says beside its button what is missing and how to get it: ${why}`);
   const opened = await relief();
-  await page.check('#relief-d-mesh-only');
-  check(!(await page.isDisabled('#relief-displace-run')) && (await page.textContent('#relief-displace-run')) === 'Preview refined mesh', 'Refine mesh only needs no maps');
+  const vertices = () => page.evaluate(() => window.modelPainter.loaded.model.mesh.positions.length / 3);
+  // Refine mesh is a section of its own and needs no maps: by adaptive subdivision, then by isotropic remeshing below that count
+  check(!(await page.isDisabled('#relief-refine-run')) && (await page.textContent('#relief-refine-run')) === 'Preview refined mesh', 'Refine mesh needs no maps');
   await page.fill('#relief-d-vertices', '10');
-  await page.click('#relief-displace-run');
+  await page.selectOption('#relief-d-method', 'subdivide');
+  await page.click('#relief-refine-run');
   await waitPreview();
   const meshText = await page.textContent('#relief-preview-text');
-  check(/^Mesh evened out \([\d,]+ vertices\): [\d,]+ triangles/.test(meshText), `Mesh evens out the model as opened: ${meshText}`);
+  const meshCount = Number(/^Refined mesh \(adaptive subdivision, ([\d,]+) vertices\): [\d,]+ triangles/.exec(meshText)?.[1].replace(/,/g, ''));
+  check(Math.abs(meshCount - 10000) <= 500, `Refine mesh by adaptive subdivision reaches its count on the model as opened: ${meshText}`);
   await page.click('#relief-apply');
   const meshed = await relief();
-  check(meshed.shown === 'original' && meshed.id !== opened.id && meshed.n > 10000 && meshed.painted === meshed.n && Math.abs(meshed.height - opened.height) < 0.05 && meshed.uvs && meshed.materials === opened.materials && /Mesh evened out/.test(meshed.history),
+  check(meshed.shown === 'original' && meshed.id !== opened.id && meshed.n > 10000 && await vertices() === meshCount && meshed.painted === meshed.n && Math.abs(meshed.height - opened.height) < 0.05 && meshed.uvs && meshed.materials === opened.materials && /Refined mesh \(adaptive subdivision/.test(meshed.history),
     `applied in place of the model as opened, its paint, UVs and materials kept: ${JSON.stringify({ ...opened, history: undefined })} → ${JSON.stringify(meshed)}`);
+  await page.fill('#relief-d-vertices', '4');
+  await page.selectOption('#relief-d-method', 'isotropic');
+  await page.click('#relief-refine-run');
+  await waitPreview();
+  const isoText = await page.textContent('#relief-preview-text');
+  check(/^Refined mesh \(isotropic, 4,000 vertices\): [\d,]+ triangles/.test(isoText), `Refine mesh by isotropic remeshing goes below the model's count: ${isoText}`);
+  await page.click('#relief-apply');
+  const iso = await relief();
+  check(iso.shown === 'original' && await vertices() === 4000 && iso.n < meshed.n && iso.painted === iso.n && Math.abs(iso.height - opened.height) < 0.05 && iso.uvs && /Refined mesh \(isotropic, 4,000 vertices\)/.test(iso.history),
+    `applied: 4,000 vertices, its paint, UVs and size kept: ${JSON.stringify(iso)}`);
+  await page.selectOption('#relief-d-method', 'subdivide');
   await page.fill('#relief-simplify-to', '1');
   await page.click('#relief-simplify-run');
   await waitPreview();
@@ -2012,15 +2028,16 @@ await smokeTexture({ page, check, open, out, unzip });
   check(await page.evaluate(() => window.modelPainter.shown === 'original' && !window.modelPainter.other), `Start from original puts the edited model away: ${await page.textContent('#status')}`);
   // undone on the model as opened, under Model steps on History
   await goTab(page, 'relief');
-  check(await page.isVisible('#relief-history') && await page.isVisible('#ms-relief-original') && (await page.textContent('#relief-restart')) === 'Back to the model as opened' && (await page.locator('#relief-history li').count()) === 2,
+  check(await page.isVisible('#relief-history') && await page.isVisible('#ms-relief-original') && (await page.textContent('#relief-restart')) === 'Back to the model as opened' && (await page.locator('#relief-history li').count()) === 3,
     'the steps on the model as opened are listed under Model steps, with a way back to it');
   await page.click('#relief-undo');
-  check((await relief()).n === meshed.n, 'Undo puts the evened-out model back');
+  check((await relief()).n === iso.n, 'Undo puts the remeshed model back');
+  await page.click('#relief-undo');
+  check((await relief()).n === meshed.n && (await page.locator('#relief-history li').count()) === 1, 'and again the refined one');
   await page.click('#relief-restart');
   const back = await relief();
   check(back.n === opened.n && back.shown === 'original' && (await page.locator('#relief-history li').count()) === 0, `Back to the model as opened: ${JSON.stringify(back)}`);
   await goRight(page, 'export');
-  await page.uncheck('#relief-d-mesh-only');
   await goTab(page, 'finish');
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
@@ -2122,6 +2139,8 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   const reopened = await relief();
   check(reopened.n === displaced.n && Math.abs(reopened.height - displaced.height) < 1e-3 && reopened.uvs, `a project keeps the displaced model: ${JSON.stringify(reopened)}`);
+  // Refine mesh and Displace on a plate of two materials as Dark STL exports one (smoke-remesh.mjs)
+  await smokeRemesh({ page, check, open, out, png });
   // no lithophane maker in the app any more (core/lithophane.ts and its worker job stay, with their unit test)
   check(!(await page.$('#relief-litho-run')) && !(await page.$('#litho-more')), 'no lithophane maker on any tab');
 }

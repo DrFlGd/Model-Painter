@@ -1,0 +1,16 @@
+/* ---------- Remesh: Refine mesh and Displace (relief-tab.ts) ---------- */
+.relief-hint { margin: 3px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+.relief-mats { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.relief-mats:empty { display: none; }
+.relief-mat { padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; gap: 5px; }
+.relief-mat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.relief-mat-head b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.relief-mat-head .val input[type='number'] { width: 60px; flex-basis: 60px; }
+.relief-map { display: grid; grid-template-columns: 88px 28px minmax(0, 1fr); gap: 6px; align-items: center; font-size: 12px; }
+.relief-map > span:first-child { color: var(--muted); }
+.relief-map select { min-height: 28px; margin: 0; padding: 2px 6px; font-size: 12.5px; min-width: 0; width: 100%; }
+.relief-thumb { width: 28px; height: 28px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel-2); overflow: hidden; display: grid; place-items: center; font-size: 9px; color: var(--faint); }
+.relief-thumb img { width: 100%; height: 100%; display: block; object-fit: cover; }
+#relief-displace-more .field + .relief-hint, #relief-displace-more .relief-hint { margin-bottom: 2px; }
+/* brought into sight below the panel's sticky tab strip */
+#relief-preview { scroll-margin-top: 92px; }

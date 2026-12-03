@@ -3,9 +3,11 @@
 // sunk colours, with each stamp's own layer and border heights over them and
 // inlays for sunk pockets; Bump mesh, a pattern (from patterns.ts or a
 // picture) over the model or a colour, material or part of it. On the model
-// shown, as opened or edited: Refine mesh and Displace by the model's own
-// normal, height and detail normal maps (Dark STL's), or Refine mesh alone;
-// simplifying (QEM, keeping paint borders, UV seams and sharp edges); and,
+// shown, as opened or edited: Refine mesh (Dark STL's Mesh: adaptive
+// subdivision or isotropic remeshing to a vertex count); Displace by each
+// material's normal, height and detail normal maps (Dark STL's): its own, or
+// others chosen per material from the model's listed textures or a file, or
+// none, each material with a strength of its own; simplifying (QEM, keeping paint borders, UV seams and sharp edges); and,
 // on Print Review, the wall thickness shown. Each result is shown first as a
 // preview, then applied in place of the model shown (one step that Undo last,
 // under Model steps on History, takes back). The settings stay in the tab's
@@ -14,9 +16,10 @@
 
 import * as THREE from 'three';
 import type { Stage } from './stage.ts';
-import type { TextureJobs, MapBytes } from './texture-jobs.ts';
+import type { TextureJobs, MapBytes, MapOverride } from './texture-jobs.ts';
 import { h, hex } from './prepare-image.ts';
-import type { ImportedModel } from '../core/model.ts';
+import type { ImportedModel, ListedTexture } from '../core/model.ts';
+import type { DisplaceSettings } from '../core/relief/displace.ts';
 import type { FinishSource, FinishedModel } from '../core/finish-map.ts';
 import type { RGB } from '../core/colour.ts';
 import type { StampStack } from '../core/stamps.ts';
@@ -27,6 +30,7 @@ import type { Grid } from '../core/relief/maps.ts';
 import { reliefClasses, type ColourHeight } from '../core/relief/relief-classes.ts';
 import { PATTERNS, patternGrid, pictureGrid, type PatternId } from '../core/relief/patterns.ts';
 import type { Projection } from '../core/relief/texture-relief.ts';
+import './relief.css';
 
 export interface ReliefHost {
   stage: Stage;
@@ -46,19 +50,71 @@ export interface ReliefHost {
   undo(): boolean;
   /** back to the model shown as it was before any relief */
   restart(): boolean;
+  /**
+   * lists a picture chosen from a file with the model shown (and the other
+   * one, edited or original), so a project keeps it as it keeps the model's
+   * own listed textures; returns the name it is listed by (one of its own)
+   */
+  addTexture(t: ListedTexture): string;
   /** hides the model while a preview is shown in its place */
   hideModel(hidden: boolean): void;
   status(text: string): void;
   progress(text: string | null, fraction?: number, cancel?: () => void): void;
 }
 
-/** What the tab keeps in a project beside its inputs. */
-export interface ReliefState { colours: (ColourHeight | null)[] }
+type MapKind = MapBytes['kind'];
+const KINDS: readonly MapKind[] = ['normal', 'height', 'detailNormal'];
+const KIND_NAME: Record<MapKind, string> = { normal: 'Normal', height: 'Height', detailNormal: 'Detail normal' };
+type Method = DisplaceSettings['method'];
+const METHOD_NAME: Record<Method, string> = { subdivide: 'adaptive subdivision', isotropic: 'isotropic' };
+
+/**
+ * A material's choices for Displace: its strength on top of the overall one
+ * (1 when not given), and per kind of map one of the model's listed textures
+ * by name in place of its own, or null for none (its own when not given).
+ */
+export interface MaterialChoice { strength?: number; maps?: Partial<Record<MapKind, string | null>> }
+
+/** What the tab keeps in a project beside its inputs: the colours' heights and the materials' choices for Displace. */
+export interface ReliefState { colours: (ColourHeight | null)[]; materials?: (MaterialChoice | null)[] }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string, lo: number, hi: number, d: number) => { const v = Number($<HTMLInputElement>(id).value); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
 const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 const plural = (n: number, w: string) => `${n.toLocaleString('en')} ${n === 1 ? w : w === 'vertex' ? 'vertices' : `${w}s`}`;
+const refinedName = (method: Method, n: number) => `Refined mesh (${METHOD_NAME[method]}, ${plural(n, 'vertex')})`;
+
+/** Small pictures of maps for the materials' rows, made once per picture (a file the browser can't show, DDS or TGA, has none unless read for it). */
+const thumbs = new WeakMap<Uint8Array, Promise<string | null>>();
+function thumbOf(bytes: Uint8Array): Promise<string | null> {
+  let p = thumbs.get(bytes);
+  if (!p) {
+    p = (async () => {
+      try {
+        const bmp = await createImageBitmap(new Blob([bytes.slice().buffer]));
+        const c = document.createElement('canvas');
+        c.width = c.height = 56;
+        c.getContext('2d')!.drawImage(bmp, 0, 0, 56, 56);
+        bmp.close();
+        return c.toDataURL();
+      } catch { return null; }
+    })();
+    thumbs.set(bytes, p);
+  }
+  return p;
+}
+/** A small picture made from a picture read already. */
+function thumbFrom(bytes: Uint8Array, pic: Picture): void {
+  const full = document.createElement('canvas');
+  full.width = pic.width; full.height = pic.height;
+  const data = new Uint8ClampedArray(pic.data.length); data.set(pic.data);
+  for (let k = 3; k < data.length; k += 4) data[k] = 255;
+  full.getContext('2d')!.putImageData(new ImageData(data, pic.width, pic.height), 0, 0);
+  const c = document.createElement('canvas');
+  c.width = c.height = 56;
+  c.getContext('2d')!.drawImage(full, 0, 0, 56, 56);
+  thumbs.set(bytes, Promise.resolve(c.toDataURL()));
+}
 
 /** A mesh drawn on its own in the stage (a preview, or the thickness over the model). */
 class Drawn {
@@ -109,6 +165,10 @@ function shrunkGrid(pic: Picture, most = 512): Grid {
 
 export class ReliefTab {
   private colours: (ColourHeight | null)[] = [];
+  /** per material: its choices for Displace */
+  private choices: (MaterialChoice | null)[] = [];
+  /** the material and kind of map a picture from a file is being chosen for */
+  private fileFor: { material: number; kind: MapKind } | null = null;
   private preview: Drawn;
   private thick: Drawn;
   private pending: { model: FinishedModel; what: string; inlays?: InlayPart[] } | null = null;
@@ -126,10 +186,12 @@ export class ReliefTab {
     pat.addEventListener('change', () => this.render());
     $('relief-pattern-file').addEventListener('change', (e) => void this.readPattern((e.target as HTMLInputElement).files?.[0] ?? null));
     $('relief-area').addEventListener('change', () => this.render());
-    $('relief-d-mesh-only').addEventListener('change', () => this.render());
+    for (const id of ['relief-d-vertices', 'relief-d-method', 'relief-d-source']) $(id).addEventListener('change', () => this.render());
+    $('relief-d-map-file').addEventListener('change', (e) => { const input = e.target as HTMLInputElement; void this.readMapFile(input.files?.[0] ?? null); input.value = ''; });
     $('relief-go-finish').onclick = () => (host.hasWatertight() ? host.showWatertight() : host.goFinish());
     $('relief-colours-run').onclick = () => void this.makeColours();
     $('relief-texture-run').onclick = () => void this.makeTexture();
+    $('relief-refine-run').onclick = () => void this.makeRefine();
     $('relief-displace-run').onclick = () => void this.makeDisplace();
     $('relief-simplify-run').onclick = () => void this.makeSimplify();
     $('relief-thickness-run').onclick = () => void this.showThickness();
@@ -153,13 +215,34 @@ export class ReliefTab {
   /** The inlays a project kept for the model `id`. */
   setInlays(id: number, inlays: InlayPart[]): void { if (inlays.length) this.inlaysOf.set(id, inlays); else this.inlaysOf.delete(id); }
 
-  getState(): ReliefState { return { colours: this.colours.map((c) => (c ? { ...c } : null)) }; }
+  getState(): ReliefState {
+    return {
+      colours: this.colours.map((c) => (c ? { ...c } : null)),
+      materials: this.choices.map((c) => (c ? { ...c, ...(c.maps ? { maps: { ...c.maps } } : {}) } : null)),
+    };
+  }
+  /** A project's state put back (after its inputs). */
   setState(s: Partial<ReliefState> | null | undefined): void {
     this.colours = Array.isArray(s?.colours) ? s!.colours.map((c) => (c && Number.isFinite(c.height) ? { height: c.height, ...(c.inlay ? { inlay: true } : {}) } : null)) : [];
+    this.choices = Array.isArray(s?.materials) ? s!.materials.map((c) => {
+      if (!c || typeof c !== 'object') return null;
+      const out: MaterialChoice = {};
+      if (typeof c.strength === 'number' && Number.isFinite(c.strength)) out.strength = Math.max(0, Math.min(20, c.strength));
+      if (c.maps && typeof c.maps === 'object') {
+        out.maps = {};
+        for (const k of KINDS) if (k in c.maps && (typeof c.maps[k] === 'string' || c.maps[k] === null)) out.maps[k] = c.maps[k];
+      }
+      return out;
+    }) : [];
+    // Before Refine mesh was a section of its own, "Refine mesh only" (relief-d-mesh-only, kept so
+    // a project keeps its inputs) made Displace refine the mesh alone; a project saved with it
+    // ticked keeps doing that, as Displace's heights from Nothing (Dark STL's own name for it)
+    const legacy = $<HTMLInputElement>('relief-d-mesh-only');
+    if (legacy.checked) { legacy.checked = false; $<HTMLSelectElement>('relief-d-source').value = 'none'; }
     this.render();
   }
-  /** A new model is open: what was made for the old one goes. */
-  reset(): void { this.discard(); this.thick.clear(); this.inlaysOf.clear(); this.render(); }
+  /** A new model is open: what was made for the old one, and the choices for its materials, go. */
+  reset(): void { this.discard(); this.thick.clear(); this.inlaysOf.clear(); this.choices = []; this.render(); }
 
   /** The watertight model shown, which raised colours and texture relief need. */
   private watertight() { const t = this.host.target(); return t?.watertight ? t : null; }
@@ -189,8 +272,8 @@ export class ReliefTab {
       : 'Colour-based texture and Bump mesh are made on the edited model: Make watertight on Repair makes it.';
     $('relief-go-finish').textContent = this.host.hasWatertight() ? 'Show the edited model' : 'To Repair';
     for (const id of ['relief-colours-run', 'relief-texture-run']) $<HTMLButtonElement>(id).disabled = !w;
-    // Refine mesh and Displace, and Simplify, work on the model shown, as opened or edited
-    for (const id of ['relief-displace-run', 'relief-simplify-run']) $<HTMLButtonElement>(id).disabled = !t;
+    // Refine mesh, Displace and Simplify work on the model shown, as opened or edited
+    for (const id of ['relief-refine-run', 'relief-simplify-run']) $<HTMLButtonElement>(id).disabled = !t;
     // the colours' heights
     while (this.colours.length < palette.length) this.colours.push(null);
     const rows = palette.map((c, i) => {
@@ -223,17 +306,8 @@ export class ReliefTab {
       if (opts.some(([v]) => v === prev)) which.value = prev;
     }
     $('relief-pattern-file-row').classList.toggle('hidden', $<HTMLSelectElement>('relief-pattern').value !== 'picture');
-    // the maps Displace reads; Mesh only needs none
-    const mapped = this.mapped();
-    const meshOnly = $<HTMLInputElement>('relief-d-mesh-only').checked;
-    $('relief-maps').textContent = mapped.length
-      ? mapped.map(({ m }) => `${m.name}: ${[m.maps!.height && 'height', m.maps!.normal && 'normal', m.maps!.detailNormal && 'detail normal'].filter(Boolean).join(', ')} map`).join('; ') + '.'
-      : '';
-    $<HTMLButtonElement>('relief-displace-run').disabled = !t || (!mapped.length && !meshOnly);
-    $('relief-displace-run').textContent = meshOnly ? 'Preview refined mesh' : 'Preview displace';
-    $('relief-displace-why').textContent = !t ? 'Open a model first.'
-      : !mapped.length && !meshOnly ? 'This model has no normal or height maps. Open a GLB exported by Dark STL to use Displace, or tick Refine mesh only to even out its mesh.'
-        : w ? '' : 'On the model as opened (no Make watertight needed).';
+    this.renderRefine(t?.model ?? null);
+    this.renderDisplace(t?.model ?? null, !!w);
     $('relief-preview').classList.toggle('hidden', !this.pending);
   }
 
@@ -276,8 +350,11 @@ export class ReliefTab {
     this.host.hideModel(true);
     this.pending = { model, what, inlays };
     const n = model.mesh.triangles.length / 3;
-    $('relief-preview-text').textContent = `${what}: ${plural(n, 'triangle')}${inlays?.length ? `, ${plural(inlays.length, 'inlay')}` : ''}. ${notes.join(' ')}`;
+    $('relief-preview-text').textContent = `${what}: ${plural(n, 'triangle')}${inlays?.length ? `, ${plural(inlays.length, 'inlay')}` : ''}.`;
+    $('relief-notes').replaceChildren(...notes.map((x) => h('li', null, x)));
     this.render();
+    // the preview heads the tab: brought into sight from a section further down
+    $('relief-preview').scrollIntoView?.({ block: 'start' });
   }
 
   private apply(): void {
@@ -361,33 +438,224 @@ export class ReliefTab {
     if (out) this.showPending(out.model, `Bump mesh: ${name.toLowerCase()}, ${settings.scale} mm, ${settings.depth} mm deep`, out.notes);
   }
 
-  /** The materials of the model shown with maps for Displace. */
-  private mapped() {
-    return (this.host.target()?.model.materials ?? []).map((m, i) => ({ m, i })).filter(({ m }) => m.maps);
+  // ---------- Refine mesh and Displace ----------
+
+  /** Refine mesh's settings: the vertex count, the method and smooth. */
+  private refineSettings(): { targetVertices: number; method: Method; smooth: number } {
+    return {
+      targetVertices: Math.round(num('relief-d-vertices', 1, 3000, 300) * 1000),
+      method: $<HTMLSelectElement>('relief-d-method').value === 'isotropic' ? 'isotropic' : 'subdivide',
+      smooth: num('relief-d-smooth', 0, 1, 0.5),
+    };
+  }
+
+  /**
+   * How Displace gets a fine enough mesh: refined first with Refine mesh's
+   * settings, unless the model has about that many vertices already (it was
+   * refined to it, say): then it is displaced as it is.
+   */
+  private refinePlan(model: ImportedModel): { keep: boolean; vertices: number; settings: { targetVertices: number; method: Method; smooth: number } } {
+    const vertices = model.mesh.positions.length / 3, r = this.refineSettings();
+    const keep = Math.abs(vertices - r.targetVertices) <= 0.1 * r.targetVertices;
+    return { keep, vertices, settings: keep ? { targetVertices: vertices, method: 'subdivide', smooth: r.smooth } : r };
+  }
+
+  private renderRefine(model: ImportedModel | null): void {
+    const r = this.refineSettings();
+    const n = model ? model.mesh.positions.length / 3 : 0;
+    $('relief-refine-why').textContent = !model ? 'Open a model first.'
+      : r.method === 'subdivide' && r.targetVertices <= n ? `Adaptive subdivision only adds vertices: to go below the model's ${n.toLocaleString('en')}, choose isotropic remeshing.`
+        : `It has ${plural(n, 'vertex')} now.`;
+  }
+
+  /** The textures the model shown lists (docs/INTERCHANGE.md §4.5, and pictures chosen here), those that were found. */
+  private listed(model: ImportedModel): ListedTexture[] { return (model.textures ?? []).filter((t) => t.texture.bytes); }
+
+  /** The map of `kind` material `i` is displaced by: its own, one chosen in its place, or none. */
+  private mapOf(model: ImportedModel, i: number, kind: MapKind): { name: string; bytes: Uint8Array; listed?: ListedTexture } | null {
+    const c = this.choices[i]?.maps;
+    if (c && kind in c) {
+      const v = c[kind];
+      if (v === null) return null;
+      const t = this.listed(model).find((x) => x.texture.name === v);
+      if (t) return { name: t.texture.name, bytes: t.texture.bytes!, listed: t };
+      // a texture the model doesn't list (any more): its own
+    }
+    const own = model.materials[i]?.maps?.[kind];
+    return own?.texture.bytes ? { name: own.texture.name, bytes: own.texture.bytes } : null;
+  }
+
+  /** Whether material `i` has a normal or height map to displace by now. */
+  private hasMap(model: ImportedModel, i: number): boolean { return !!(this.mapOf(model, i, 'normal') || this.mapOf(model, i, 'height')); }
+
+  private setChoice(i: number, change: (c: MaterialChoice) => void): void {
+    while (this.choices.length <= i) this.choices.push(null);
+    const c: MaterialChoice = { ...(this.choices[i] ?? {}) };
+    c.maps = { ...(c.maps ?? {}) };
+    change(c);
+    if (!Object.keys(c.maps).length) delete c.maps;
+    this.choices[i] = c;
+    this.render();
+  }
+
+  /** Material `i`'s map of `kind`: a listed texture by name, null for none, undefined for its own. */
+  private setMap(i: number, kind: MapKind, v: string | null | undefined): void {
+    this.setChoice(i, (c) => { if (v === undefined) delete c.maps![kind]; else c.maps![kind] = v; });
+  }
+
+  private async readMapFile(f: File | null): Promise<void> {
+    const to = this.fileFor;
+    this.fileFor = null;
+    const t = this.host.target();
+    if (!f || !to || !t) return;
+    if (this.host.jobs.busy) { this.host.status('Wait for the work going on to finish (or stop it).'); return; }
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    try {
+      const pic = await this.host.jobs.decode(f.name, bytes);
+      // listed with the model, so a project keeps it; `path` says it came from a file, not from the model's own
+      const name = this.host.addTexture({ texture: { name: f.name, path: f.name, bytes }, role: to.kind });
+      thumbFrom(bytes, pic);
+      this.setMap(to.material, to.kind, name);
+      this.host.status(`${name} is the ${KIND_NAME[to.kind].toLowerCase()} map of ${t.model.materials[to.material]?.name ?? 'the material'} now.`);
+    } catch (e) { this.host.status(`${f.name} couldn't be read: ${(e as Error).message}`); }
+  }
+
+  /** A material's row of a kind of map: what is used (its name and a small picture), and a choice of another. */
+  private mapRow(model: ImportedModel, listed: ListedTexture[], i: number, kind: MapKind): HTMLElement {
+    const m = model.materials[i];
+    const own = m.maps?.[kind]?.texture.bytes ? m.maps[kind]!.texture : null;
+    const used = this.mapOf(model, i, kind);
+    const value = used?.listed ? `t:${used.listed.texture.name}` : used ? 'own' : 'none';
+    // the listed textures of this kind first, then the others (not the material's own picture again)
+    const offer = listed.filter((x) => x.texture.bytes !== own?.bytes);
+    const option = (x: ListedTexture) => h('option', { value: `t:${x.texture.name}` }, x.texture.name);
+    const match = offer.filter((x) => x.role === kind), others = offer.filter((x) => x.role !== kind);
+    const select = h('select', { id: `relief-d-map-${i}-${kind}`, 'data-material': String(i), 'data-kind': kind, 'aria-label': `${KIND_NAME[kind]} map of ${m.name}`, title: `The ${KIND_NAME[kind].toLowerCase()} map ${m.name} is displaced by: its own, another of the model's pictures, one from a file, or none` },
+      own ? h('option', { value: 'own' }, `${own.name} (its own)`) : null,
+      h('option', { value: 'none' }, 'None'),
+      ...match.map(option),
+      others.length ? h('optgroup', { label: 'Other pictures' }, ...others.map(option)) : null,
+      h('option', { value: 'file' }, 'From a file…'));
+    select.value = value;
+    select.addEventListener('change', () => {
+      const v = select.value;
+      if (v === 'file') { select.value = value; this.fileFor = { material: i, kind }; $<HTMLInputElement>('relief-d-map-file').click(); return; }
+      this.setMap(i, kind, v === 'own' ? undefined : v === 'none' ? (own ? null : undefined) : v.slice(2));
+    });
+    const thumb = h('span', { class: 'relief-thumb', 'aria-hidden': 'true' }, used ? '' : '–');
+    if (used) void thumbOf(used.bytes).then((url) => { if (url) thumb.replaceChildren(h('img', { src: url, alt: '' })); else thumb.textContent = used.name.split('.').pop()?.slice(0, 4) ?? ''; });
+    return h('div', { class: 'relief-map' }, h('span', null, KIND_NAME[kind]), thumb, select);
+  }
+
+  /** Displace's rows, one per material, its maps and strength. */
+  private renderMaterials(model: ImportedModel | null): void {
+    const box = $('relief-d-materials');
+    if (!model) { box.replaceChildren(); return; }
+    const listed = this.listed(model);
+    box.replaceChildren(...model.materials.map((m, i) => {
+      const strength = h('input', { type: 'number', id: `relief-d-mat-strength-${i}`, min: '0', max: '20', step: '0.25', value: String(this.choices[i]?.strength ?? 1), 'aria-label': `Strength for ${m.name}`, title: `${m.name}'s strength, on top of the overall strength: 1 as it is, 0 leaves it flat` });
+      strength.addEventListener('change', () => {
+        const v = Number(strength.value);
+        this.setChoice(i, (c) => { if (Number.isFinite(v) && v !== 1) c.strength = Math.max(0, Math.min(20, v)); else delete c.strength; });
+      });
+      return h('div', { class: 'relief-mat', 'data-material': String(i) },
+        h('div', { class: 'relief-mat-head' }, h('b', { title: m.name }, m.name), h('span', { class: 'val' }, h('span', { class: 'unit' }, 'Strength'), strength, h('span', { class: 'unit' }, '×'))),
+        ...KINDS.map((kind) => this.mapRow(model, listed, i, kind)));
+    }));
+  }
+
+  private renderDisplace(model: ImportedModel | null, watertight: boolean): void {
+    this.renderMaterials(model);
+    const source = $<HTMLSelectElement>('relief-d-source').value;
+    const none = source === 'none' || $<HTMLInputElement>('relief-d-mesh-only').checked;
+    const mapped = model ? model.materials.map((m, i) => ({ m, i })).filter(({ i }) => this.hasMap(model, i)) : [];
+    const kinds = (i: number) => KINDS.filter((k) => this.mapOf(model!, i, k)).map((k) => KIND_NAME[k].toLowerCase());
+    $('relief-maps').textContent = mapped.length ? mapped.map(({ m, i }) => `${m.name}: ${kinds(i).join(', ')} map`).join('; ') + '.' : '';
+    const ownMaps = !!model?.materials.some((m) => m.maps?.normal?.texture.bytes || m.maps?.height?.texture.bytes);
+    const noUvs = !!model && !model.uvs;
+    $<HTMLButtonElement>('relief-displace-run').disabled = !model || (!none && (!mapped.length || noUvs));
+    $('relief-displace-why').textContent = !model ? 'Open a model first.'
+      : none ? 'Heights from Nothing: Displace only refines the mesh, as Refine mesh does.'
+        : noUvs ? 'This model has no UVs, so no map can be laid on it. Refine mesh still works.'
+          : !mapped.length ? (ownMaps ? 'No material has a normal or height map now: choose one above, or its own.'
+            : 'This model has no normal or height maps. Open a GLB exported from Dark STL (Export for Model Workshop), or choose a picture as a material\'s normal or height map above.')
+            : watertight ? '' : 'On the model as opened (no Make watertight needed).';
+    // whether it is refined first
+    let first = '';
+    if (model) {
+      const p = this.refinePlan(model), r = this.refineSettings();
+      first = p.keep ? `It has ${plural(p.vertices, 'vertex')}, about Refine mesh's count: it is ${none ? 'kept' : 'displaced'} as it is.`
+        : r.method === 'subdivide' && r.targetVertices <= p.vertices ? `It has ${plural(p.vertices, 'vertex')}, more than Refine mesh's count: adaptive subdivision keeps its mesh as it is${none ? '' : ', then it is displaced'}.`
+          : `It is refined first with Refine mesh's settings (${plural(r.targetVertices, 'vertex')}, ${r.method === 'isotropic' ? 'isotropic remeshing' : 'adaptive subdivision'})${none ? '' : ', then displaced'}.`;
+    }
+    $('relief-displace-refine').textContent = first;
+  }
+
+  private async makeRefine(): Promise<void> {
+    const src = this.source();
+    if (!src) return;
+    const r = this.refineSettings();
+    const out = await this.run(`Refine mesh (${r.method === 'isotropic' ? 'isotropic remeshing' : 'adaptive subdivision'})`, (p) => this.host.jobs.displace(src, [], { ...r, source: 'none' }, p));
+    if (out) this.showPending(out.model, refinedName(r.method, out.vertices), out.notes);
+  }
+
+  /** The maps the job reads (each material's own) and those chosen in their place or taken away (its `overrides`). */
+  private jobMaps(model: ImportedModel): { maps: MapBytes[]; overrides: MapOverride[] } {
+    const maps: MapBytes[] = [], overrides: MapOverride[] = [];
+    model.materials.forEach((m, material) => {
+      for (const kind of KINDS) {
+        const r = m.maps?.[kind];
+        const ownBytes = r?.texture.bytes;
+        if (r && ownBytes) {
+          const { texture, ...rest } = r;
+          maps.push({ material, kind, name: texture.name, bytes: ownBytes.slice(), ...rest });
+        }
+        const c = this.choices[material]?.maps;
+        if (!c || !(kind in c)) continue;
+        const used = this.mapOf(model, material, kind);
+        if (!used) { overrides.push({ material, kind, map: null }); continue; }
+        if (!used.listed) continue;
+        // laid on as the material's own map of that kind is (its repeat, offset, depth...), if it has one
+        const own = (r ?? {}) as Partial<Omit<MapBytes, 'material' | 'kind' | 'name' | 'bytes'>>;
+        const place = { repeat: own.repeat, offset: own.offset, scale: own.scale, midLevel: own.midLevel, depth: own.depth, strength: own.strength };
+        for (const k of Object.keys(place) as (keyof typeof place)[]) if (place[k] === undefined) delete place[k];
+        // a normal map the model's file lists as one is in the interchange's convention (OpenGL, docs/INTERCHANGE.md §4.5); a picture from a file may be either
+        const stated = kind !== 'height' && !used.listed.texture.path && (used.listed.role === 'normal' || used.listed.role === 'detailNormal');
+        overrides.push({ material, kind, map: { ...place, name: used.name, bytes: used.bytes.slice(), ...(stated ? { green: 'opengl' as const } : {}) } });
+      }
+    });
+    return { maps, overrides };
   }
 
   private async makeDisplace(): Promise<void> {
     const w = this.host.target(), src = this.source();
     if (!w || !src) return;
-    const meshOnly = $<HTMLInputElement>('relief-d-mesh-only').checked;
-    const maps: MapBytes[] = [];
-    if (!meshOnly) w.model.materials.forEach((m, material) => {
-      for (const kind of ['normal', 'height', 'detailNormal'] as const) {
-        const r = m.maps?.[kind];
-        if (!r?.texture.bytes) continue;
-        const { texture, ...rest } = r;
-        maps.push({ material, kind, name: texture.name, bytes: texture.bytes!.slice(), ...rest });
-      }
-    });
-    const settings = {
-      targetVertices: Math.round(num('relief-d-vertices', 10, 3000, 300) * 1000), smooth: num('relief-d-smooth', 0, 1, 0.5),
-      source: $<HTMLSelectElement>('relief-d-source').value as 'auto' | 'normal' | 'height', strength: meshOnly ? 0 : num('relief-d-strength', 0, 10, 1),
-      depth: num('relief-d-depth', 0.01, 20, 0.5), detail: $<HTMLInputElement>('relief-d-detail').checked, thinParts: $<HTMLInputElement>('relief-d-thin').checked,
+    const sourceOf = $<HTMLSelectElement>('relief-d-source').value as DisplaceSettings['source'];
+    const none = sourceOf === 'none' || $<HTMLInputElement>('relief-d-mesh-only').checked;
+    const { maps, overrides } = none ? { maps: [], overrides: [] } : this.jobMaps(w.model);
+    const plan = this.refinePlan(w.model);
+    const materialStrength: Record<number, number> = {};
+    this.choices.forEach((c, i) => { if (c?.strength !== undefined && c.strength !== 1) materialStrength[i] = c.strength; });
+    const green = $<HTMLSelectElement>('relief-d-green').value;
+    const settings: Partial<DisplaceSettings> = {
+      ...plan.settings,
+      source: none ? 'none' : sourceOf, strength: num('relief-d-strength', 0, 10, 1), materialStrength,
+      green: green === 'opengl' || green === 'directx' ? green : 'auto',
+      depth: num('relief-d-depth', 0.01, 20, 0.5),
+      detail: $<HTMLInputElement>('relief-d-detail').checked, detailStrength: num('relief-d-detail-strength', 0, 20, 1),
+      detailFraction: num('relief-d-detail-fraction', 0, 0.5, 1 / 16), edgeKeeping: num('relief-d-edge-keeping', 0, 1, 0),
+      prefilter: $<HTMLInputElement>('relief-d-prefilter').checked,
+      thinParts: $<HTMLInputElement>('relief-d-thin').checked, thinRoom: num('relief-d-thin-room', 5, 100, 80) / 100,
+      maxDisplacement: num('relief-d-max', 0, 100, 0),
       simplifyTo: Math.round(num('relief-d-simplify', 0, 5000, 0) * 1000),
     };
-    const evenOnly = !maps.length || settings.strength === 0;
-    const out = await this.run(evenOnly ? 'Refine mesh' : 'Refine mesh and Displace', (p) => this.host.jobs.displace(src, maps, settings, p));
-    if (out) this.showPending(out.model, evenOnly ? `Mesh evened out (${plural(out.vertices, 'vertex')})` : `Displaced by its maps (${plural(out.vertices, 'vertex')}, up to ${out.most.toFixed(2)} mm)`, out.notes);
+    const out = await this.run(none ? 'Refine mesh' : plan.keep ? 'Displace' : 'Refine mesh and Displace', (p) => this.host.jobs.displace(src, maps, settings, p, overrides));
+    if (!out) return;
+    // displaced as it is: no word of the mesh kept as it is
+    const notes = plan.keep ? out.notes.filter((x) => !/so its mesh is kept as it is/.test(x)) : out.notes;
+    const what = out.most > 0 ? `Displaced by its maps (${plural(out.vertices, 'vertex')}, up to ${out.most.toFixed(2)} mm)`
+      : plan.keep ? `Displaced by its maps (${plural(out.vertices, 'vertex')}, nothing moved)` : refinedName(plan.settings.method, out.vertices);
+    this.showPending(out.model, what, notes);
   }
 
   private async makeSimplify(): Promise<void> {
