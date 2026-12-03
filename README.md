@@ -26,7 +26,7 @@ The header has five steps in the order you work: **Open** (Model), **Shape**
 (Pose, only for a model with a skeleton; Clean; Watertight, once called
 Finish), **Colour** (From textures; Paint), **Detail** (Relief, optional) and
 **Print** (Checks and plan; Cut). A step with more than one part shows them
-at the top of the settings. The rarer settings sit under **More…** folds.
+at the top of the settings. The rarer settings sit under **More…** folds. **Quick clean** (Shape → Clean) does the usual clean-up in one click; lithophanes are made from the Open step and the printer is set on the Print step.
 The bar under the view shows the model **Textured**, **Untextured** (plain
 grey), in its **Vertex colours**, or **Painted**, on every step. The parts
 are described below in their old order.

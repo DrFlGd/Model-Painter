@@ -114,7 +114,8 @@ export function installPrintSmarts(host: SmartsHost) {
     },
   });
   $('turn-reset').closest('.row')!.after(orient.element);
-  $('tab-model').append(orient.printerElement);
+  // the printer leads the Print step (its bed and nozzle matter for the checks, cuts and plates)
+  $('tab-print').append(orient.printerElement);
 
   // ---------- plates and the slicer ----------
   const plate = () => openPlate({
@@ -194,6 +195,7 @@ export function installPrintSmarts(host: SmartsHost) {
       host.setTab('finish');
       const box = $<HTMLInputElement>('finish-hollow');
       if (!box.checked) { box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); }
+      $<HTMLDetailsElement>('finish-more').open = true;
       $('finish-hollow-rows').scrollIntoView({ block: 'nearest' });
       host.status('Set the walls and drain holes, then Make watertight: the inside comes out hollow.');
     },
@@ -239,7 +241,7 @@ export function installPrintSmarts(host: SmartsHost) {
     moved(): void { orient.moved(); print.changed(); },
     /** a tab is shown */
     setTab(name: string): void {
-      orient.setActive(name === 'model');
+      orient.setActive(name === 'model' || name === 'print'); // the bed shows where the model is turned and where the printer is set
       if (name === 'print') print.refresh(); else print.clear();
     },
     openPlate: plate,

@@ -129,6 +129,8 @@ export class ReliefTab {
     $('relief-litho-file').addEventListener('change', async (e) => {
       const f = (e.target as HTMLInputElement).files?.[0];
       this.lithoPicture = f ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null;
+      // the lithophane sits in the Open step, where this tab isn't active
+      $<HTMLButtonElement>('relief-litho-run').disabled = !this.lithoPicture;
       this.render();
     });
     $('relief-go-finish').onclick = () => (host.hasWatertight() ? host.showWatertight() : host.goFinish());

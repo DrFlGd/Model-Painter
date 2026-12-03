@@ -77,13 +77,17 @@ export class OrientTools {
         h('button', { type: 'button', id: 'turn-any-x', onclick: by('x') }, 'X'),
         h('button', { type: 'button', id: 'turn-any-y', onclick: by('y') }, 'Y'),
         h('button', { type: 'button', id: 'turn-any-z', onclick: by('z') }, 'Z')),
-      h('div', { class: 'row' }, free, auto),
+      h('div', { class: 'row' }, free),
       h('span', { class: 'field-label' }, 'Mirror'),
       h('div', { class: 'row' },
         mirrorBtn('x', 'Left–right', 'Mirror across X: left becomes right'),
         mirrorBtn('y', 'Front–back', 'Mirror across Y: front becomes back'),
-        mirrorBtn('z', 'Up–down', 'Mirror across Z: the top becomes the bottom')),
-      this.info);
+        mirrorBtn('z', 'Up–down', 'Mirror across Z: the top becomes the bottom')));
+    // least support stays in sight; turning by any angle, in the view, and mirroring fold away
+    this.element = h('div', { class: 'orient-wrap' },
+      h('div', { class: 'row' }, auto),
+      this.info,
+      h('details', { class: 'more', id: 'orient-more' }, h('summary', null, 'More: any angle, turn in the view, mirror'), this.element));
 
     // ---------- the printer ----------
     const p = printer();
@@ -102,7 +106,7 @@ export class OrientTools {
     select.onchange = () => setPrinter({ bed: select.value });
     this.fit = h('p', { class: 'small', id: 'bed-fit' });
     this.printerElement = h('div', { class: 'step', id: 'printer-step' },
-      h('h2', null, h('span', { class: 'n' }, '3'), 'Printer'),
+      h('h2', null, 'Printer'),
       h('div', { class: 'field' }, h('span', null, 'Printer'), select),
       customRow,
       h('div', { class: 'field' }, h('span', null, 'Nozzle'), h('span', { class: 'val' }, nozzle, h('span', { class: 'unit' }, 'mm'))),
