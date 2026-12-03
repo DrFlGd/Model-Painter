@@ -304,6 +304,9 @@ button.icon.on, button.on { background: var(--accent-soft); color: var(--accent)
 .chain .link.on { color: var(--text); border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .chain .link.stale::after { content: ' · out of date'; color: var(--warn); font-weight: 400; }
 .chain .arrow { color: var(--faint); }
+.chain .link.compare { cursor: zoom-in; }
+.compare-note { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); z-index: 2; margin: 0; padding: 4px 12px; border-radius: 12px; background: var(--accent-soft); border: 1px solid var(--accent); font-size: 12px; pointer-events: none; }
+.compare-note.hidden { display: none; }
 /* always under the view: how the model is shown */
 .view-bar { position: absolute; right: 12px; bottom: 10px; z-index: 2; }
 .view-bar button { min-height: 26px; font-size: 12px; padding: 0 9px; }

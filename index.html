@@ -231,15 +231,14 @@
           <div class="step">
             <div class="actions"><button id="finish-run" class="primary" disabled>Make watertight</button></div>
             <div id="finish-result" class="hidden">
-              <span class="field-label">Show</span>
-              <div class="segmented" id="finish-show" role="group" aria-label="Show">
-                <button type="button" data-show="original">Original</button>
-                <button type="button" data-show="finished" class="active">Watertight</button>
+              <div class="actions">
+                <button type="button" id="finish-compare" title="Shows the model as opened while you hold it down">Hold to compare with the original</button>
+                <button type="button" id="finish-back" title="Puts the watertight model away, to pose, clean or change the original; Make watertight makes it again">Work from the original</button>
               </div>
               <p id="finish-stale" class="small warn hidden">Made from the model as it was before: make it again to take in what changed since.</p>
               <ul id="finish-stats" class="kv"></ul>
               <ul id="finish-notes" class="notes info"></ul>
-              <p class="small muted">The watertight model is the one painted and saved while it is shown; the original keeps its own paint.</p>
+              <p class="small muted">From here on you paint, stamp and save the watertight model. The original is kept to compare with; to pose, clean or change it, use Work from the original.</p>
             </div>
           </div>
         </section>
@@ -638,6 +637,7 @@
           </div>
         </div>
         <nav class="chain hidden" id="chain" aria-label="What was done to the model, in order"></nav>
+        <p class="compare-note hidden" id="compare-note">The original, as opened. Let go to see the watertight model again.</p>
         <div class="view-bar tool-group segmented look hidden" id="look" role="group" aria-label="Show the model">
           <button data-look="original" class="active" title="The model in its own textures and colours (as each material is set on Colour → From textures)">Textured</button>
           <button data-look="untextured" title="The bare shape, in plain grey: to see its form without the textures">Untextured</button>
@@ -686,7 +686,6 @@
           </div>
           <label class="check hidden" id="export-flat-row" title="Each piece turned so its biggest flat cut face (without pegs or a tongue on it) lies on the plate, centred; dowels stand on end"><input type="checkbox" id="export-flat" checked /><span>Lay the pieces flat to print<small class="block muted">Off: they keep their place in the model.</small></span></label>
           <label class="check hidden" id="export-one-row" title="One file with every piece as an object of its own, set side by side on the plate 5 mm apart"><input type="checkbox" id="export-one" /><span>All in one file<small class="block muted">Each piece its own object, side by side on the plate. Off: a file per piece in a new folder.</small></span></label>
-          <p id="export-which" class="small warn hidden"></p>
           <div class="export" id="export-main">
             <button class="export-btn hidden" id="export-mixing" disabled>Bambu mixing 3MF (P3C)<small>Painted in colour mixes: a Bambu Studio project with the five spools and a mixed filament per colour (the whole model)</small></button>
             <button class="export-btn primary" id="export-3mf" disabled>Painted 3MF<small>Its paint for Bambu Studio, OrcaSlicer and PrusaSlicer, and its colours by name for any 3MF reader</small></button>

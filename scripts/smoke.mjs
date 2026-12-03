@@ -430,17 +430,36 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.click('#finish-again-no');
   const kept = await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''));
   check(/is lost/.test(asked) && kept === own && /Watertight in/.test(await page.textContent('#status')), `making it watertight again asks before losing what was done on it, and Cancel keeps it: ${asked}`);
-  // the original shown to compare: the Save panel says that is what it writes
-  check(await page.isHidden('#export-which'), 'the Save panel says nothing while the watertight model is shown');
-  await page.click('#finish-show button[data-show="original"]');
-  check(await page.isVisible('#export-which') && /original/.test(await page.textContent('#export-which')), `with the original shown, the Save panel says it saves that: ${await page.textContent('#export-which')}`);
-  await page.click('#finish-show button[data-show="finished"]');
-  // the chain over the view: what was done, in order, the model shown marked
+  // the original, to compare: shown only while Compare is held; the watertight model stays the one painted and saved
+  const seen = () => page.evaluate(() => {
+    const mp = window.modelPainter, o = mp.other;
+    return {
+      comparing: mp.comparing, shown: mp.shown, note: !document.getElementById('compare-note').classList.contains('hidden'),
+      original: !!o && (o.loaded.textured.object.visible || !!o.paint?.object.visible) && mp.stage.content.children.includes(o.loaded.textured.object),
+      watertight: mp.loaded.textured.object.visible || !!mp.paint?.object.visible,
+    };
+  });
+  const hold = async (sel) => {
+    const b = await page.locator(sel).first().boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    const during = await seen();
+    await page.mouse.up();
+    return { during, after: await seen() };
+  };
+  const held = await hold('#finish-compare');
+  check(held.during.comparing && held.during.original && !held.during.watertight && held.during.note && held.during.shown === 'finished'
+    && !held.after.comparing && !held.after.original && held.after.watertight && !held.after.note,
+    `Hold to compare shows the original, and letting go the watertight model: ${JSON.stringify(held)}`);
+  // the chain over the view: what was done, in order, the model worked on marked; the original's link compares too
   const chain = await page.textContent('#chain');
-  check(/Opened→Watertight/.test(chain.replace(/\s/g, '')) && (await page.textContent('#chain .link.on')) === 'Watertight', `the chain shows what was done, the watertight model shown: ${chain}`);
-  await page.click('#chain .link[data-go="original"]');
-  check(await page.isVisible('#export-which') && (await page.textContent('#chain .link.on')) === 'Opened', 'a link of the chain shows that model');
-  await page.click('#chain .link[data-go="finished"]');
+  check(/Opened→Watertight/.test(chain.replace(/\s/g, '')) && (await page.textContent('#chain .link.on')) === 'Watertight', `the chain shows what was done, the watertight model worked on: ${chain}`);
+  const linkHeld = await hold('#chain .link[data-go="original"]');
+  check(linkHeld.during.comparing && linkHeld.during.original && linkHeld.during.shown === 'finished' && !linkHeld.after.comparing, `holding the original's link compares too: ${JSON.stringify(linkHeld)}`);
+  // Pose and Clean say how to change the original
+  await goTab(page, 'clean');
+  check(/Work from the original/.test(await page.textContent('#tab-clean')), 'Clean says to work from the original first');
+  await goTab(page, 'finish');
   const size = await page.textContent('#size-info');
   check(/× 37\.0 mm/.test(size) || /mm/.test(size), `its size: ${size}`);
   await page.screenshot({ path: join(out, 'finish.png') });
@@ -464,11 +483,9 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const xml = unzip(readFileSync(file)).get('3D/3dmodel.model').toString();
   const triangles = (xml.match(/<triangle /g) ?? []).length;
   check(triangles === after.n && (xml.match(/paint_color="/g) ?? []).length > 0, `the saved 3MF is the watertight model with its paint: ${triangles} triangles`);
-  await page.click('#finish-show button[data-show="original"]');
-  const back = await page.evaluate(() => { const p = window.modelPainter.paint; return { n: p.count, codes: p.codes.size }; });
-  check(JSON.stringify(back) === JSON.stringify(before), `Original shows the model as it was, with its own paint: ${JSON.stringify(back)}`);
-  await page.click('#finish-show button[data-show="finished"]');
-  check((await page.evaluate(() => window.modelPainter.paint.count)) === after.n, 'and Watertight shows the finished one again');
+  const back = await page.evaluate(() => { const p = window.modelPainter.other.paint; return { n: p.count, codes: p.codes.size }; });
+  check(JSON.stringify(back) === JSON.stringify(before), `the original is kept as it was, with its own paint: ${JSON.stringify(back)}`);
+  check((await page.evaluate(() => window.modelPainter.paint.count)) === after.n, 'and the watertight model is the one worked on');
   // its paint can be changed like any model's
   await goTab(page, 'paint');
   await page.click('#paint-tools button[data-tool="bucket"]');
@@ -616,10 +633,8 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check((await page.isVisible('#cut-stale')) === cutStale && cutStale, `a cut moved since cutting still says so: ${await page.textContent('#cut-stale')}`);
   await goTab(page, 'finish');
   check(await page.isHidden('#finish-stale'), 'the watertight model is not out of date after opening');
-  await page.click('#finish-show button[data-show="original"]');
-  const original = await page.evaluate(() => ({ n: window.modelPainter.paint.count, codes: window.modelPainter.paint.codes.size }));
+  const original = await page.evaluate(() => ({ n: window.modelPainter.other.paint.count, codes: window.modelPainter.other.paint.codes.size }));
   check(original.n === 26 && original.codes > 0, `and the original, with its own paint: ${JSON.stringify(original)}`);
-  await page.click('#finish-show button[data-show="finished"]');
 }
 
 // the Pose tab: a rigged GLB posed by an animation's frame and a bone turned, its paint kept on the same faces;
@@ -768,7 +783,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.waitForFunction(() => !document.getElementById('finish-result').classList.contains('hidden') || /couldn't|failed/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   check(await page.isVisible('#finish-result'), `the cleaned model is made watertight: ${await page.textContent('#status')}`);
   await goTab(page, 'clean');
-  check(/watertight model is shown/.test(await page.textContent('#clean-what')), `the Clean tab works on the original only: ${await page.textContent('#clean-what')}`);
+  check(/Work from the original/.test(await page.textContent('#clean-what')), `the Clean tab works on the original only: ${await page.textContent('#clean-what')}`);
 }
 
 // the hand tools on the cube
@@ -1593,7 +1608,6 @@ await smokeMixing({ page, check, open, out, unzip });
   const inside = await page.evaluate(() => window.modelPainter.loaded.model.materials.map((m) => m.name).join(', '));
   check(/Hollowed with 3 mm walls/.test(hollowNotes) && /drain hole/.test(hollowNotes) && /Inside/.test(inside), `hollowed: ${hollowNotes} (${vol}; ${inside})`);
   await page.uncheck('#finish-hollow');
-  await page.click('#finish-show button[data-show="original"]');
 }
 
 // ---------- opening over unsaved work: autosave keeps it, or (autosave off) it asks first ----------
@@ -1674,7 +1688,12 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   check(/Watertight in/.test(await page.textContent('#status')), `and is made watertight: ${await page.textContent('#status')}`);
-  await page.click('#finish-show button[data-show="original"]');
+  // Work from the original asks, then puts the watertight model away
+  await page.click('#finish-back');
+  await page.waitForSelector('dialog#work-original', { timeout: 10000 });
+  await page.click('#work-original-yes');
+  await page.waitForFunction(() => /Working on the original again/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
+  check(await page.evaluate(() => window.modelPainter.shown === 'original' && !window.modelPainter.other), `Work from the original puts the watertight model away: ${await page.textContent('#status')}`);
   // undone on the model as opened
   await goTab(page, 'relief');
   check((await page.textContent('#relief-restart')) === 'Back to the model as opened' && (await page.locator('#relief-history li').count()) === 2, 'the steps on the model as opened are listed, with a way back to it');
