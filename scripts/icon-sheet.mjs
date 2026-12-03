@@ -25,7 +25,7 @@ const FAMILIES = {
   'Place and turn': ['pick', 'move', 'rotate', 'resize', 'flip', 'mirror', 'layFlat', 'reset', 'autoOrient', 'symmetry'],
   'With the selection': ['grow', 'shrink', 'invert', 'clear', 'remove', 'keepOnly', 'merge', 'selectFaces', 'seam', 'weld', 'duplicate'],
   'How it is drawn': ['textured', 'clay', 'wireframe', 'vertexColours', 'painted', 'overhang', 'thickness', 'sideBySide', 'compare'],
-  'View': ['eye', 'eyeOff', 'fit', 'hand', 'perspective', 'home', 'zoomIn', 'zoomOut', 'grid', 'light', 'dark', 'measure', 'ruler', 'section'],
+  'View': ['eye', 'eyeOff', 'fit', 'hand', 'perspective', 'home', 'zoomIn', 'zoomOut', 'grid', 'light', 'dark', 'measure', 'ruler', 'angle', 'section'],
   Paint: ['brush', 'fill', 'wholePart', 'stamp', 'text', 'image', 'eyedropper', 'erase', 'corners', 'wand', 'photo', 'mix', 'emoji', 'projection', 'wrap'],
   Repair: ['watertight', 'quick', 'hidden', 'gap', 'loose', 'hollow', 'flatten', 'base', 'holes', 'sheet', 'normals', 'duplicates'],
   Remesh: ['refine', 'displace', 'simplify', 'relief', 'bump', 'triangles'],

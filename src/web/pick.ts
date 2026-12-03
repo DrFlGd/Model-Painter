@@ -8,11 +8,13 @@
 // (triangle t is drawn vertices 3t..3t+2, so the number is gl_VertexID / 3);
 // the split ones come from its backing, which draws each of them whole with
 // its number beside it. Both sides count, so the inside of an open cloak is
-// picked where it shows. For the brush and the bucket one pixel is drawn
+// picked where it shows. With the section view on, what it cuts away is
+// passed through (section-clip.ts). For the brush and the bucket one pixel is drawn
 // (the camera's view offset narrowed to it); a stamp reads the whole view.
 
 import * as THREE from 'three';
 import type { PaintView } from './paint-view.ts';
+import { applySection, rayRange } from './section-clip.ts';
 
 const ENCODE = /* glsl */ `
 vec3 encode(int f) {
@@ -70,6 +72,8 @@ export class Picker {
     const range = { start: g.drawRange.start, count: g.drawRange.count };
     g.setDrawRange(0, this.view.count * 3);
     for (const m of [this.whole, this.split]) m.matrix.copy(this.view.object.matrixWorld);
+    // with the section on, what is cut away is not there to pick
+    applySection([this.scene]);
     const prev = this.renderer.getRenderTarget();
     const clear = this.renderer.getClearColor(new THREE.Color()), alpha = this.renderer.getClearAlpha();
     this.renderer.setClearColor(0x000000, 1);
@@ -107,7 +111,11 @@ export class Picker {
     const world = this.view.object.matrixWorld;
     this.inverse.copy(world).invert();
     const local = this.ray.ray.clone().applyMatrix4(this.inverse);
-    const found = this.view.raycast([local.origin.x, local.origin.y, local.origin.z], [local.direction.x, local.direction.y, local.direction.z]);
+    const o = [local.origin.x, local.origin.y, local.origin.z], d = [local.direction.x, local.direction.y, local.direction.z];
+    // with the section on, the ray starts past the side cut away: it lands on the surface that shows
+    const range = rayRange(o, d, 0, Infinity, this.inverse);
+    if (!range) return null;
+    const found = this.view.raycast(o, d, range[0], range[1]);
     if (!found) return null;
     const face = found.face;
     const P = this.view.mesh.positions, T = this.view.mesh.triangles;

@@ -38,7 +38,7 @@ import { join } from '../core/zip-write.ts';
 import { insidePolygon, type FillMode, type FillRule } from '../core/paint-fill.ts';
 import { FINISH_DEFAULTS, type FinishSettings, type RepairOp } from '../core/finish.ts';
 import { repairDone, repairsInFinish } from '../core/repairs.ts';
-import { openEdges } from '../core/mesh.ts';
+import { openEdges, type IndexedMesh } from '../core/mesh.ts';
 import type { StampView } from '../core/paint-model.ts';
 import { oklab, type RGB } from '../core/colour.ts';
 import type { TextStampSettings } from '../core/text-stamp.ts';
@@ -50,7 +50,10 @@ import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
 import { Library } from './library-view.ts';
 import { StampTool, type StampDraft } from './stamp-tool.ts';
 import { renderStampsPanel } from './stamps-panel.ts';
-import { MeasureTool } from './measure-tool.ts';
+import { MeasureTool, type MeasureMode } from './measure-tool.ts';
+import { Section } from './section.ts';
+import { TriangleIndex } from '../core/bvh.ts';
+import { faceAdjacency } from '../core/paint-fill.ts';
 import { carryStamps, mirrorStamps, readStamp, type StampKind, type StampLayer as RecordLayer, type StampRecord } from '../core/stamps.ts';
 import { freshSession, projectOf, sessionFromProject, SourceControl, type SourceSession } from './source.ts';
 import { PoseTab } from './pose-tab.ts';
@@ -275,6 +278,14 @@ function renderStats() {
 /** Wireframe and Overhangs under the view, and the Scene tab on the right, once the page is set up */
 let aids: DisplayAids | null = null;
 let sideBySide: SideBySide | null = null;
+/** Section under the view and Measure by the view's buttons (section.ts, measure-tool.ts), once the page is set up */
+let section: Section | null = null;
+let measurer: MeasureTool | null = null;
+/** counts every time the model shown is placed again (moved, resized, posed): what was worked out on its vertices is stale */
+let placed = 0;
+/** Measure's triangle index and neighbours of the model shown, when the paint has none of its own */
+let measureIndex: { mesh: IndexedMesh; index: TriangleIndex; placed: number } | null = null;
+let measureAdjacency: { mesh: IndexedMesh; adjacency: Int32Array } | null = null;
 let scenePanel: ScenePanel | null = null;
 /** the model (id and version) the last Thin walls check on Print Review was run on */
 let wallsAt = '';
@@ -370,6 +381,11 @@ function closeModel() {
   dropRelief();
   sweep();
   reliefTab?.reset();
+  // Section and Measure start afresh for the next model
+  section?.reset();
+  measurer?.reset();
+  measureIndex = null;
+  measureAdjacency = null;
 }
 
 /** A model's textures, read (at most MAX_TEXTURE across); a material whose texture can't be read says why. */
@@ -528,6 +544,8 @@ function applyTransform(changed = true) {
   viewTools?.sync();
   smarts?.moved();
   aids?.refresh(true);
+  placed++;
+  section?.refresh(true);
   scenePanel?.render();
   const brushMax = Math.max(1, Math.min(50, Math.round(Math.max(w, d, ht) / 4)));
   $<HTMLInputElement>('brush').max = String(brushMax);
@@ -2102,6 +2120,8 @@ function previewModel(positions: Float32Array) {
   loaded.textured.moved();
   paint?.moved();
   faceMapCache = null;
+  placed++;
+  section?.refresh(true);
   stage.render();
 }
 
@@ -2278,6 +2298,7 @@ function updateButtons() {
   $<HTMLButtonElement>('photo-paint').disabled = !has;
   for (const id of ['export-3mf', 'export-stl', 'export-glb']) $<HTMLButtonElement>(id).disabled = !has;
   $<HTMLButtonElement>('finish-run').disabled = !has || jobs.busy;
+  $<HTMLButtonElement>('view-measure').disabled = !has;
   renderRepairs();
   const pieces = !!cut.pieces;
   if (!pieces && exportWhat === 'pieces') setExportWhat('model');
@@ -2393,7 +2414,8 @@ function setMouse() {
   const slide = moving();
   // Face under Select on Model: a left drag selects the faces it passes, as a brush paints
   const selecting = tab === 'model' && selectTool.dragSelects();
-  stage.controls.mouseButtons = tab === 'paint' || selecting
+  // Measure (in any workspace): a left click measures, so the view turns with the right button as in Paint
+  stage.controls.mouseButtons = tab === 'paint' || selecting || measurer?.active
     ? { LEFT: (slide ? THREE.MOUSE.PAN : null) as THREE.MOUSE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }
     : { LEFT: slide ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
   view.classList.toggle('moving', slide);
@@ -2411,7 +2433,6 @@ const PAINT_HINTS: Record<string, string> = {
   text: 'Click: place the text · Drag a placed stamp: move it · Shift or Alt + scroll over it: size or turn it',
   image: 'Click: place the picture · Drag a placed stamp: move it · Shift or Alt + scroll over it: size or turn it',
   pick: 'Click: paint with the colour under the pointer',
-  measure: 'Click two points: the distance between them',
   line: 'Click: a point · Double-click or Enter: paint the line · Backspace: take the last point off · Esc: start over',
   shape: 'Click: lay the shape there',
   band: 'Click: a band right round the model there',
@@ -2419,9 +2440,17 @@ const PAINT_HINTS: Record<string, string> = {
   parts: 'Click: pick a part · Esc: clear the selection',
   clean: 'Click: the colour to clean up',
 };
+/** Measure's clicks, by what it measures. */
+const MEASURE_HINTS: Record<MeasureMode, string> = {
+  distance: 'Click two points: the distance between them, snapped to a corner near one',
+  thickness: 'Click a point: the wall\'s thickness there',
+  angle: 'Click two faces: the angle between them',
+};
 function renderHint() {
   const turnRight = 'Right drag: turn the view · Middle drag: move it · Scroll: zoom';
   const turnLeft = 'Left drag: turn the view · Right or middle drag: move it · Scroll: zoom';
+  // the section's handle, where the view's own drags are left free for it
+  const cut = section?.active ? 'Drag the section\'s round handle: move the cut · ' : '';
   const extra = tool === 'extra' ? document.querySelector<HTMLElement>('#paint-tools-more button.active')?.dataset.tool : undefined;
   const paintHint = PAINT_HINTS[extra ?? tool];
   // the symmetry on, for the tool in use: a marker in front ("Symmetry: X")
@@ -2429,12 +2458,13 @@ function renderHint() {
   const marker = sym ? h('span', { class: 'hint-marker', id: 'symmetry-marker' }, `Symmetry: ${sym}`) : null;
   const text = !loaded ? 'Ctrl+O: open a model · Or drop a model, its folder or a project on the view'
     : moving() ? 'Drag: move the view · Scroll: zoom · Esc or H: stop moving'.replace(moveOn ? '' : ' · Esc or H: stop moving', '')
+    : measurer?.active ? `${MEASURE_HINTS[measurer.mode]} · Esc or M: put Measure down · ${turnRight}`
     : tab === 'cut' ? 'Drag a plane: slide it · Drag its round handle: tilt it · Left drag elsewhere: turn the view · Right drag: move it · Scroll: zoom'
     : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`
     : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
     : tab === 'model' && selectTool.selecting() ? 'Click: select · Shift: add · Alt: take away · Left drag: turn the view · Right drag: move it · Scroll: zoom'
     : document.activeElement?.id === 'clean-parts' ? 'Up and Down: move · Space: select · Shift: a range · F2: rename · Delete: leave out or put back · Esc: clear'
-    : `${turnLeft} · F: fit${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`;
+    : `${cut}${turnLeft} · F: fit${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`;
   $('view-hint').replaceChildren(...(marker ? [marker] : []), text);
 }
 for (const t of ['focusin', 'focusout']) $('clean-parts').addEventListener(t, () => setTimeout(renderHint, 0));
@@ -2495,6 +2525,9 @@ function setTab(want: string) {
   selectTool.setActive(name === 'model');
   if (name === 'model') cleanTab.renderLists();
   if (name === 'paint' && loaded) { ensurePaint(); setLook('painted'); renderPalette(); updatePaintInfo(); }
+  // Measure is one tool in every workspace: on Paint it is the Paint tool in use while it is up
+  if (name === 'paint' && measurer?.active && tool !== 'measure') setTool('measure');
+  else if (name === 'paint' && !measurer?.active && tool === 'measure') setTool(toolBeforeMeasure);
   if (name !== 'paint') { paint?.showBrush(null, 0); clearCorners(); }
   tools.setShown(name === 'paint');
   view.classList.toggle('painting', name === 'paint');
@@ -2508,7 +2541,10 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#tabs button[data-
 arrowKeys($('tabs'));
 
 // ---------- paint tools ----------
+/** the Paint tool to go back to when Measure is put down there */
+let toolBeforeMeasure: Tool = 'brush';
 function setTool(t: Tool) {
+  if (t === 'measure' && tool !== 'measure') toolBeforeMeasure = tool === 'extra' ? 'brush' : tool;
   tool = t;
   tools.mainTool(t);
   // the tools on the rail (rail.ts names the one in use over its settings)
@@ -2519,7 +2555,8 @@ function setTool(t: Tool) {
   renderHint();
   for (const x of ['brush', 'bucket', 'corners', 'text', 'image', 'pick', 'measure']) $(`tool-${x}`).classList.toggle('hidden', x !== t);
   $('stamp-place').classList.toggle('hidden', t !== 'text' && t !== 'image');
-  if (t === 'measure') measurer.clear();
+  // Paint's Measure is the view's Measure (measure-tool.ts), taken up or put down with it
+  measurer?.setActive(t === 'measure');
   if (t !== 'corners') clearCorners();
   if (t !== 'brush') paint?.showBrush(null, 0);
   if (t === 'text') void textShapeNow();
@@ -2705,7 +2742,7 @@ view.addEventListener('pointerdown', (e) => {
     drawOverlay();
   } else if (tool === 'text') void stampText(x, y);
   else if (tool === 'image') stampImage(x, y);
-  else if (tool === 'measure') { measurer.click(x, y); drawOverlay(); }
+  // (Measure's clicks are its own: measure-tool.ts takes them before they come here)
 });
 
 view.addEventListener('pointermove', (e) => {
@@ -2758,9 +2795,12 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'f' || e.key === 'F') { $('view-fit').click(); return; }
   if (e.key === 'h' || e.key === 'H') { setMoveOn(!moveOn); return; }
   if (e.key === 'Escape' && moveOn) { setMoveOn(false); return; }
+  // Measure, in every workspace: M takes it up or puts it down, Escape puts it down
+  if ((e.key === 'm' || e.key === 'M') && !e.altKey) { e.preventDefault(); setMeasuring(!measurer?.active); return; }
+  if (e.key === 'Escape' && measurer?.active) { setMeasuring(false); return; }
   if (tab !== 'paint') return;
   if (stamps.key(e)) { e.preventDefault(); return; }
-  const tools: Record<string, Tool> = { b: 'brush', g: 'bucket', l: 'corners', t: 'text', i: 'image', k: 'pick', m: 'measure' };
+  const tools: Record<string, Tool> = { b: 'brush', g: 'bucket', l: 'corners', t: 'text', i: 'image', k: 'pick' };
   if (tools[e.key]) { setTool(tools[e.key]); return; }
   if (e.key === '[' || e.key === ']') {
     const r = $<HTMLInputElement>('brush');
@@ -3011,6 +3051,8 @@ function drawOverlay() {
   if (overlay.width !== w || overlay.height !== h) { overlay.width = w; overlay.height = h; }
   const ctx = overlay.getContext('2d')!;
   ctx.clearRect(0, 0, w, h);
+  // Measure's measurements, in every workspace while it is up
+  measurer?.draw(ctx);
   if (tab !== 'paint' || !paint) return;
   if (tool === 'corners' && corners.length) {
     ctx.beginPath();
@@ -3022,7 +3064,6 @@ function drawOverlay() {
     for (const [x, y] of corners) { ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = '#f2b84b'; ctx.fill(); }
   }
   stamps.draw(ctx);
-  if (tool === 'measure') measurer.draw(ctx);
 }
 
 interface StampLayer { color: RGB; contours: Contour[]; rule: CanvasFillRule; path: Path2D }
@@ -3244,10 +3285,8 @@ $('stage').addEventListener('wheel', (e) => {
   const [x, y] = local(e);
   if (stamps.wheel(e, x, y)) { e.preventDefault(); e.stopPropagation(); }
 }, { capture: true, passive: false });
-const measurer = new MeasureTool(stage, () => paint, () => picker, (text) => { $('measure-info').textContent = text; status(text); });
-$('measure-clear').onclick = () => { measurer.clear(); drawOverlay(); };
-// the chosen stamp's handles and the measurement follow the view as it turns
-stage.onFrame = () => { if (tab === 'paint' && (stamps.selected || tool === 'measure')) drawOverlay(); };
+// the chosen stamp's handles and the measurements (measure-tool.ts) follow the view as it turns
+stage.onFrame = () => { if ((tab === 'paint' && stamps.selected) || measurer?.active) drawOverlay(); };
 
 
 // ---------- saving ----------
@@ -4016,7 +4055,7 @@ const axes = new AxisGizmo(stage, document.getElementById('axes') as unknown as 
 // the view cube in the corner, its faces the Look from buttons (view-cube.ts)
 const viewCube = new ViewCube(stage, $('views'));
 const drawn = stage.onFrame;
-stage.onFrame = () => { drawn?.(); axes.update(); viewCube.update(); aids?.refresh(); sideBySide?.refresh(); renderStats(); };
+stage.onFrame = () => { drawn?.(); axes.update(); viewCube.update(); aids?.refresh(); sideBySide?.refresh(); section?.refresh(); renderStats(); };
 axes.update();
 viewCube.update();
 // Wireframe and Overhangs beside the ways to show the model (display-aids.ts)
@@ -4043,6 +4082,68 @@ sideBySide = new SideBySide({
   changed: () => { renderViewBar(); renderHint(); stage.render(); },
   status,
 }, $<HTMLButtonElement>('aid-side-by-side'), $('stage'));
+// Section beside them (section.ts): the model cut by a plane, to see inside it
+/** the model shown as itself (not the original shown to compare, nor while cut pieces show) */
+const shownMesh = () => (loaded && !comparing && stage.content.visible ? loaded.model.mesh : null);
+section = new Section({ stage, mesh: shownMesh, status });
+section.onChange = () => { renderHint(); faceMapCache = null; };
+// Measure by the view's own buttons (measure-tool.ts): the same tool as Paint's
+measurer = new MeasureTool({
+  stage,
+  mesh: shownMesh,
+  index: () => {
+    const mesh = shownMesh();
+    if (!mesh) return null;
+    // the paint's own triangle index when it is of this model, else one kept for Measure
+    if (paint && paint.mesh === mesh) return paint.spatial;
+    if (!measureIndex || measureIndex.mesh !== mesh) measureIndex = { mesh, index: new TriangleIndex(mesh), placed };
+    else if (measureIndex.placed !== placed) { measureIndex.index.refit(); measureIndex.placed = placed; }
+    return measureIndex.index;
+  },
+  adjacency: () => {
+    const mesh = shownMesh();
+    if (!mesh) return null;
+    if (paint && paint.mesh === mesh) return paint.faceAdjacency;
+    if (measureAdjacency?.mesh !== mesh) measureAdjacency = { mesh, adjacency: faceAdjacency(mesh) };
+    return measureAdjacency.adjacency;
+  },
+  version: () => (loaded ? `${loaded.id}:${placed}` : ''),
+  blocked: () => moving(),
+  show: (text) => { $('measure-info').textContent = text; status(text); },
+  changed: renderMeasure,
+});
+/** Measure's button, its strip and the Paint tool, as Measure is now. */
+function renderMeasure() {
+  const on = !!measurer?.active;
+  const b = $<HTMLButtonElement>('view-measure');
+  b.classList.toggle('active', on);
+  b.setAttribute('aria-pressed', String(on));
+  b.disabled = !loaded;
+  $('measure-bar').classList.toggle('hidden', !on);
+  for (const m of $('measure-modes').querySelectorAll<HTMLButtonElement>('button[data-measure]')) {
+    const is = m.dataset.measure === measurer?.mode;
+    m.classList.toggle('active', is);
+    m.setAttribute('aria-pressed', String(is));
+  }
+  const n = measurer?.count ?? 0;
+  $('measure-count').textContent = n ? `${n} measurement${n === 1 ? '' : 's'}` : 'None yet';
+  $<HTMLButtonElement>('measure-bar-clear').disabled = !n;
+  // put down on Paint: the tool before it again
+  if (!on && tab === 'paint' && tool === 'measure') setTool(toolBeforeMeasure);
+  setMouse();
+  drawOverlay();
+  stage.render();
+}
+/** Takes Measure up or puts it down, in whichever workspace is shown (on Paint, as its tool). */
+function setMeasuring(on: boolean) {
+  if (on && !loaded) return;
+  if (tab === 'paint') { setTool(on ? 'measure' : tool === 'measure' ? toolBeforeMeasure : tool); return; }
+  measurer?.setActive(on);
+}
+$('view-measure').onclick = () => setMeasuring(!measurer?.active);
+for (const m of $('measure-modes').querySelectorAll<HTMLButtonElement>('button[data-measure]')) m.onclick = () => measurer?.setMode(m.dataset.measure as MeasureMode);
+for (const id of ['measure-clear', 'measure-bar-clear']) $(id).onclick = () => measurer?.clear();
+renderMeasure();
 // the Scene tab on the right: the parts, the model's numbers and badges, the history (scene-panel.ts)
 scenePanel = new ScenePanel({ facts: sceneFacts, go: goFix });
 cleanTab.onParts = (n) => scenePanel?.parts(n);
@@ -4076,8 +4177,8 @@ renderProject();
   showRight, showTexture,
   /** Paint from photos */
   photoTool,
-  /** the stamps kept as stamps, and the Measure tool */
-  stamps, measurer,
+  /** the stamps kept as stamps, the Measure tool and the Section view */
+  stamps, measurer, section,
   /** Side by side under the view */
   get sideBySide() { return sideBySide; },
   open: (src: FileSource) => openSource(src),
