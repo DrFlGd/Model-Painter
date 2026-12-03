@@ -162,9 +162,10 @@ on the material:
 - `midLevel` (0 to 1, default 0.5): the grey that stays on the surface.
   Lighter grey pushes out, darker grey sinks in. A parallax map, where white
   is the surface and darker is deeper, has `midLevel` 1.
-- `depth` (mm at print size, optional): how far from `midLevel` to full
-  white or black should go, as a starting point; the person sets it in the
-  end.
+- `depth` (mm at print size, optional): how far the whole range from black
+  to white should go, as a starting point; the person sets it in the end. A
+  grey moves the surface by `depth` × (grey − `midLevel`), so with
+  `midLevel` 0.5 white goes out half of `depth` and black in the other half.
 - `repeat` (optional, default `[1, 1]`): how many times the map repeats
   across the UVs, in U and V.
 

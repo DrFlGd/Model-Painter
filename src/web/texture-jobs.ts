@@ -32,6 +32,19 @@ export interface MapBytes {
   midLevel?: number;
   depth?: number;
   strength?: number;
+  /** a normal map's green channel as the file states it (docs/INTERCHANGE.md §4.2: OpenGL in a file with the marker); else Displace's `green` setting decides */
+  green?: 'opengl' | 'directx';
+}
+
+/**
+ * A material's map chosen in place of its own for Displace (Dark STL's
+ * per-material texture choice): another picture as that material's normal,
+ * height or detail normal map, or `map: null` for none.
+ */
+export interface MapOverride {
+  material: number;
+  kind: MapBytes['kind'];
+  map: Omit<MapBytes, 'material' | 'kind'> | null;
 }
 
 /** The model made watertight: the model to show, and what finishing did. */
@@ -85,7 +98,7 @@ export type Request = { id: number } & (
   | { op: 'section'; key: string; groups: Uint32Array; solid: boolean; sheet: number; plane: CutPlane; wall: number }
   | { op: 'photo-suggest' | 'photo-paint'; key: string; photos: PhotoView[]; settings: TextureSettings }
   | { op: 'relief-colours'; source: FinishSource; baked: BakedRelief; classes: ReliefClass[]; clearance: number; straighten: number }
-  | { op: 'relief-displace'; source: FinishSource; maps: MapBytes[]; settings: Partial<DisplaceSettings> }
+  | { op: 'relief-displace'; source: FinishSource; maps: MapBytes[]; settings: Partial<DisplaceSettings>; overrides?: MapOverride[] }
   | { op: 'relief-texture'; source: FinishSource; pattern: Grid; area: Uint8Array | null; settings: Partial<PatternSettings> }
   | { op: 'relief-simplify'; source: FinishSource; target: number }
   | { op: 'relief-thickness'; mesh: IndexedMesh }
@@ -249,9 +262,14 @@ export class TextureJobs {
     return this.ask({ op: 'relief-colours', source, baked, classes, clearance, straighten }, progress);
   }
 
-  /** Mesh and Displace by the model's own maps. */
-  displace(source: FinishSource, maps: MapBytes[], settings: Partial<DisplaceSettings>, progress?: Progress): Promise<Displaced> {
-    return this.ask({ op: 'relief-displace', source, maps, settings }, progress);
+  /**
+   * Mesh and Displace by the model's own maps (`overrides`: maps chosen in
+   * their place, or taken away, per material). Every DisplaceSettings field
+   * is passed through: `method` (subdivide or isotropic), `materialStrength`,
+   * `green`, `source: 'none'` and the rest.
+   */
+  displace(source: FinishSource, maps: MapBytes[], settings: Partial<DisplaceSettings>, progress?: Progress, overrides?: MapOverride[]): Promise<Displaced> {
+    return this.ask({ op: 'relief-displace', source, maps, settings, overrides }, progress);
   }
 
   /** A pattern made real over the model, or where `area` (per triangle) is 1. */
