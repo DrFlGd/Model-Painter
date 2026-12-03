@@ -43,12 +43,12 @@ export interface MapRef {
 
 /** A material's relief maps (docs/INTERCHANGE.md §4.2–4.4). */
 export interface MaterialMaps {
-  /** tangent space, OpenGL convention (green up); `scale` times X and Y */
-  normal?: MapRef & { scale?: number };
+  /** tangent space; `scale` times X and Y; `green`: the convention the file states (OpenGL, green up, in a file with the interchange marker), else unknown */
+  normal?: MapRef & { scale?: number; green?: 'opengl' | 'directx' };
   /** grey, `midLevel` stays on the surface; `depth` mm from it to white or black */
   height?: MapRef & { midLevel?: number; depth?: number };
   /** a fine normal map repeated across the UVs, X and Y times `strength` */
-  detailNormal?: MapRef & { strength?: number };
+  detailNormal?: MapRef & { strength?: number; green?: 'opengl' | 'directx' };
 }
 
 /** Slicer paint the file already had (a painted 3MF): every triangle's colour, the codes of those painted in part, and the colours. */

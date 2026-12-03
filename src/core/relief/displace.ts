@@ -1,25 +1,29 @@
 // Mesh and Displace, as Dark STL's pipeline.py does them for a model's own
 // maps (docs/INTERCHANGE.md §4.2–4.4): (1) the mesh is evened out to a vertex
 // count by adaptive subdivision, new vertices bent onto the curved surface
-// the shading normals describe; (2) heights are worked out per material: a
-// height map read about its middle grey, or a normal map's slopes integrated
-// on the mesh itself (no seams to tear), a detail normal map added on top; a
-// map finer than the vertex spacing is blurred first. Where materials or UV
+// the shading normals describe, or remeshed isotropically to it (above or
+// below the count it has; isotropic.ts); (2) heights are worked out per
+// material (each its own strength on top): a height map read about its
+// middle grey, or a normal map's slopes (its green channel read as the file
+// says, as forced, or as the picture shows) integrated on the mesh itself
+// (no seams to tear), a detail normal map added on top; a map finer than
+// the vertex spacing is blurred first. Where materials or UV
 // islands meet the heights are made to agree. (3) Thin parts are kept from
 // being pushed through themselves, and every vertex moves along its smoothed
 // normal. Optionally (4) the result is simplified back to a sensible size,
 // keeping paint borders, UV seams and sharp edges. Everything the model had
 // (UVs, colours, materials, parts, paint) is carried onto the result. A
 // model as opened (not made watertight) works too: its vertices at the same
-// place are joined first, and with no maps (or a strength of 0) only the
-// mesh is evened out, as Dark STL's Mesh. Pure.
+// place are joined first, and with no maps (or a strength of 0, or source
+// 'none') only the mesh is evened out, as Dark STL's Mesh. Pure.
 
 import { weld, pickFaces, type IndexedMesh } from '../mesh.ts';
 import type { Picture } from '../texpaint.ts';
 import type { FinishedModel, FinishSource } from '../finish-map.ts';
 import { cornerNormals, fromIndexed, vertexNormals, surfaceArea, edgeForVertexCount, type RMesh, type Progress } from './rmesh.ts';
 import { subdivideToVertexCount } from './subdivide.ts';
-import { greyHeights, normalSlopes, slopeBias, gaussian, heightFromNormalMap, sampleBicubic, texelWorldSize, type Grid } from './maps.ts';
+import { isotropicRemesh } from './isotropic.ts';
+import { detectConvention, greyHeights, normalSlopes, slopeBias, gaussian, heightFromNormalMap, sampleBicubic, texelWorldSize, type Grid } from './maps.ts';
 import { integrateOnMesh, type SlopeLayer } from './integrate.ts';
 import { seamConsistentHeights } from './seams.ts';
 import { keepThinParts, type ThinInfo } from './room.ts';
@@ -68,22 +72,53 @@ export function weldSource(src: FinishSource): FinishSource {
   };
 }
 
-/** A material's maps, decoded. */
+/** Which way a normal map's green channel points: OpenGL (green up, as glTF and docs/INTERCHANGE.md §4.2 have it) or DirectX (green down). */
+export type GreenConvention = 'opengl' | 'directx';
+
+/**
+ * The maps a material is displaced by, with some chosen in their place
+ * (Dark STL's texture_overrides): each override replaces that material's
+ * map of that kind with another picture, or with `map: null` takes it away.
+ */
+export function overrideMaps<M extends { material: number; kind: string }>(maps: M[], overrides: { material: number; kind: M['kind']; map: Omit<M, 'material' | 'kind'> | null }[] = []): M[] {
+  if (!overrides.length) return maps;
+  const key = (m: { material: number; kind: string }) => `${m.material}:${m.kind}`;
+  const over = new Map(overrides.map((o) => [key(o), o]));
+  const out = maps.filter((m) => !over.has(key(m)));
+  for (const o of over.values()) if (o.map) out.push({ ...o.map, material: o.material, kind: o.kind } as M);
+  return out;
+}
+
+/** A material's maps, decoded. `green`: the convention the file states (a file with the interchange marker: OpenGL), if it does. */
 export interface DecodedMaps {
-  normal?: { pic: Picture; repeat?: [number, number]; offset?: [number, number]; scale?: number };
+  normal?: { pic: Picture; repeat?: [number, number]; offset?: [number, number]; scale?: number; green?: GreenConvention };
   height?: { pic: Picture; repeat?: [number, number]; offset?: [number, number]; midLevel?: number; depth?: number };
-  detailNormal?: { pic: Picture; repeat?: [number, number]; offset?: [number, number]; strength?: number };
+  detailNormal?: { pic: Picture; repeat?: [number, number]; offset?: [number, number]; strength?: number; green?: GreenConvention };
 }
 
 export interface DisplaceSettings {
   /** vertices of the evened-out mesh */
   targetVertices: number;
+  /**
+   * how the mesh is evened out (Dark STL's Mesh methods): adaptive
+   * subdivision (only adds vertices; at or below the model's count the
+   * mesh is kept) or isotropic remeshing (evenly spaced, above or below it)
+   */
+  method: 'subdivide' | 'isotropic';
   /** 0..1: how far new vertices bend onto the curved surface */
   smooth: number;
-  /** which map: a height map where there is one, else the normal map ('auto'); or only one kind */
-  source: 'auto' | 'normal' | 'height';
+  /** which map: a height map where there is one, else the normal map ('auto'); or only one kind; 'none': the mesh evened out only */
+  source: 'auto' | 'normal' | 'height' | 'none';
   /** times the relief */
   strength: number;
+  /** per material: times the relief on top of `strength` (Dark STL's material_strength); 0 leaves it flat (not displaced at all) */
+  materialStrength: Record<number, number>;
+  /**
+   * how normal maps' green channel is read: 'auto' takes what the file
+   * states (`green` on the map) and otherwise tells it from the picture
+   * (Dark STL's detect_convention); or forced either way
+   */
+  green: 'auto' | GreenConvention;
   /** mm from mid grey to white for a height map that doesn't say */
   depth: number;
   /** a normal map's relief larger than this share of the picture is left to the mesh */
@@ -106,7 +141,7 @@ export interface DisplaceSettings {
 }
 
 export const DISPLACE_DEFAULTS: DisplaceSettings = {
-  targetVertices: 300_000, smooth: 0.5, source: 'auto', strength: 1, depth: 0.5, detailFraction: 1 / 16, edgeKeeping: 0,
+  targetVertices: 300_000, method: 'subdivide', smooth: 0.5, source: 'auto', strength: 1, materialStrength: {}, green: 'opengl', depth: 0.5, detailFraction: 1 / 16, edgeKeeping: 0,
   prefilter: true, detail: true, detailStrength: 1, thinParts: true, thinRoom: 0.8, maxDisplacement: 0, simplifyTo: 0,
 };
 
@@ -116,11 +151,12 @@ export function engineMesh(src: { mesh: IndexedMesh; uvs: Float32Array | null; f
   return fromIndexed(src.mesh, { uvs: src.uvs, material: src.faceMaterial, group: src.faceGroup, normals: cornerNormals(P, T, 40) });
 }
 
-/** Step 1: the mesh evened out to `target` vertices, and the spacing of its vertices. */
-export function evenOut(m: RMesh, target: number, smooth: number, progress?: Progress): { mesh: RMesh; spacing: number; notes: string[] } {
+/** Step 1: the mesh evened out to `target` vertices (by `method`), and the spacing of its vertices. */
+export function evenOut(m: RMesh, target: number, smooth: number, progress?: Progress, method: DisplaceSettings['method'] = 'subdivide'): { mesh: RMesh; spacing: number; notes: string[] } {
   const notes: string[] = [];
   const t = Math.max(Math.trunc(target), 4);
   const spacing = edgeForVertexCount(surfaceArea(m.positions, m.triangles), t);
+  if (method === 'isotropic') return { mesh: m.triangles.length ? isotropicRemesh(m, t, { smooth, progress, notes }) : m, spacing, notes };
   if (t <= m.positions.length / 3) notes.push(`The model already has ${(m.positions.length / 3).toLocaleString('en')} vertices, more than the ${t.toLocaleString('en')} asked for, so its mesh is kept as it is.`);
   return { mesh: subdivideToVertexCount(m, t, { smooth, progress }), spacing, notes };
 }
@@ -164,11 +200,24 @@ export function reliefHeights(source: RMesh, carrier: RMesh, maps: Map<number, D
   if (!source.uvs || !carrier.uvs) return { heights: new Float64Array(n), notes: ['The model has no UVs, so its maps cannot be read.'], used };
   const P = source.positions, T = source.triangles, UV = source.uvs;
   const slopes = new Map<number, SlopeLayer>(), fields = new Map<number, Field>(), extras = new Map<number, Field>();
-  let screen = 0;
+  let screen = 0, zeroed = 0;
   const materials = new Set<number>(source.material);
+  if (s.source === 'none') return { heights: new Float64Array(n), notes, used };
+  // a normal map's convention: forced, as the file states it, or read from the picture
+  const greenOf = (pic: Picture, stated: GreenConvention | undefined, what: string): GreenConvention => {
+    if (s.green !== 'auto') return s.green;
+    if (stated) return stated;
+    const d = detectConvention(pic);
+    if (d.ratio < 1.3) notes.push(`${what}: it isn't clear which way its green channel points (read as ${d.convention === 'opengl' ? 'OpenGL' : 'DirectX'}); if the relief looks inside out, choose the other.`);
+    return d.convention;
+  };
   for (const mat of materials) {
     const mm = maps.get(mat);
     if (!mm) continue;
+    // this material's own strength on top: 0 leaves it out
+    const k0 = s.materialStrength?.[mat] ?? 1;
+    if (k0 === 0) { if (mm.normal || mm.height) zeroed++; continue; }
+    const strength = s.strength * k0;
     const faces = facesOf(source, mat);
     const height = s.source !== 'normal' ? mm.height : undefined;
     const normal = s.source !== 'height' && !height ? mm.normal : undefined;
@@ -176,26 +225,26 @@ export function reliefHeights(source: RMesh, carrier: RMesh, maps: Map<number, D
       const rep = height.repeat ?? [1, 1], off = height.offset ?? [0, 0];
       const texel = texelWorldSize(P, T, faces, UV, height.pic.width, height.pic.height, rep);
       const g = greyHeights(height.pic, height.midLevel ?? 0.5);
-      const k = (height.depth ?? s.depth) * s.strength;
+      const k = (height.depth ?? s.depth) * strength;
       for (let i = 0; i < g.data.length; i++) g.data[i] *= k;
       fields.set(mat, { world: blurred(g, texel, spacing, s.prefilter), repeat: rep, offset: off });
       used.push(mat);
     } else if (normal) {
       const rep = normal.repeat ?? [1, 1], off = normal.offset ?? [0, 0];
       const texel = texelWorldSize(P, T, faces, UV, normal.pic.width, normal.pic.height, rep);
-      let { p, q } = normalSlopes(normal.pic, 'opengl');
+      let { p, q } = normalSlopes(normal.pic, greenOf(normal.pic, normal.green, `The normal map of material ${mat + 1}`));
       const [bp, bq] = slopeBias(p, q);
       if (bp || bq) for (let i = 0; i < p.data.length; i++) { p.data[i] -= bp; q.data[i] -= bq; }
       if (s.prefilter && texel > 0 && (0.5 * spacing) / texel > 0.6) { p = gaussian(p, (0.5 * spacing) / texel, 'wrap'); q = gaussian(q, (0.5 * spacing) / texel, 'wrap'); }
-      slopes.set(mat, { p, q, texel: texel * s.strength * (normal.scale ?? 1), uvScale: rep, uvOffset: off });
+      slopes.set(mat, { p, q, texel: texel * strength * (normal.scale ?? 1), uvScale: rep, uvOffset: off });
       screen = Math.max(screen, s.detailFraction * Math.max(p.width, p.height) * texel);
       used.push(mat);
     }
     if (s.detail && mm.detailNormal && (height || normal)) {
       const d = mm.detailNormal, rep = d.repeat ?? [1, 1], off = d.offset ?? [0, 0];
       const texel = texelWorldSize(P, T, faces, UV, d.pic.width, d.pic.height, rep);
-      const g = heightFromNormalMap(d.pic, 'opengl', 0.125);
-      const k = texel * s.strength * s.detailStrength * (d.strength ?? 1);
+      const g = heightFromNormalMap(d.pic, greenOf(d.pic, d.green ?? normal?.green, `The detail normal map of material ${mat + 1}`), 0.125);
+      const k = texel * strength * s.detailStrength * (d.strength ?? 1);
       for (let i = 0; i < g.data.length; i++) g.data[i] *= k;
       extras.set(mat, { world: blurred(g, texel, spacing, s.prefilter), repeat: rep, offset: off });
     }
@@ -210,7 +259,7 @@ export function reliefHeights(source: RMesh, carrier: RMesh, maps: Map<number, D
     heights = seamConsistentHeights(carrier, sampleCorners(carrier, fields), undisplaced);
   } else heights = new Float64Array(n);
   if (extras.size) { const add = cornerMean(carrier, sampleCorners(carrier, extras)); heights = heights.map((h, v) => h + add[v]); }
-  if (!used.length) notes.push('No material has a normal or height map to displace by.');
+  if (!used.length) notes.push(zeroed ? 'Every material with a map has a strength of 0, so nothing is displaced.' : 'No material has a normal or height map to displace by.');
   return { heights, notes, used };
 }
 
@@ -234,11 +283,11 @@ export function displaceModel(input: FinishSource, maps: Map<number, DecodedMaps
   const s = { ...DISPLACE_DEFAULTS, ...settings };
   const src = weldSource(input);
   // no maps, or none of their relief: Mesh alone
-  const meshOnly = !maps.size || s.strength === 0;
+  const meshOnly = !maps.size || s.strength === 0 || s.source === 'none';
   const sub = (lo: number, hi: number): Progress | undefined => progress && ((f, t) => progress(lo + (hi - lo) * f, t));
   progress?.(0, 'Evening out the mesh');
   const base = engineMesh(src);
-  const even = evenOut(base, s.targetVertices, s.smooth, sub(0, 0.4));
+  const even = evenOut(base, s.targetVertices, s.smooth, sub(0, 0.4), s.method);
   const carrier = even.mesh;
   const notes = [...even.notes];
   progress?.(0.4, meshOnly ? 'Evened out' : 'Working out the heights');

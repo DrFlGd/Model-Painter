@@ -180,6 +180,45 @@ export function highpass(g: Grid, sigma: number): Grid {
   return out;
 }
 
+/**
+ * How far slopes are from being those of any real surface: the mean size of
+ * their curl (the slopes around every square of four texels added up) over
+ * the texels with some slope (and in `mask`, when given) (Dark STL's
+ * curl_energy).
+ */
+export function curlEnergy(p: Grid, q: Grid, mask?: Uint8Array | null): number {
+  const { width: w, height: h } = p, P = p.data, Q = q.data;
+  const fx = (x: number, y: number) => (x < w - 1 ? 0.5 * (P[y * w + x] + P[y * w + x + 1]) : 0);
+  const fy = (x: number, y: number) => (y < h - 1 ? 0.5 * (Q[y * w + x] + Q[(y + 1) * w + x]) : 0);
+  let sum = 0, n = 0;
+  for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
+    const i = y * w + x;
+    if (!(Math.abs(P[i]) + Math.abs(Q[i]) > 1e-3) || (mask && !mask[i])) continue;
+    sum += Math.abs(fy(x + 1, y) - fy(x, y) - (fx(x, y + 1) - fx(x, y)));
+    n++;
+  }
+  return n ? sum / n : 0;
+}
+
+/**
+ * Which way a normal map's green channel points, read from the picture
+ * (Dark STL's detect_convention): slopes from a real height field have no
+ * curl, and green read the wrong way round gives them a lot, so the reading
+ * with less wins. Block compression adds texel-sized noise, so the slopes
+ * are blurred by `sigma` texels first. `ratio` above 1 says how clear the
+ * choice is (Dark STL calls it unclear under 1.3); with nothing to tell them
+ * apart (a flat map) it is OpenGL, as glTF has it.
+ */
+export function detectConvention(pic: Picture, mask?: Uint8Array | null, sigma = 1.5): { convention: 'opengl' | 'directx'; ratio: number } {
+  let { p, q } = normalSlopes(pic, 'directx');
+  if (sigma > 0) { p = gaussian(p, sigma); q = gaussian(q, sigma); }
+  const eDx = curlEnergy(p, q, mask);
+  const flipped = { width: q.width, height: q.height, data: q.data.map((x) => -x) };
+  const eGl = curlEnergy(p, flipped, mask);
+  if (eDx === eGl) return { convention: 'opengl', ratio: 1 };
+  return eDx < eGl ? { convention: 'directx', ratio: (eGl + 1e-9) / (eDx + 1e-9) } : { convention: 'opengl', ratio: (eDx + 1e-9) / (eGl + 1e-9) };
+}
+
 /** A normal map integrated into heights (texels) over the picture, with a high-pass of `detail` × its larger side (Dark STL's height_from_normal_map with no mask). */
 export function heightFromNormalMap(pic: Picture, convention: 'opengl' | 'directx' = 'opengl', detail = 1 / 16): Grid {
   const { p, q } = normalSlopes(pic, convention);

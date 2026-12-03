@@ -20,7 +20,7 @@ import { paintFromPhotos, photoLayers, suggestFromPhotos } from '../core/photo/p
 import type { PhotoLayer } from '../core/photo/project.ts';
 import { suggestMixes } from '../core/mixing/palette.ts';
 import { colourReliefModel } from '../core/relief/colour-relief.ts';
-import { carry, displaceModel, weldSource, type DecodedMaps } from '../core/relief/displace.ts';
+import { carry, displaceModel, overrideMaps, weldSource, type DecodedMaps } from '../core/relief/displace.ts';
 import { textureRelief } from '../core/relief/texture-relief.ts';
 import { thickness } from '../core/relief/room.ts';
 import { lithophane } from '../core/relief/lithophane.ts';
@@ -145,7 +145,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
       }
       case 'relief-displace': {
         const maps = new Map<number, DecodedMaps>();
-        for (const m of r.maps) {
+        for (const m of overrideMaps(r.maps, r.overrides)) {
           progress(0, `Reading ${m.name}`);
           const pic = await decodePicture(m.name, m.bytes);
           const entry = maps.get(m.material) ?? {};
