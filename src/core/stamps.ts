@@ -29,6 +29,7 @@ import { PaintModel, MAX_DEPTH, MAX_PAINT, type FaceState, type LabelImage, type
 import { surfaceMap, stampFrame, mapPoint, faceNormal, vertexFaces, MapLocator, type Vec3, type VertexFaces, type SurfaceMap } from './surface-map.ts';
 import { decodePaint, encodePaint, collapse, majority, splitLong, setLeaf, CORNERS, type PaintNode, type Bary } from './paint-tree.ts';
 import { manifold } from './solid.ts';
+import { closestPoint } from './paint-ops/geodesic.ts';
 
 export type StampMode = 'projection' | 'wrap';
 export type StampKind = 'picture' | 'icon' | 'emoji' | 'text';
@@ -460,6 +461,23 @@ export class StampStack implements UndoState {
     }
   }
 
+  /**
+   * Lays `records` on the paint as it is, with no step of undo (on a model
+   * made again from another): `under(f)` is the paint under them on a
+   * triangle they cover (null: the paint there now), and they are painted
+   * over it.
+   */
+  relay(records: StampRecord[], under: (f: number) => FaceState | null): void {
+    this.records = records.slice();
+    this.base = new Map();
+    this.written = new Map();
+    this.moved();
+    const faces = new Set<number>();
+    for (const r of this.records) if (!r.hidden) for (const f of this.footprint(r)) faces.add(f);
+    for (const f of faces) { const s = under(f); if (s) this.base.set(f, s); }
+    if (faces.size) this.repaint(faces);
+  }
+
   /** Where a stamp lies (for the page's outline and handles). */
   place(r: StampRecord): StampPlace {
     return this.cache.get(r)?.place ?? stampPlace(this.paint, r, this.tables);
@@ -683,6 +701,54 @@ export function makeStamp(paint: PaintModel, s: NewStamp): StampRecord {
     up: toFaceLocal(mesh, s.face, s.up),
     ...(s.mode === 'projection' ? { look: toFaceLocal(mesh, s.face, look) } : {}),
   };
+}
+
+/** The paint under a stamp as one colour (its finer paint follows triangles that are not there on another model). */
+const plainly = (s: FaceState | undefined): FaceState | null => (s ? { m: s.m, code: undefined } : null);
+
+/**
+ * The stamps of `from` laid on `to`, a model made from it (made watertight,
+ * given relief): each at the nearest point of `to` facing its way. The paint
+ * under them is taken from `from` (one colour a triangle), or with
+ * `painted: 'under'` is `to`'s own (made from the paint under the stamps). A
+ * stamp `keep` turns down stays only as paint. Returns how many did.
+ */
+export function carryStamps(from: StampStack, to: StampStack, o: { keep?: (r: StampRecord) => boolean; painted?: 'stamped' | 'under' } = {}): number {
+  const a = from.paint, b = to.paint;
+  const out: StampRecord[] = [];
+  for (const r of from.records) {
+    if (o.keep && !o.keep(r)) continue;
+    const p = a.point(r.at.face, r.at.weights);
+    const hit = closestPoint(b, p, faceNormal(a.mesh, r.at.face)) ?? closestPoint(b, p);
+    if (!hit) continue;
+    const up = fromFaceLocal(a.mesh, r.at.face, r.up);
+    const look = r.look ? fromFaceLocal(a.mesh, r.at.face, r.look) : null;
+    out.push({ ...r, at: { face: hit.face, weights: hit.weights }, up: toFaceLocal(b.mesh, hit.face, up), ...(look ? { look: toFaceLocal(b.mesh, hit.face, look) } : {}) });
+  }
+  if (o.painted === 'under') { to.relay(out, () => null); return from.records.length - out.length; }
+  const under = from.under;
+  const C = b.centroids, N = b.faceNormals;
+  to.relay(out, (f) => {
+    const hit = closestPoint(a, [C[f * 3], C[f * 3 + 1], C[f * 3 + 2]], [N[f * 3], N[f * 3 + 1], N[f * 3 + 2]]);
+    return hit ? plainly(under.get(hit.face)) : null;
+  });
+  return from.records.length - out.length;
+}
+
+/**
+ * The stamps of a mirrored model on it (the same triangles, their second and
+ * third corners swapped; `flip` mirrors a direction), its paint mirrored from
+ * the paint under them: each where it was, still reading the right way round.
+ */
+export function mirrorStamps(records: StampRecord[], before: PaintModel['mesh'], to: StampStack, flip: (v: Vec3) => Vec3): void {
+  const after = to.paint.mesh;
+  const out = records.map((r) => {
+    const f = r.at.face, w = r.at.weights;
+    const up = flip(fromFaceLocal(before, f, r.up));
+    const look = r.look ? flip(fromFaceLocal(before, f, r.look)) : null;
+    return { ...r, at: { face: f, weights: [w[0], w[2], w[1]] as [number, number, number] }, up: toFaceLocal(after, f, up), ...(look ? { look: toFaceLocal(after, f, look) } : {}) };
+  });
+  to.relay(out, () => null);
 }
 
 /** The same stamp at another place (a triangle, weights, and the view's up and direction there). */
