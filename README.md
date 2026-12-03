@@ -25,8 +25,9 @@ dialog).
 The tabs down the left are in the order you work: **Model** (open it, its
 elements, size and orientation), **Pose** (only for a model with a
 skeleton), **Repair** (Quick repair and the other surface repairs, then
-**Make watertight**, which makes the edited model, with gaps, loose bits,
-hollowing, a flat bottom and a base), **Texture** (Basic: paint it from its
+**Make watertight**, which makes the edited model, then repairs made on it
+one at a time: narrow gaps closed, loose bits removed, hollowing, a flat
+bottom and a base), **Texture** (Basic: paint it from its
 textures; Advanced: a material's texture, Paint custom texture, a photo or a
 generated picture), **Paint**, **Remesh** (optional), **Cut** and **Print
 Review** (the printer, colour changes, checks, wall thickness, plates and
@@ -95,10 +96,14 @@ below in their old order.
    together (a dome, plates and towers, each open along the ground) gets a
    floor, and the space under its roof is filled; a piece that stops just
    short of the ground is carried down to it.
-   Hollows sealed inside it are filled; narrow gaps (a sleeve round an arm)
-   can be bridged under the surface, and loose bits removed. The bottom can
-   be cut flat and a round or square base added under the feet. **Hollow it
-   out** leaves walls as thick as you set (2 mm) with the inside empty, and
+   Hollows sealed inside it are filled. Then each repair below Make
+   watertight is a button of its own, made on the edited model as it is
+   (painted and changed since), one Undo step, listed in order under Model
+   steps on History and kept by a project; with no edited model yet, it is
+   made watertight first, in the same run. Narrow gaps (a sleeve round an
+   arm) can be bridged under the surface, and loose bits removed. The bottom
+   can be cut flat and a round or square base added under the feet. **Hollow
+   it out** leaves walls as thick as you set (2 mm) with the inside empty, and
    drain holes up through the bottom into each hollow, for less filament and
    time; the outside and its paint stay as they are, the inside is colour 1.
    The paint,

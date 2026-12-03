@@ -145,3 +145,74 @@ test('a fill whose point is nowhere near the other model is reported, not guesse
   assert.equal(r.missed.length, 1);
   assert.ok(a.faceMaterial.every((m) => m === 0));
 });
+
+test('a repair is a step of its own: recorded with its values, listed, and made again', async () => {
+  const rec = new RecipeRecorder(() => null);
+  rec.watertight();
+  rec.repaired({ kind: 'hollow', wall: 2, drainHoles: 2, drainDiameter: 3 });
+  rec.repaired({ kind: 'base', shape: 'square', height: 2.5, margin: 0 });
+  const recipe = parseRecipe(JSON.stringify(makeRecipe('Hollow on a base', rec.steps, { finish: { 'finish-hollow-wall': '2' }, base: 'square', save: {} })));
+  assert.equal(recipe.version, 2);
+  assert.deepEqual(recipe.steps.map(describeStep), ['Make it watertight', 'Hollow it out: 2 mm wall, 2 drain holes 3 mm wide', 'Add a square base, 2.5 mm thick, 0 mm past the feet']);
+  assert.ok(REPLAYABLE.repair);
+  const done: string[] = [];
+  const paint = new PaintModel(twoBoxes());
+  const r = await replay(recipe, {
+    paint: () => paint, palette: () => {},
+    watertight: async () => { done.push('watertight'); return true; },
+    // the base finds nothing to do on this model
+    repair: async (op) => { done.push(op.kind); return op.kind !== 'base'; },
+  });
+  assert.deepEqual(done, ['watertight', 'hollow', 'base']);
+  assert.equal(r.done, 2);
+  assert.deepEqual(r.missed, ['Add a square base, 2.5 mm thick, 0 mm past the feet']);
+  // a page that can't make repairs lists them as not done
+  const none = await replay(recipe, { paint: () => paint, palette: () => {}, watertight: async () => true });
+  assert.equal(none.done, 1);
+  assert.equal(none.skipped.length, 2);
+  // a repair with values out of range is a damaged step
+  assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 2, steps: [{ kind: 'repair', repair: { kind: 'hollow', wall: -1, drainHoles: 1, drainDiameter: 3 } }] }), /Step 1/);
+  assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 2, steps: [{ kind: 'repair', repair: { kind: 'melt' } }] }), /Step 1/);
+});
+
+test('a recipe of version 1 still makes the repairs its Make watertight settings had ticked, after making it watertight', async () => {
+  // as 0.16.0 kept them: the ticks, their values, and the base chosen
+  const finish = {
+    'finish-sheet': '1.2', 'finish-bottoms': true, 'finish-hollows': true,
+    'finish-gaps': true, 'finish-gap-mm': '0.75', 'finish-loose': false, 'finish-loose-pct': '1',
+    'finish-flatten': true, 'finish-flatten-mm': '0.4', 'finish-hollow': true, 'finish-hollow-wall': '3',
+    'finish-drain-holes': '5', 'finish-drain-d': '2.5', 'finish-base-height': '2', 'finish-base-margin': '4',
+  };
+  const old = parseRecipe({ format: 'model-painter-recipe', version: 1, name: 'Old', created: 1, settings: { finish, base: 'round', save: {} }, steps: [{ kind: 'fill-all', colour: 1 }, { kind: 'watertight' }] });
+  const ops: unknown[] = [];
+  const paint = new PaintModel(twoBoxes());
+  paint.usePalette(PALETTE);
+  const host = {
+    paint: () => paint, palette: () => {},
+    watertight: async () => { ops.push('watertight'); return true; },
+    repair: async (op: unknown) => { ops.push(op); return true; },
+  };
+  const r = await replay(old, host);
+  // in the order Make watertight made them: gaps, (no loose bits), flat bottom, base, hollow (at most 2 drain holes)
+  assert.deepEqual(ops, [
+    'watertight',
+    { kind: 'closeGaps', width: 0.75 },
+    { kind: 'flatten', depth: 0.4 },
+    { kind: 'base', shape: 'round', height: 2, margin: 4 },
+    { kind: 'hollow', wall: 3, drainHoles: 2, drainDiameter: 2.5 },
+  ]);
+  assert.equal(r.done, 6);
+  // nothing ticked and no base: only made watertight
+  ops.length = 0;
+  await replay(parseRecipe({ ...old, settings: { finish: { ...finish, 'finish-gaps': false, 'finish-flatten': false, 'finish-hollow': false }, base: 'none', save: {} } }), host);
+  assert.deepEqual(ops, ['watertight']);
+  // a recipe of today with the same settings: its repairs are its own steps, and the settings are only values
+  ops.length = 0;
+  await replay(makeRecipe('New', [{ kind: 'watertight' }], { finish, base: 'round', save: {} }), host);
+  assert.deepEqual(ops, ['watertight']);
+  // made watertight failed: no repairs after it
+  ops.length = 0;
+  const failed = await replay(old, { ...host, watertight: async () => { ops.push('watertight'); return false; } });
+  assert.deepEqual(ops, ['watertight']);
+  assert.deepEqual(failed.missed, ['Make it watertight']);
+});

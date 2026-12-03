@@ -1,8 +1,11 @@
 // Recipes: what was done to one model, kept by name to do again to another.
-// A recipe keeps the Finish tab's settings (watertight, base) and the Save
-// column's, and the paint steps in order: the palette, fills (everything,
-// a part, a region), screen stamps (text, pictures, shapes), changes of
-// colour and making it watertight. Points are kept relative to the model's
+// A recipe keeps the Repair tab's settings (Make watertight's and each
+// repair's values) and the Save column's, and the steps in order: the
+// palette, fills (everything, a part, a region), screen stamps (text,
+// pictures, shapes), changes of colour, making it watertight and each repair
+// made on the edited model (repairs.ts). A recipe of version 1 (up to
+// 0.16.0) had no repair steps: Make watertight made the repairs ticked in its
+// settings, and so it still does them, after each Make watertight. Points are kept relative to the model's
 // box, so a fill lands on the same place of a model of another size, and a
 // stamp is seen from the same place round the box, at the same size against
 // it. Brush strokes and painting from a model's own textures are listed but
@@ -12,12 +15,15 @@
 import type { RGB } from './colour.ts';
 import type { FillRule, FillMode } from './paint-fill.ts';
 import type { PaintModel, PaintOp, StampView } from './paint-model.ts';
+import type { RepairOp } from './finish.ts';
+import { legacyRepairs, repairToDo, validRepair } from './repairs.ts';
 
 export type Vec3 = [number, number, number];
 export interface Box { min: Vec3; max: Vec3 }
 
 export const RECIPE_FORMAT = 'model-painter-recipe';
-export const RECIPE_VERSION = 1;
+/** 2: repairs are steps of their own; in 1, Make watertight made those ticked in its settings */
+export const RECIPE_VERSION = 2;
 
 /** Where a stamp was seen from: eye and target from the box's middle, in box diagonals; `fov` vertical, degrees. */
 export interface RecipeView { eye: Vec3; target: Vec3; up: Vec3; fov: number }
@@ -36,6 +42,7 @@ export type RecipeStep =
   | { kind: 'fill'; colour: number; at: Vec3; rule: FillRule }
   | { kind: 'stamp'; view: RecipeView; width: number; height: number; labels: string }
   | { kind: 'watertight' }
+  | { kind: 'repair'; repair: RepairOp }
   | { kind: 'brush'; strokes: number }
   | { kind: 'other'; label: string };
 
@@ -50,7 +57,7 @@ export interface Recipe {
 
 /** Which steps are done again on another model; the others are listed only. */
 export const REPLAYABLE: Record<RecipeStep['kind'], boolean> = {
-  palette: true, remap: true, 'fill-all': true, fill: true, stamp: true, watertight: true, brush: false, other: false,
+  palette: true, remap: true, 'fill-all': true, fill: true, stamp: true, watertight: true, repair: true, brush: false, other: false,
 };
 
 const FILL_WORDS: Record<FillMode, string> = { colour: 'the colour there', crease: 'up to sharp edges', flat: 'the flat area', part: 'the part' };
@@ -64,6 +71,7 @@ export function describeStep(s: RecipeStep): string {
     case 'fill': return `Fill ${FILL_WORDS[s.rule.mode] ?? 'a region'} with colour ${s.colour + 1}`;
     case 'stamp': return `Stamp (${s.width} × ${s.height} px view)`;
     case 'watertight': return 'Make it watertight';
+    case 'repair': return repairToDo(s.repair);
     case 'brush': return `Brush: ${s.strokes} stroke${s.strokes === 1 ? '' : 's'} (not done again)`;
     case 'other': return `${s.label} (not done again)`;
   }
@@ -261,6 +269,9 @@ export class RecipeRecorder {
   /** The model was made watertight (its paint goes on on the new model). */
   watertight(): void { this.push({ kind: 'watertight' }); }
 
+  /** A repair was made on the edited model. */
+  repaired(op: RepairOp): void { this.push({ kind: 'repair', repair: { ...op } }); }
+
   private push(s: RecipeStep) {
     // a palette straight after a palette replaces it
     const last = this.steps[this.steps.length - 1];
@@ -300,6 +311,7 @@ function validStep(s: unknown): s is RecipeStep {
         && !!v && isVec(v.eye) && isVec(v.target) && isVec(v.up) && isNum(v.fov) && v.fov > 0 && v.fov < 180;
     }
     case 'watertight': return true;
+    case 'repair': return validRepair(o.repair);
     case 'brush': return Number.isInteger(o.strokes);
     case 'other': return typeof o.label === 'string';
     default: return false;
@@ -336,6 +348,8 @@ export interface ReplayHost {
   palette(colours: RGB[], names: string[], paint: PaintModel): void;
   /** makes the model watertight with the settings as they are; false when it failed */
   watertight(): Promise<boolean>;
+  /** makes a repair on the edited model (making it first when there is none); false when it found nothing to do or failed */
+  repair?(op: RepairOp): Promise<boolean>;
 }
 
 export interface ReplayResult { done: number; skipped: string[]; missed: string[] }
@@ -347,14 +361,26 @@ export interface ReplayResult { done: number; skipped: string[]; missed: string[
  */
 export async function replay(recipe: Recipe, host: ReplayHost, progress?: (done: number, of: number) => void): Promise<ReplayResult> {
   const out: ReplayResult = { done: 0, skipped: [], missed: [] };
+  const repair = async (op: RepairOp) => {
+    const s: RecipeStep = { kind: 'repair', repair: op };
+    if (!host.repair) out.skipped.push(describeStep(s));
+    else if (await host.repair(op)) out.done++;
+    else out.missed.push(describeStep(s));
+  };
+  // a recipe of version 1: Make watertight made the repairs ticked in its settings too
+  const withWatertight = recipe.version < 2 && recipe.settings ? legacyRepairs(recipe.settings.finish, recipe.settings.base) : [];
   for (let i = 0; i < recipe.steps.length; i++) {
     const s = recipe.steps[i];
     progress?.(i, recipe.steps.length);
     if (!REPLAYABLE[s.kind]) { out.skipped.push(describeStep(s)); continue; }
     if (s.kind === 'watertight') {
-      if (await host.watertight()) out.done++; else out.missed.push(describeStep(s));
+      if (await host.watertight()) {
+        out.done++;
+        for (const op of withWatertight) await repair(op);
+      } else out.missed.push(describeStep(s));
       continue;
     }
+    if (s.kind === 'repair') { await repair(s.repair); continue; }
     const paint = host.paint();
     if (!paint) throw new Error('Open a model first.');
     const box = boxOf(paint.mesh.positions);

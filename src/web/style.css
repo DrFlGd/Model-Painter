@@ -570,7 +570,7 @@ canvas.picking-faces { cursor: crosshair; }
 .model-steps #clean-none { margin: 4px 0 0; }
 .relief-applied { margin-top: 6px; }
 .relief-applied ol { margin: 0; padding-left: 18px; }
-.relief-applied .actions { margin-top: 8px; }
+.relief-applied .actions { margin-top: 8px; flex-wrap: wrap; }
 .relief-applied .actions button { min-height: 30px; font-size: 12px; padding: 0 8px; }
 #history-step .history { max-height: none; }
 
