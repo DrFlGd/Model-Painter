@@ -51,6 +51,21 @@ export interface MaterialMaps {
   detailNormal?: MapRef & { strength?: number };
 }
 
+/** What a listed texture is for (docs/INTERCHANGE.md §4.5): normal maps are in §4.2's convention, height maps grey as §4.3's. */
+export type TextureRole = 'colour' | 'normal' | 'detailNormal' | 'height' | 'other';
+export const TEXTURE_ROLES: readonly TextureRole[] = ['colour', 'normal', 'detailNormal', 'height', 'other'];
+
+/** A texture a file lists for its model (docs/INTERCHANGE.md §4.5), and what it is for. */
+export interface ListedTexture {
+  texture: TextureRef;
+  role: TextureRole;
+}
+
+/** What a model made from `m` (cleaned, mirrored, made watertight, given relief) keeps of it besides its arrays: its parts' names and its listed textures. */
+export function carried(m: Pick<ImportedModel, 'groupNames' | 'textures'>): Pick<ImportedModel, 'groupNames' | 'textures'> {
+  return { ...(m.groupNames ? { groupNames: m.groupNames } : {}), ...(m.textures ? { textures: m.textures } : {}) };
+}
+
 /** Slicer paint the file already had (a painted 3MF): every triangle's colour, the codes of those painted in part, and the colours. */
 export interface ModelPaint {
   faceMaterial: Uint8Array;
@@ -73,7 +88,11 @@ export interface ImportedModel {
   faceMaterial: Uint16Array;
   /** the part of the file every triangle is in (a mesh, an object): finishing makes each part solid on its own when they tangle */
   faceGroup: Uint32Array;
+  /** the parts' names where the file gives them (docs/INTERCHANGE.md §3.1), by `faceGroup` value ('' for a part without one) */
+  groupNames?: string[];
   materials: ModelMaterial[];
+  /** every texture the file lists for the model (docs/INTERCHANGE.md §4.5), with its role: any colour one can colour any material */
+  textures?: ListedTexture[];
   paint?: ModelPaint;
   /** the unit the file's numbers are in, when it says or it can be told: a print is sized from it */
   units: 'mm' | 'cm' | 'm' | 'in' | 'unknown';
