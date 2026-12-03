@@ -43,6 +43,11 @@
             <button type="button" role="menuitem" data-press="scene-part-rename" data-key="F2">Rename part</button>
             <button type="button" role="menuitem" data-press="scene-part-merge">Merge parts</button>
             <button type="button" role="menuitem" data-press="scene-part-faces">Select the parts' faces</button>
+            <div class="menu-sep" role="separator"></div>
+            <button type="button" role="menuitemcheckbox" data-press="scene-part-move" data-check="pressed" aria-checked="false" data-key="W">Move parts</button>
+            <button type="button" role="menuitemcheckbox" data-press="scene-part-turn" data-check="pressed" aria-checked="false" data-key="R">Turn parts</button>
+            <button type="button" role="menuitemcheckbox" data-press="scene-part-size" data-check="pressed" aria-checked="false" data-key="S">Size parts</button>
+            <button type="button" role="menuitem" data-press="scene-part-drop">Drop parts to the bed</button>
           </div>
         </div>
         <div class="menu-wrap">
@@ -899,6 +904,25 @@
           <g data-axis="z" class="axis axis-z"><line x1="0" y1="0" x2="0" y2="-30" /><circle cx="0" cy="-30" r="8" /><text x="0" y="-30">Z</text></g>
         </svg>
         <div class="stage-bottom">
+          <div class="handles-bar tool-group hidden" id="handles-bar" role="group" aria-label="Move, turn or size the parts selected">
+            <div class="segmented handles-modes" id="handles-modes" role="group" aria-label="Handles">
+              <button type="button" data-handles="move" data-icon="move" aria-pressed="false" aria-label="Move" title="Move: arrows along X, Y and Z (W)"></button>
+              <button type="button" data-handles="turn" data-icon="rotate" aria-pressed="false" aria-label="Turn" title="Turn: rings round X, Y and Z (R)"></button>
+              <button type="button" data-handles="size" data-icon="resize" aria-pressed="false" aria-label="Size" title="Size: along one axis or every way (S)"></button>
+            </div>
+            <span class="handles-name" id="handles-name">Move by</span>
+            <span class="handles-axes" id="handles-axes">
+              <label class="val handles-axis" data-axis="x"><span class="axis-tag">X</span><input type="number" id="handles-x" step="1" value="0" aria-label="Move along X, in mm" /></label>
+              <label class="val handles-axis" data-axis="y"><span class="axis-tag">Y</span><input type="number" id="handles-y" step="1" value="0" aria-label="Move along Y, in mm" /></label>
+              <label class="val handles-axis" data-axis="z"><span class="axis-tag">Z</span><input type="number" id="handles-z" step="1" value="0" aria-label="Move along Z, in mm" /></label>
+              <span class="unit" id="handles-unit">mm</span>
+            </span>
+            <button type="button" class="icon hidden" id="handles-same" data-icon="lock" data-icon-size="16" aria-pressed="true" aria-label="Same on every axis" title="Same on every axis: one number sizes it every way, keeping its proportions"></button>
+            <button type="button" id="handles-apply" title="Apply the numbers (Enter in a box)">Apply</button>
+            <span class="handles-sep" aria-hidden="true"></span>
+            <button type="button" id="handles-drop" data-icon="dropToBed" data-icon-size="16" title="Drop to the bed: the lowest point of the parts selected onto the bed">Drop to the bed</button>
+            <button type="button" class="icon" id="handles-done" data-icon="close" data-icon-size="16" aria-label="Put the handles down" title="Put the handles down (Esc)"></button>
+          </div>
           <div class="section-bar tool-group hidden" id="section-bar" role="group" aria-label="Section">
             <span class="section-name" aria-hidden="true">Cut across</span>
             <div class="segmented section-axis" id="section-axis" role="group" aria-label="Cut across">
@@ -950,6 +974,12 @@
               <button type="button" class="icon" id="scene-part-rename" data-icon="rename" data-icon-size="18" aria-label="Rename" title="Rename the part (F2, or double-click its name)" disabled></button>
               <button type="button" class="icon" id="scene-part-merge" data-icon="merge" data-icon-size="18" aria-label="Merge" title="Merge: select two parts or more" disabled></button>
               <button type="button" class="icon" id="scene-part-faces" data-icon="selectFaces" data-icon-size="18" aria-label="Select its faces" title="Select its faces: select a part first" disabled></button>
+              <div class="scene-part-handles" id="scene-part-handles" role="group" aria-label="Handles on the parts selected">
+                <button type="button" id="scene-part-move" data-icon="move" data-icon-size="16" aria-pressed="false" aria-controls="handles-bar" title="Move: select a part first" disabled>Move</button>
+                <button type="button" id="scene-part-turn" data-icon="rotate" data-icon-size="16" aria-pressed="false" aria-controls="handles-bar" title="Turn: select a part first" disabled>Turn</button>
+                <button type="button" id="scene-part-size" data-icon="resize" data-icon-size="16" aria-pressed="false" aria-controls="handles-bar" title="Size: select a part first" disabled>Size</button>
+                <button type="button" class="icon" id="scene-part-drop" data-icon="dropToBed" data-icon-size="18" aria-label="Drop to the bed" title="Drop to the bed: select a part first" disabled></button>
+              </div>
             </div>
             <ul id="clean-parts" class="scene-parts" role="listbox" aria-multiselectable="true" aria-label="The model's parts"></ul>
             <p id="clean-parts-none" class="small muted hidden">It is all one part.</p>

@@ -28,8 +28,9 @@
 // click (a face, a surface, a piece, a material, a part), removed, made a part, kept alone (smoke-select.mjs). Then the
 // view's cube and aids and the Scene tab (smoke-scene.mjs), the parts in Scene selected, renamed and merged
 // (smoke-parts.mjs), and painting both sides at once and side by side (smoke-paint2.mjs), then the
-// view's Section and Measure, in every workspace (smoke-inspect.mjs), Lay flat on Model (smoke-flat.mjs), and
-// variants kept, switched and compared (smoke-variants.mjs). Run with
+// view's Section and Measure, in every workspace (smoke-inspect.mjs), Lay flat on Model (smoke-flat.mjs),
+// variants kept, switched and compared (smoke-variants.mjs), and handles on a part selected in Scene: moved,
+// turned, sized and dropped to the bed, by numbers and by a drag (smoke-handles.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -50,6 +51,7 @@ import { smokeParts } from './smoke-parts.mjs';
 import { smokeInspect } from './smoke-inspect.mjs';
 import { smokeFlat } from './smoke-flat.mjs';
 import { smokeVariants } from './smoke-variants.mjs';
+import { smokeHandles } from './smoke-handles.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
@@ -2294,6 +2296,9 @@ await smokeFlat({ page, check, open, out });
 // Variants in Scene: the work kept under names, switched between, two compared side by side with their numbers, and
 // kept in the project file (smoke-variants.mjs)
 await smokeVariants({ page, check, open, out });
+// handles on the parts selected in Scene: moved by numbers and by a drag, turned, sized, dropped to the bed, each a step
+// taken away on History, the other parts staying where they were, a project reopened (smoke-handles.mjs)
+await smokeHandles({ page, check, open, out });
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

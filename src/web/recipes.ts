@@ -10,7 +10,7 @@
 import { PaintModel } from '../core/paint-model.ts';
 import {
   RecipeRecorder, makeRecipe, parseRecipe, replay, describeStep, REPLAYABLE,
-  type Recipe, type RecipeSettings, type RecipeStep, type RecordedView, type ReplayResult,
+  type Recipe, type RecipeSettings, type RecipeStep, type PartStep, type RecordedView, type ReplayResult,
 } from '../core/recipe.ts';
 import type { RGB } from '../core/colour.ts';
 import type { FileSource } from '../core/model.ts';
@@ -37,8 +37,8 @@ export interface RecipeHost {
   watertight(): Promise<boolean>;
   /** a repair on the edited model, as its button on Repair makes it (making the edited model first when there is none); whether it changed the model */
   repair(op: RepairOp): Promise<boolean>;
-  /** a part renamed or merged as a recipe says, its parts matched by name (Scene, scene-parts.ts); true, or why not */
-  parts?(step: RecipeStep & { kind: 'part-rename' | 'part-merge' }): Promise<true | string>;
+  /** a part renamed, merged or moved as a recipe says, its parts matched by name (Scene, scene-parts.ts); true, or why not */
+  parts?(step: PartStep): Promise<true | string>;
   /** after a recipe was applied: the paint info, the buttons, the view */
   applied(): void;
   /** opens a model as a drop would; whether it opened */

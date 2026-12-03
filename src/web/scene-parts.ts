@@ -10,7 +10,9 @@
 // and merges are clean-up steps (core/clean/steps.ts), listed under History
 // and taken away there, kept by projects, recorded by recipes. Like the eye,
 // they change the original only: with the edited model shown they refuse,
-// and the note says why.
+// and the note says why. Under them, Move, Turn and Size put handles on the
+// parts selected in the view, and Drop puts them on the bed
+// (part-handles.ts); each is a `move` step, made here.
 
 import { h } from './prepare-image.ts';
 import { icon } from './icons.ts';
@@ -18,7 +20,9 @@ import { FaceOverlay } from './face-overlay.ts';
 import type { SourceControl, SourceSession } from './source.ts';
 import { cleanName, idCount, listed, madeParts, partNames, partsPlan, PART_NAME_MAX, type CleanOp, type CleanState } from '../core/clean/steps.ts';
 import { attachPart, slotOfPart } from '../core/pose/attach.ts';
-import { planPartStep, type OpenPart, type RecipePart, type RecipeStep } from '../core/recipe.ts';
+import { boxOf, planPartStep, type OpenPart, type PartStep, type RecipePart, type RecipeStep } from '../core/recipe.ts';
+import { absoluteMove, middleOf, partsBox, relativeMove, shiftOf, translation, viewToModel } from '../core/part-move.ts';
+import type { MoveHow } from '../core/clean/steps.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -70,6 +74,8 @@ export class PartsList {
   onRecipe: ((step: RecipeStep) => void) | null = null;
   /** whether faces are being selected under Select (the parts' tint then stands aside for that selection) */
   faceSelecting: () => boolean = () => false;
+  /** the selection or what can be done with it changed (the handles follow it) */
+  onSelection: (() => void) | null = null;
 
   constructor(control: SourceControl, host: PartsHost) {
     this.control = control;
@@ -256,6 +262,14 @@ export class PartsList {
     set('scene-part-rename', k === 1 && !attached, k !== 1 ? 'Rename: select one part (or double-click its name, or press F2)' : attached ? 'A part of a model attached keeps its name' : 'Rename the part (F2, or double-click its name)');
     set('scene-part-merge', k >= 2 && !attached, k < 2 ? 'Merge: select two parts or more (Ctrl or Shift click)' : attached ? 'Parts of a model attached can\'t be merged' : `Merge them into one part, named ${rows[0]?.name ?? ''}`);
     set('scene-part-faces', k >= 1, k ? 'Select their faces under Select on Model, to remove them, keep only them, grow them…' : 'Select its faces: select a part first');
+    // the handles: on parts of this model that are in it
+    const why = !k ? 'select a part first' : attached ? 'a part of a model attached is placed on Pose' : rows.every((r) => r.off) ? (k === 1 ? 'it is left out (its eye is shut)' : 'they are left out (their eyes are shut)') : null;
+    const them = k === 1 ? 'the part' : 'the parts';
+    set('scene-part-move', !why, why ? `Move: ${why}` : `Move ${them}: arrows in the view along X, Y and Z, and the numbers under it (W)`);
+    set('scene-part-turn', !why, why ? `Turn: ${why}` : `Turn ${them}: rings in the view round X, Y and Z (R)`);
+    set('scene-part-size', !why, why ? `Size: ${why}` : `Size ${them}: handles in the view, along one axis or every way (S)`);
+    set('scene-part-drop', !why, why ? `Drop to the bed: ${why}` : `Drop ${them} to the bed: the lowest point onto the bed`);
+    this.onSelection?.();
   }
 
   /** The parts selected, tinted on the model in the selection's blue. */
@@ -365,6 +379,35 @@ export class PartsList {
 
   /** The groups selected (in the order they were). */
   get selected(): number[] { return this.picked.slice(); }
+
+  /** The parts selected that the handles move (in the model, not of a model attached), with their names; null when one is attached or none is in. */
+  movable(): { groups: number[]; names: string[] } | null {
+    const rows = this.picked.map((g) => this.rows.find((r) => r.group === g)).filter((r): r is Row => !!r);
+    if (!rows.length || rows.some((r) => r.attached)) return null;
+    const on = rows.filter((r) => !r.off);
+    return on.length ? { groups: on.map((r) => r.group), names: on.map((r) => r.name) } : null;
+  }
+
+  /** Why parts can't be changed now (the edited model shown), said on the note; true when refused. */
+  refused(): boolean { return this.refuse(); }
+
+  /**
+   * The parts moved, turned or sized by `matrix` (the model's own frame and
+   * units, as a `move` step keeps it): a step on the original, recorded by a
+   * recipe as a share of the model's box. True when it was made.
+   */
+  async move(groups: number[], names: string[], matrix: number[], how: MoveHow, by: string, what: string): Promise<boolean> {
+    if (this.refuse()) return false;
+    const m = this.control.host.model();
+    const box = m ? partsBox(m.original, m.model.mesh.triangles, m.model.faceGroup, groups) : null;
+    const ok = await this.host.add({ op: 'move', groups, names, matrix, how, ...(by ? { by } : {}) }, what);
+    if (ok && m && box) {
+      const whole = boxOf(m.original);
+      const rows = groups.map((g) => this.rows.find((r) => r.group === g)).filter((r): r is Row => !!r);
+      this.onRecipe?.({ kind: 'part-move', parts: rows.map((r) => this.recipePart(r)), how, ...(by ? { by } : {}), move: relativeMove(matrix, middleOf(box), whole.max.map((v, d) => v - whole.min[d])) });
+    }
+    return ok;
+  }
 
   // ---------- what is done with them ----------
 
@@ -479,16 +522,32 @@ export class PartsList {
     return this.rows.map((r) => ({ group: r.group, name: r.name, own: r.own, named: r.named, changeable: !r.attached }));
   }
 
-  /** A recipe's rename or merge done on the model open, its parts matched by name (or number); true, or why not. */
-  async replay(step: RecipeStep & { kind: 'part-rename' | 'part-merge' }): Promise<true | string> {
+  /** A recipe's rename, merge or move done on the model open, its parts matched by name (or number); true, or why not. */
+  async replay(step: PartStep): Promise<true | string> {
     this.render();
     if (this.blocked) return 'parts change only on the original';
     if (!this.session) return 'no model is open';
     const plan = planPartStep(step, this.openParts());
     if ('why' in plan) return plan.why;
+    if (plan.op === 'move' && step.kind === 'part-move') {
+      // about the parts' middle on this model, as far across its box
+      const m = this.control.host.model();
+      const box = m ? partsBox(m.original, m.model.mesh.triangles, m.model.faceGroup, plan.groups) : null;
+      if (!m || !box) return 'its parts have no faces here (they may be left out)';
+      const whole = boxOf(m.original);
+      let matrix = absoluteMove(step.move, middleOf(box), whole.max.map((v, d) => v - whole.min[d]));
+      if (step.how === 'drop') {
+        // to the bed: worked out again on this model, as it stands on the plate now
+        const placed = partsBox(m.model.mesh.positions, m.model.mesh.triangles, m.model.faceGroup, plan.groups);
+        if (!placed || Math.abs(placed.min[2]) < 1e-4) return 'they are on the bed already';
+        matrix = viewToModel(translation([0, 0, -placed.min[2]]), m.turn, m.scale, shiftOf(m.original.subarray(0, 3), m.model.mesh.positions.subarray(0, 3), m.turn, m.scale));
+      }
+      const ok = await this.host.add({ op: 'move', groups: plan.groups, names: plan.names, matrix, how: step.how, ...(step.by ? { by: step.by } : {}) }, 'Moving parts');
+      return ok || 'the model could not be made again';
+    }
     const ok = plan.op === 'rename'
       ? await this.host.add({ op: 'rename', group: plan.group, name: plan.name, from: plan.from }, 'Renaming a part')
-      : await this.host.add({ op: 'merge', groups: plan.groups, names: plan.names }, 'Merging parts');
+      : await this.host.add({ op: 'merge', groups: plan.groups!, names: plan.names }, 'Merging parts');
     return ok || 'the model could not be made again';
   }
 

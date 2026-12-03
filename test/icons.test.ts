@@ -25,6 +25,8 @@ const ADDED = [
   'expand', 'history', 'compare', 'scene', 'stats', 'symmetry', 'mix', 'chevronUp', 'painted',
   // Scene's parts: their faces selected under Select (0.17.x)
   'selectFaces',
+  // the handles on the parts selected: dropped to the bed (0.17.4)
+  'dropToBed',
 ];
 
 const ELEMENTS = new Set(['path', 'circle', 'rect', 'line', 'ellipse', 'polyline', 'polygon', 'g']);

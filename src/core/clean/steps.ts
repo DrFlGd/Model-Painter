@@ -37,6 +37,16 @@
 //   `partsOff` (Scene's eye on it puts all of them in or takes all out), so
 //   taking the merge away leaves each part out or in as it was (see
 //   `partsPlan`).
+// - `move`: the parts `groups` moved, turned or sized by `matrix` (3 × 4,
+//   row-major, in the model's own units and frame: p' = M p + t); `how` says
+//   which (move, turn, size, drop: to the bed), `names` and `by` are for the
+//   step's words. Parts are named by number, as for a merge: it moves the
+//   faces in them when it is done (none, when their `part` step is taken
+//   away). A vertex a moved part shares with a part that stays is split in
+//   two first, so the neighbour stays where it was. Faces keep their ids,
+//   UVs, colours and materials; a matrix that mirrors turns the faces round
+//   (as `fix_normals` does) so they still face out. A moved vertex keeps the
+//   vertex it came from (`vsrc`), so the page can tell where it was.
 // Dark STL's `transform` step is the Model tab's size and turn here.
 //
 // Millimetres are on the print. A step keeps `scale`, the print's
@@ -48,7 +58,10 @@ import { findHiddenFaces, findHiddenParts, findHoles, findSheets, type Progress 
 import { KdTree } from './spatial.ts';
 import { ATTACH_PART } from '../pose/attach.ts';
 
-export const OPS = ['remove', 'fill_holes', 'dedupe', 'weld', 'fix_normals', 'part', 'keep', 'rename', 'merge'] as const;
+export const OPS = ['remove', 'fill_holes', 'dedupe', 'weld', 'fix_normals', 'part', 'keep', 'rename', 'merge', 'move'] as const;
+/** What a `move` step did, for its words: moved, turned, sized, or dropped to the bed. */
+export const MOVE_HOWS = ['move', 'turn', 'size', 'drop'] as const;
+export type MoveHow = (typeof MOVE_HOWS)[number];
 export const REMOVE_KINDS = ['hidden_parts', 'hidden_faces', 'sheets', 'selection'] as const;
 export type CleanOpName = (typeof OPS)[number];
 export type RemoveKind = (typeof REMOVE_KINDS)[number];
@@ -78,6 +91,10 @@ export interface CleanOp {
   /** `merge`: the parts made one (the first gathers the others), and what they were called */
   groups?: number[];
   names?: string[];
+  /** `move`: the parts' new place, 3 × 4 row-major in the model's units (p' = M p + t), what it was, and in words */
+  matrix?: number[];
+  how?: MoveHow;
+  by?: string;
   /** the print's millimetres per unit of the model when the step was made */
   scale?: number;
 }
@@ -255,6 +272,25 @@ export function checkOp(raw: unknown): CleanOp {
     if (groups.length < 2) throw new Error(`a merge names two parts or more: ${JSON.stringify(raw)}`);
     out.groups = groups;
     out.names = names;
+  } else if (kind === 'move') {
+    const groups: number[] = [];
+    const names: string[] = [];
+    (Array.isArray(op.groups) ? op.groups : []).forEach((x, i) => {
+      const g = partNumber(x);
+      if (g === null || groups.includes(g)) return;
+      groups.push(g);
+      names.push(cleanName(Array.isArray(op.names) ? op.names[i] : '') || `Part ${g + 1}`);
+    });
+    if (!groups.length) throw new Error(`a part moved names its parts: ${JSON.stringify(raw)}`);
+    const m = Array.isArray(op.matrix) && op.matrix.length === 12 ? op.matrix.map((x) => (typeof x === 'number' || typeof x === 'string' ? Number(x) : NaN)) : null;
+    if (!m || !m.every((x) => Number.isFinite(x) && Math.abs(x) < 1e12)) throw new Error(`a part moved says where to: ${JSON.stringify(raw)}`);
+    if (!(Math.abs(det3(m)) > 1e-12)) throw new Error('a part cannot be sized to nothing');
+    out.groups = groups;
+    out.names = names;
+    out.matrix = m;
+    out.how = MOVE_HOWS.includes(op.how as MoveHow) ? (op.how as MoveHow) : 'move';
+    const by = cleanName(op.by);
+    if (by) out.by = by;
   } else if (kind === 'fill_holes') out.size_mm = num(op.size_mm, 5, 0.01, 10000);
   else if (kind === 'dedupe') out.distance_mm = num(op.distance_mm, 0.01, 0, 10);
   else if (kind === 'weld') out.distance_mm = num(op.distance_mm, 0.01, 0, 100);
@@ -563,6 +599,70 @@ export function fixNormals(m: CleanMesh): { mesh: CleanMesh; got: Got } {
   return { mesh: { ...m, triangles, perm, uvs, vertexColours }, got: { flipped: count } };
 }
 
+// ---------- parts moved ----------
+
+/** The matrix of a `move` that leaves everything where it is. */
+export const IDENTITY_3x4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+
+/** The determinant of a 3 × 4 matrix's turn and size (its first three columns). */
+export function det3(m: ArrayLike<number>): number {
+  return m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+}
+
+/**
+ * The faces of parts `groups` moved by `matrix` (3 × 4, row-major). Vertices
+ * they share with faces that stay are split off first (a copy for the moved
+ * faces, from the same vertex as it came in), so nothing else moves. A
+ * matrix that mirrors turns the moved faces round, their UVs, colours and
+ * corner order with them. `split`: how many vertices were split.
+ */
+export function moveParts(m: CleanMesh, groups: readonly number[], matrix: ArrayLike<number>): { mesh: CleanMesh; moved: number; split: number } {
+  const want = new Set(groups);
+  const nf = m.triangles.length / 3, nv = m.positions.length / 3, T = m.triangles;
+  const moving = new Uint8Array(nf);
+  let moved = 0;
+  for (let f = 0; f < nf; f++) if (want.has(m.faceGroup[f])) { moving[f] = 1; moved++; }
+  if (!moved) return { mesh: m, moved: 0, split: 0 };
+  // 1: used by a moved face, 2: by one that stays
+  const use = new Uint8Array(nv);
+  for (let f = 0; f < nf; f++) for (let k = 0; k < 3; k++) use[T[f * 3 + k]] |= moving[f] ? 1 : 2;
+  let split = 0;
+  for (let v = 0; v < nv; v++) if (use[v] === 3) split++;
+  const to = new Int32Array(nv).fill(-1);
+  const positions = new Float32Array((nv + split) * 3);
+  positions.set(m.positions);
+  const vsrc = new Int32Array(nv + split);
+  vsrc.set(m.vsrc);
+  const M = matrix;
+  let next = nv;
+  for (let v = 0; v < nv; v++) {
+    if (!(use[v] & 1)) continue;
+    const w = use[v] === 3 ? next++ : v;
+    to[v] = w;
+    vsrc[w] = m.vsrc[v];
+    const x = m.positions[v * 3], y = m.positions[v * 3 + 1], z = m.positions[v * 3 + 2];
+    positions[w * 3] = M[0] * x + M[1] * y + M[2] * z + M[3];
+    positions[w * 3 + 1] = M[4] * x + M[5] * y + M[6] * z + M[7];
+    positions[w * 3 + 2] = M[8] * x + M[9] * y + M[10] * z + M[11];
+  }
+  const triangles = T.slice();
+  for (let f = 0; f < nf; f++) if (moving[f]) for (let k = 0; k < 3; k++) triangles[f * 3 + k] = to[T[f * 3 + k]];
+  let mesh: CleanMesh = { ...m, positions, vsrc, triangles };
+  if (det3(M) < 0) {
+    // mirrored: the moved faces turned round (corners 0, 2, 1) so they still face out
+    const perm = m.perm.slice(), uvs = m.uvs ? m.uvs.slice() : null, vertexColours = m.vertexColours ? m.vertexColours.slice() : null;
+    for (let f = 0; f < nf; f++) {
+      if (!moving[f]) continue;
+      const t = triangles[f * 3 + 1]; triangles[f * 3 + 1] = triangles[f * 3 + 2]; triangles[f * 3 + 2] = t;
+      if (uvs) for (let d = 0; d < 2; d++) { const x = uvs[f * 6 + 2 + d]; uvs[f * 6 + 2 + d] = uvs[f * 6 + 4 + d]; uvs[f * 6 + 4 + d] = x; }
+      if (vertexColours) for (let d = 0; d < 3; d++) { const x = vertexColours[f * 9 + 3 + d]; vertexColours[f * 9 + 3 + d] = vertexColours[f * 9 + 6 + d]; vertexColours[f * 9 + 6 + d] = x; }
+      perm[f] = composePerm(perm[f], FLIP);
+    }
+    mesh = { ...mesh, perm, uvs, vertexColours };
+  }
+  return { mesh, moved, split };
+}
+
 // ---------- doing the list ----------
 
 /** The faces a `remove` step that names a finder finds now (indices into `m`). */
@@ -598,12 +698,17 @@ export function stepLabel(op: CleanOp): string {
   if (op.op === 'keep') return 'Only the selected faces kept';
   if (op.op === 'rename') return `Part renamed: ${op.from || `Part ${(op.group ?? 0) + 1}`} to ${op.name}`;
   if (op.op === 'merge') return `Parts merged: ${listed(op.names ?? (op.groups ?? []).map((g) => `Part ${g + 1}`))}`;
+  if (op.op === 'move') {
+    const names = op.names ?? (op.groups ?? []).map((g) => `Part ${g + 1}`);
+    const what = { move: 'moved', turn: 'turned', size: 'sized', drop: 'dropped to the bed' }[op.how ?? 'move'];
+    return `${names.length === 1 ? 'Part' : 'Parts'} ${what}: ${listed(names)}${op.by ? `, ${op.by}` : ''}`;
+  }
   return {
     fill_holes: `Small holes filled (up to ${g(op.size_mm ?? 5)} mm across)`,
     dedupe: 'Duplicate two-sided sheets dropped (one side kept)',
     weld: `Vertices welded (within ${g(op.distance_mm ?? 0.01)} mm)`,
     fix_normals: 'Flipped faces turned the right way',
-  }[op.op as Exclude<CleanOpName, 'remove' | 'part' | 'keep' | 'rename' | 'merge'>];
+  }[op.op as Exclude<CleanOpName, 'remove' | 'part' | 'keep' | 'rename' | 'merge' | 'move'>];
 }
 
 /** Words joined as a list: "a", "a and b", "a, b and c". */
@@ -698,6 +803,14 @@ export function applyClean(input: CleanMesh, state: CleanState, options: CleanOp
       row.faces = c;
       row.text = !going.size ? 'nothing to merge now (fewer than two of its parts are here)'
         : `${n(going.size + 1, 'part')} made one, ${c ? n(c, 'face') : off.has(into) ? 'left out in Scene' : 'no faces left'}`;
+    } else if (op.op === 'move') {
+      // the faces of the parts named moved, a vertex they share with a part that stays split off first
+      const r = moveParts(m, op.groups ?? [], op.matrix ?? IDENTITY_3x4);
+      m = r.mesh;
+      row.faces_moved = r.moved;
+      row.split = r.split;
+      row.text = !r.moved ? `none of ${(op.groups?.length ?? 0) > 1 ? 'their' : 'its'} faces are here now (left out, or the part taken away)`
+        : `${n(r.moved, 'face')}${r.split ? `, ${n(r.split, 'vertex', 'vertices')} shared with other parts split off` : ''}`;
     } else if (op.op === 'keep') {
       const want = new Set(decodeIds(op.faces));
       const keep = Uint8Array.from(m.ids, (id) => (want.has(id) ? 1 : 0));

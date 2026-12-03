@@ -84,6 +84,8 @@ const ICONS = {
   keepOnly: R(7, 7, 10, 10, 0, TINT) + P('M7 3v12a2 2 0 0 0 2 2h12') + P('M3 7h12a2 2 0 0 1 2 2v12'),
   merge: P('M6 4v2.5a5.5 5.5 0 0 0 5.5 5.5h1A5.5 5.5 0 0 0 18 6.5V4') + P('M12 12v8.5M8.5 17l3.5 3.5 3.5-3.5'),
   selectFaces: P('M10 3l6.5 3.5v7.5L10 17.5 3.5 14V6.5z', SOFT) + P('M3.5 6.5l6.5 3.5 6.5-3.5M10 10v7.5') + P('M14 14l2.5 7 1.5-3 3-1.5z'),
+  // a part selected put down on the bed: its lowest point onto Z = 0 (the handles, part-handles.ts)
+  dropToBed: R(7.5, 3, 9, 6, 1.5, SOFT) + P('M12 11.5v6M9 14.5l3 3 3-3') + P('M4 21h16'),
 
   // inspect and view
   measure: P('M3 17L17 3l4 4L7 21z') + P('M6.5 13.5L8 15M10 10l2 2M13.5 6.5L15 8'),

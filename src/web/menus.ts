@@ -140,7 +140,7 @@ export function setupMenus(): { close(): void } {
 
 // ---------- Help: the keyboard shortcuts and About ----------
 
-/** The shortcuts the app has (main.ts, tools/paint-tools.ts, stamp-tool.ts, cut-tab.ts, shell.ts, measure-tool.ts), by where they work. */
+/** The shortcuts the app has (main.ts, tools/paint-tools.ts, stamp-tool.ts, cut-tab.ts, shell.ts, measure-tool.ts, part-handles.ts), by where they work. */
 export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
   {
     title: 'Anywhere',
@@ -211,6 +211,11 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
       ['F2', 'Rename the part (or double-click its name)'],
       ['Delete', 'Leave the parts out, or put them back'],
       ['Esc', 'Clear the selection'],
+      ['W', 'Move the parts selected: arrows in the view, on or off'],
+      ['R', 'Turn them: rings in the view, on or off'],
+      ['S', 'Size them: handles in the view, on or off'],
+      ['Enter', 'Apply the numbers typed under the view'],
+      ['Esc', 'Put the handles down'],
     ],
   },
   {

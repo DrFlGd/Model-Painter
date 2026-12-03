@@ -91,6 +91,18 @@ export function previewOf(s: SourceSession, pose: Pose | null, current: Float32A
   return previewPositions(posed as Float32Array, s.vsrc, current.slice());
 }
 
+/**
+ * Where the working model's vertices would be had no part been moved by the
+ * handles (a `move` step): the model's place on the plate goes by them, so
+ * moving one part leaves the others where they are in the view. Null when
+ * no part was moved (or `current` is not the session's working model).
+ */
+export function homePositions(s: SourceSession, current: Float32Array): Float32Array | null {
+  if (!s.state.clean.steps.some((op) => op.op === 'move') || s.vsrc.length * 3 !== current.length) return null;
+  const joined = joinedOf(s, s.state);
+  return previewPositions(posedPositions(joined, s.base.rig, s.state.pose) as Float32Array, s.vsrc, current.slice());
+}
+
 /** The heaviest bone of a vertex of the working model, or −1. */
 export function boneAt(s: SourceSession, vertex: number): number {
   const joined = s.joined;

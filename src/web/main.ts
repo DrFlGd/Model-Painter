@@ -59,7 +59,8 @@ import { Section } from './section.ts';
 import { TriangleIndex } from '../core/bvh.ts';
 import { faceAdjacency } from '../core/paint-fill.ts';
 import { carryStamps, mirrorStamps, readStamp, type StampKind, type StampLayer as RecordLayer, type StampRecord } from '../core/stamps.ts';
-import { freshSession, projectOf, sessionFromProject, SourceControl, type SourceSession } from './source.ts';
+import { PartHandles, HANDLE_HINTS } from './part-handles.ts';
+import { freshSession, homePositions, projectOf, sessionFromProject, SourceControl, type SourceSession } from './source.ts';
 import { PoseTab } from './pose-tab.ts';
 import { CleanTab } from './clean-tab.ts';
 import { SelectTool } from './select-tool.ts';
@@ -287,6 +288,8 @@ let section: Section | null = null;
 let measurer: MeasureTool | null = null;
 /** Lay flat on Model's rail (lay-flat-tool.ts), once the page is set up */
 let layFlat: LayFlatTool | null = null;
+/** handles on the parts selected in Scene (part-handles.ts), once the page is set up */
+let handles: PartHandles | null = null;
 /** counts every time the model shown is placed again (moved, resized, posed): what was worked out on its vertices is stale */
 let placed = 0;
 /** Measure's triangle index and neighbours of the model shown, when the paint has none of its own */
@@ -545,6 +548,7 @@ function applyTransform(changed = true) {
   poseTab.moved();
   cleanTab.moved();
   selectTool.moved();
+  handles?.refresh();
   const w = hi[0] - lo[0], d = hi[1] - lo[1], ht = hi[2] - lo[2];
   stage.setPlate(Math.max(w, d));
   $<HTMLInputElement>('size-height').value = ht.toFixed(1);
@@ -563,7 +567,20 @@ function applyTransform(changed = true) {
   stage.render();
 }
 
-/** Sets a model's vertices from those it came with, its turn and its size: standing on the plate, centred. */
+/** Where each model's vertices would be had no part been moved by the handles, worked out once a model (part-handles.ts). */
+const homes = new WeakMap<Loaded, Float32Array | null>();
+function homeOf(l: Loaded): Float32Array | null {
+  if (!l.source) return null;
+  if (!homes.has(l)) homes.set(l, homePositions(l.source, l.original));
+  return homes.get(l) ?? null;
+}
+
+/**
+ * Sets a model's vertices from those it came with, its turn and its size:
+ * standing on the plate, centred. A model with parts moved by the handles is
+ * centred as it was before they moved, so moving one part leaves the others
+ * where they are; it still stands on the plate.
+ */
 function place(l: Loaded): { lo: number[]; hi: number[] } {
   const { model, original: O, turn: R, scale: k } = l;
   const P = model.mesh.positions;
@@ -577,7 +594,17 @@ function place(l: Loaded): { lo: number[]; hi: number[] } {
       if (v > hi[d]) hi[d] = v;
     }
   }
-  const shift = [-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]];
+  const home = homeOf(l), mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
+  if (home) {
+    const hl = [Infinity, Infinity], hh = [-Infinity, -Infinity];
+    for (let i = 0; i < home.length; i += 3) for (let d = 0; d < 2; d++) {
+      const v = (R[d * 3] * home[i] + R[d * 3 + 1] * home[i + 1] + R[d * 3 + 2] * home[i + 2]) * k;
+      if (v < hl[d]) hl[d] = v;
+      if (v > hh[d]) hh[d] = v;
+    }
+    if (hl[0] <= hh[0]) { mid[0] = (hl[0] + hh[0]) / 2; mid[1] = (hl[1] + hh[1]) / 2; }
+  }
+  const shift = [-mid[0], -mid[1], -lo[2]];
   for (let i = 0; i < P.length; i += 3) { P[i] += shift[0]; P[i + 1] += shift[1]; P[i + 2] += shift[2]; }
   return { lo, hi };
 }
@@ -2057,6 +2084,19 @@ const selectTool = new SelectTool(sources, {
 cleanTab.parts.faceSelecting = () => selectTool.selecting();
 cleanTab.parts.onSelectFaces = async (faces, what) => { setTab('model'); await selectTool.selectFaces(faces, what); };
 cleanTab.parts.onRecipe = (step) => recipePanel?.partStep(step);
+// handles on the parts selected in Scene: move, turn, size, drop to the bed, each a step on the original (part-handles.ts)
+handles = new PartHandles({
+  stage, parts: cleanTab.parts,
+  model: () => (loaded && shown === 'original' ? loaded : null),
+  status,
+  changed: () => renderHint(),
+  takeOver: () => {
+    if (measurer?.active) setMeasuring(false);
+    if (document.getElementById('turn-free')?.getAttribute('aria-pressed') === 'true') $('turn-free').click();
+  },
+});
+// the Model tab's rings in the view put the handles down (one set of rings at a time)
+document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest?.('#turn-free') && $('turn-free').getAttribute('aria-pressed') === 'true') handles?.setMode(null); });
 
 /** the work before the Pose or Clean tab makes the model again, for Undo */
 let poseCleanBefore: { what: string; work: WorkState | null } | null = null;
@@ -2471,6 +2511,7 @@ function renderHint() {
     : moving() ? 'Drag: move the view · Scroll: zoom · Esc or H: stop moving'.replace(moveOn ? '' : ' · Esc or H: stop moving', '')
     : measurer?.active ? `${MEASURE_HINTS[measurer.mode]} · Esc or M: put Measure down · ${turnRight}`
     : layFlat?.active ? `Click a face: turn the model so it lies on the bed · Esc: put Lay flat down · ${turnRight}`
+    : handles?.mode ? `${HANDLE_HINTS[handles.mode]} · Enter a number under the view · Esc: put the handles down · ${tab === 'paint' ? turnRight : turnLeft}`
     : tab === 'cut' ? 'Drag a plane: slide it · Drag its round handle: tilt it · Left drag elsewhere: turn the view · Right drag: move it · Scroll: zoom'
     : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.hint() ?? ''}`
     : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
@@ -4177,6 +4218,7 @@ function renderMeasure() {
 /** Takes Measure up or puts it down, in whichever workspace is shown (on Paint, as its tool). */
 function setMeasuring(on: boolean) {
   if (on && !loaded) return;
+  if (on) handles?.setMode(null);
   if (tab === 'paint') { setTool(on ? 'measure' : tool === 'measure' ? toolBeforeMeasure : tool); return; }
   measurer?.setActive(on);
 }
@@ -4296,6 +4338,8 @@ renderProject();
   stamps, measurer, section,
   /** Lay flat on Model */
   get layFlat() { return layFlat; },
+  /** the handles on the parts selected in Scene */
+  handles,
   /** Side by side under the view */
   get sideBySide() { return sideBySide; },
   open: (src: FileSource) => openSource(src),
