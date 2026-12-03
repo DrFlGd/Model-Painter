@@ -161,7 +161,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
 
   // Face: one face, Shift adds, Alt takes away; a drag selects the faces it passes and the view stays still
   await mode('face');
-  check(/Left: select faces/.test(await page.textContent('#view-hint')), `a left drag selects in Face: ${await page.textContent('#view-hint')}`);
+  check(/Click or drag: select faces/.test(await page.textContent('#view-hint')), `a left drag selects in Face: ${await page.textContent('#view-hint')}`);
   await page.mouse.click(wall.x, wall.y);
   check((await selected()) === 1, `a click selects the face: ${await selected()}`);
   const other = await face({ group: 0, material: 0, not: [wall.f], leftmost: true });

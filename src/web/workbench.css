@@ -1,0 +1,114 @@
+/* The workbench's frame: the top bar (the app, its menus, the workspaces, Undo, Redo, Library, Export), the tool rail
+   and the settings panel's head, the status bar, and Help's dialogs. The tokens are in style.css. */
+
+/* ------------------------------------------------------------------ where each column sits */
+.rail { grid-column: 1; grid-row: 1; }
+#panel { grid-column: 2; grid-row: 1; }
+.stage { grid-column: 3; grid-row: 1; }
+.right { grid-column: 4; grid-row: 1; }
+
+/* ------------------------------------------------------------------ the top bar */
+.top { position: relative; z-index: 20; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 10px 0 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 9px; flex: none; }
+.brand-mark { display: inline-flex; color: var(--accent); }
+.brand h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+
+/* the menus */
+.menubar { display: flex; gap: 1px; flex: none; }
+.menu-wrap { position: relative; }
+.menu-button { min-height: 32px; padding: 0 9px; border: 0; background: transparent; color: var(--text-2); font-weight: 500; }
+.menu-button:hover:not(:disabled), .menu-button.open { background: var(--hover); color: var(--text); border-color: transparent; }
+.menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; display: flex; flex-direction: column; min-width: 248px; padding: 5px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); }
+.menu:focus { outline: none; }
+.menu [role^='menuitem'] { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; justify-content: stretch; gap: 8px; width: 100%; min-height: 30px; padding: 0 10px 0 7px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-weight: 450; text-align: left; }
+.menu [role^='menuitem']:hover:not(.disabled), .menu [role^='menuitem']:focus { background: var(--hover); outline: none; border-color: transparent; }
+.menu [role^='menuitem']:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.menu [role^='menuitem'].disabled { color: var(--faint); cursor: default; }
+.menu [role^='menuitem'].disabled .menu-key { opacity: 0.6; }
+.menu-tick { display: inline-flex; color: var(--accent-ink); }
+.menu-tick .ic { visibility: hidden; }
+.menu [aria-checked='true'] .menu-tick .ic { visibility: visible; }
+.menu-text { overflow: hidden; text-overflow: ellipsis; }
+.menu-key { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; padding-left: 16px; }
+.menu-sep { height: 1px; margin: 5px 6px; background: var(--line); }
+.menu-group { display: flex; flex-direction: column; }
+.menu-label { padding: 7px 10px 3px 33px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+
+/* the workspaces: icon and name, the one shown filled with the accent */
+.tab-strip { display: flex; gap: 2px; flex: 0 1 auto; min-width: 0; margin: 0 auto; padding: 3px; background: var(--bg); border-radius: 11px; }
+.tab-strip button { gap: 7px; min-height: 34px; padding: 0 11px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font-weight: 500; }
+.tab-strip button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.tab-strip button.active, .tab-strip button.active:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.tab-strip button:focus-visible { outline-offset: 0; }
+
+/* Undo, Redo, Library, Export */
+.top-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.top-actions button { min-height: 34px; }
+.top-actions button.icon { min-width: 34px; padding: 0; background: var(--panel-2); border-color: var(--line); color: var(--text); }
+.top-actions button.icon:hover:not(:disabled) { background: var(--hover); border-color: var(--line-strong); }
+.top-actions button.icon:disabled { opacity: 0.4; }
+#top-export { padding: 0 14px; }
+
+/* ------------------------------------------------------------------ the tool rail */
+.rail { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 0; padding: 8px 0 6px; background: var(--panel); border-right: 1px solid var(--line); overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
+.rail::-webkit-scrollbar { display: none; }
+.rail-tools, .rail-group, .rail .model-tools { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; }
+.rail-tools.hidden { display: none; }
+.rail-btn { flex: none; flex-direction: column; gap: 3px; width: 56px; min-height: 50px; padding: 6px 0 5px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font-size: 10.5px; font-weight: 500; line-height: 1.15; white-space: normal; text-align: center; }
+.rail-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); border-color: transparent; }
+.rail-btn > .ic { width: 20px; height: 20px; }
+.rail-name { display: block; max-width: 100%; padding: 0 1px; hyphens: manual; overflow-wrap: normal; }
+/* a tool in use, or its popover open */
+.rail-btn.active, .rail-btn[aria-pressed='true'], .rail-btn.on, .rail-btn.active:hover:not(:disabled), .rail-btn[aria-pressed='true']:hover:not(:disabled), .rail-btn.on:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+/* the section in sight, on a map of the sections */
+#rail-map .rail-btn.active, #rail-map .rail-btn.active:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.rail-btn:disabled { opacity: 0.4; }
+.rail-sep { flex: none; width: 36px; height: 1px; margin: 6px 0; background: var(--line); }
+.rail-foot { margin-top: auto; padding-top: 8px; }
+.rail-foot .collapse { min-width: 36px; min-height: 32px; }
+
+/* ------------------------------------------------------------------ the settings panel's head: the workspace */
+.left .panel-head { gap: 10px; min-height: 50px; padding: 12px 16px; }
+.ws-icon { display: inline-flex; color: var(--accent); }
+.ws-name { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+#paint-tool-title > .ic { color: var(--accent); }
+
+/* ------------------------------------------------------------------ the status bar */
+.statusbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding: 0 14px; background: var(--panel); border-top: 1px solid var(--line); color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.status-left { display: flex; align-items: center; flex: 1; min-width: 0; overflow: hidden; }
+.statusbar .status { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.statusbar .status:empty { display: none; }
+.statusbar .view-hint { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.statusbar .status:not(:empty) + .view-hint:not(:empty)::before { content: '·'; margin: 0 10px; color: var(--faint); }
+.model-stats { flex: none; color: var(--text-2); }
+
+/* ------------------------------------------------------------------ Help: keyboard shortcuts and About */
+.dialog.shortcuts { width: min(640px, calc(100vw - 32px)); }
+.shortcut-group h3 { margin: 4px 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.shortcut-group + .shortcut-group { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.shortcut-list { display: grid; grid-template-columns: minmax(170px, auto) 1fr; gap: 7px 16px; margin: 0; }
+.shortcut-list dt { margin: 0; color: var(--text-2); }
+.shortcut-list dd { margin: 0; }
+.keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; color: var(--muted); }
+kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--panel-2); color: var(--text); font: 500 11.5px/1.5 var(--font); text-align: center; white-space: nowrap; }
+.about-head { display: flex; align-items: center; gap: 14px; }
+.about-mark { display: inline-flex; color: var(--accent); }
+.about-name { margin: 0; font-size: 16px; font-weight: 600; }
+.about-head p { margin: 0; }
+
+/* ------------------------------------------------------------------ narrower windows */
+@media (max-width: 1360px) {
+  .brand h1 { display: none; }
+  .top-library .top-word { display: none; }
+  .top-library { min-width: 34px; padding: 0; }
+}
+@media (max-width: 1180px) {
+  .tab-strip button { padding: 0 9px; gap: 6px; }
+  .menu-button { padding: 0 7px; }
+}
+/* the workspaces by their icons only, their names in the tooltips (and still read out) */
+@media (max-width: 1000px) {
+  .tab-strip .tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tab-strip button { padding: 0 9px; }
+  .statusbar .view-hint { display: none; }
+}

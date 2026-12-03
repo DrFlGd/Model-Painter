@@ -75,6 +75,9 @@ import { openGenerate } from './ai-generate.ts';
 import { changedFaces } from '../core/photo/paint.ts';
 import type { PictureKind } from '../core/ai/images.ts';
 import { foldSections, openSection, setupPanels, setupViewTools, tabList, arrowKeys } from './shell.ts';
+import { setupWorkbench } from './workbench.ts';
+import { StatsLine } from './statusbar.ts';
+import type { Rail } from './rail.ts';
 import { AxisGizmo } from './axes.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -94,7 +97,8 @@ function setTheme(dark: boolean) {
 }
 let savedTheme: string | null = null;
 try { savedTheme = localStorage.getItem(THEME_KEY); } catch { /* private window */ }
-document.documentElement.dataset.theme = savedTheme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+// dark unless light was chosen (View → Dark theme)
+document.documentElement.dataset.theme = savedTheme === 'light' ? 'light' : 'dark';
 $('theme').onclick = () => setTheme(document.documentElement.dataset.theme !== 'dark');
 
 const stage = new Stage($('stage'));
@@ -241,6 +245,9 @@ const nameOf = (i: number) => filamentName(palette[i] ?? [128, 128, 128], names[
 let active = 1;
 let look: 'original' | 'painted' = 'original';
 let tab = 'model';
+/** the Paint tab's tool in use ('extra': one of tools/paint-tools.ts's) */
+type Tool = 'brush' | 'bucket' | 'corners' | 'text' | 'image' | 'pick' | 'extra' | 'measure';
+let tool: Tool = 'brush';
 let plan: TexturePlan | null = null;
 let lastPaint: PaintResult | null = null;
 let models = 0;
@@ -250,6 +257,14 @@ let paintEdits = 0;
 let smarts: PrintSmarts | null = null;
 /** Resize, Rotate, Flip and Mirror over the view (shell.ts), once the page is set up */
 let viewTools: ReturnType<typeof setupViewTools> | null = null;
+/** The tool rail (rail.ts), once the page is set up */
+let rail: Rail | null = null;
+/** The model's numbers in the status bar (statusbar.ts) */
+const stats = new StatsLine($('model-stats'));
+function renderStats() {
+  const m = loaded?.model;
+  stats.show(m ? { positions: m.mesh.positions, triangles: m.mesh.triangles, materials: m.materials.length, faceGroup: m.faceGroup } : null, loaded ? `${loaded.id}:${loaded.version}:${loaded.turn.join()}:${loaded.scale}` : null);
+}
 
 $('model-kinds').textContent = [...new Set(modelExtensions().map((e) => e.slice(1).toUpperCase()))].join(', ');
 $<HTMLInputElement>('model-file').accept = modelExtensions().concat(PICTURE_EXTENSIONS, ['.mtl', '.bin', PROJECT_EXTENSION]).join(',');
@@ -2208,9 +2223,11 @@ function updateButtons() {
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateMixExport();
   // the tools over the view need a model
-  for (const id of ['tool-resize', 'tool-rotate', 'tool-flip', 'tool-mirror']) $<HTMLButtonElement>(id).disabled = !has;
+  for (const id of ['tool-resize', 'tool-rotate', 'tool-flip', 'tool-mirror', 'rail-turn-auto']) $<HTMLButtonElement>(id).disabled = !has;
   if (!has) viewTools?.close();
   renderTabs();
+  renderStats();
+  renderHint();
   renderChain();
   renderShowBar();
   updateHistory();
@@ -2318,14 +2335,37 @@ function setMouse() {
   const move = $<HTMLButtonElement>('view-move');
   move.classList.toggle('on', moveOn);
   move.setAttribute('aria-pressed', String(moveOn));
-  $('view-hint').textContent = !loaded ? ''
-    : slide ? 'Drag: move the view · Scroll: zoom'
-    : tab === 'cut' ? 'Drag a plane: slide it · Drag its handle: tilt it · Left elsewhere: turn · Right: move · Scroll: zoom'
-    : tab === 'paint' ? 'Left: paint · Right: turn · Middle, Shift + right or Space + drag: move · Scroll: zoom'
-    : selecting ? 'Left: select faces · Right: turn · Middle or Space + drag: move · Scroll: zoom'
-    : tab === 'model' && selectTool.selecting() ? 'Click: select · Left drag: turn · Right or middle: move · Scroll: zoom'
-    : 'Left: turn · Right or middle: move · Scroll: zoom';
+  renderHint();
   if (slide) { paint?.showBrush(null, 0); stage.render(); } else updateHover();
+}
+/** What the mouse and keys do on the view with the tool in use (Paint's per tool), in the status bar. */
+const PAINT_HINTS: Record<string, string> = {
+  brush: 'Drag: paint · [ and ]: brush size · E: eraser · 1 to 9: colour',
+  bucket: 'Click: fill · 1 to 9: colour',
+  corners: 'Click: a corner · Double-click or Enter: fill inside · Esc: start over',
+  text: 'Click: place the text · Drag a placed stamp: move it · Shift or Alt + scroll over it: size or turn it',
+  image: 'Click: place the picture · Drag a placed stamp: move it · Shift or Alt + scroll over it: size or turn it',
+  pick: 'Click: paint with the colour under the pointer',
+  measure: 'Click two points: the distance between them',
+  line: 'Click: a point · Double-click or Enter: paint the line · Backspace: take the last point off · Esc: start over',
+  shape: 'Click: lay the shape there',
+  band: 'Click: a band right round the model there',
+  pattern: 'Click: the pattern over the area or part there',
+  parts: 'Click: pick a part · Esc: clear the selection',
+  clean: 'Click: the colour to clean up',
+};
+function renderHint() {
+  const turnRight = 'Right drag: turn the view · Middle drag: move it · Scroll: zoom';
+  const turnLeft = 'Left drag: turn the view · Right or middle drag: move it · Scroll: zoom';
+  const extra = tool === 'extra' ? document.querySelector<HTMLElement>('#paint-tools-more button.active')?.dataset.tool : undefined;
+  const paintHint = PAINT_HINTS[extra ?? tool];
+  $('view-hint').textContent = !loaded ? 'Ctrl+O: open a model · Or drop a model, its folder or a project on the view'
+    : moving() ? 'Drag: move the view · Scroll: zoom · Esc or H: stop moving'.replace(moveOn ? '' : ' · Esc or H: stop moving', '')
+    : tab === 'cut' ? 'Drag a plane: slide it · Drag its round handle: tilt it · Left drag elsewhere: turn the view · Right drag: move it · Scroll: zoom'
+    : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}`
+    : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
+    : tab === 'model' && selectTool.selecting() ? 'Click: select · Shift: add · Alt: take away · Left drag: turn the view · Right drag: move it · Scroll: zoom'
+    : `${turnLeft} · F: fit`;
 }
 function setMoveOn(on: boolean) { moveOn = on; setMouse(); }
 $('view-move').onclick = () => setMoveOn(!moveOn);
@@ -2387,6 +2427,7 @@ function setTab(want: string) {
   if (name !== 'paint') { paint?.showBrush(null, 0); clearCorners(); }
   tools.setShown(name === 'paint');
   view.classList.toggle('painting', name === 'paint');
+  rail?.setTab(name);
   setMouse();
   updateButtons();
   drawOverlay();
@@ -2396,14 +2437,15 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#tabs button[data-
 arrowKeys($('tabs'));
 
 // ---------- paint tools ----------
-type Tool = 'brush' | 'bucket' | 'corners' | 'text' | 'image' | 'pick' | 'extra' | 'measure';
-let tool: Tool = 'brush';
 function setTool(t: Tool) {
   tool = t;
   tools.mainTool(t);
-  for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button, #paint-tools-rare button')) b.classList.toggle('active', b.dataset.tool === t);
-  // a tool kept under More tools: its fold stays open while it is in use
-  if (document.querySelector(`#paint-tools-rare button[data-tool="${t}"]`)) $<HTMLDetailsElement>('tools-more').open = true;
+  // the tools on the rail (rail.ts names the one in use over its settings)
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button, #paint-tools-rare button')) {
+    b.classList.toggle('active', b.dataset.tool === t);
+    b.setAttribute('aria-pressed', String(b.dataset.tool === t));
+  }
+  renderHint();
   for (const x of ['brush', 'bucket', 'corners', 'text', 'image', 'pick', 'measure']) $(`tool-${x}`).classList.toggle('hidden', x !== t);
   $('stamp-place').classList.toggle('hidden', t !== 'text' && t !== 'image');
   if (t === 'measure') measurer.clear();
@@ -3899,8 +3941,12 @@ showTexture('basic');
 viewTools = setupViewTools({ resize: resizeTo });
 const axes = new AxisGizmo(stage, document.getElementById('axes') as unknown as SVGSVGElement);
 const drawn = stage.onFrame;
-stage.onFrame = () => { drawn?.(); axes.update(); };
+stage.onFrame = () => { drawn?.(); axes.update(); renderStats(); };
 axes.update();
+// the top bar's menus, the tool rail, the status bar (workbench.ts)
+rail = setupWorkbench();
+// a tool under More tools taken up or put down: the status bar says what it does
+new MutationObserver(() => { if (tool === 'extra') renderHint(); }).observe($('paint-tools-more'), { attributes: true, subtree: true, attributeFilter: ['class'] });
 
 // ---------- start ----------
 setTab('model');
@@ -3909,7 +3955,6 @@ updateButtons();
 setCount(4);
 setMixCount(DEFAULT_MIXES);
 renderPlan();
-if (desktop) $('subtitle').textContent = 'get 3D models ready to print';
 renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
   get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, get names() { return names; }, get plan() { return plan; }, get materialPlans() { return materialPlans; }, get mixUsed() { return mixUsed; }, get pickedMaterial() { return pickedMaterial; }, stage, jobs, cut, tools,

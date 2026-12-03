@@ -279,7 +279,7 @@ export class PaintTools {
       this.buttons.set(t.id, b);
       return b;
     }));
-    $('paint-tools-rare').after(bar);
+    $('tools-more').append(bar); // under More tools in the Tool section (the main tools are on the tool rail)
     const anchor = $('fill-all').parentElement!;
     const add = (id: ToolId, ...children: (Node | string | null)[]) => {
       const el = h('div', { id: `tool-${id}`, class: 'tool hidden' }, ...children);
@@ -312,7 +312,7 @@ export class PaintTools {
       this.centreInfo,
       h('p', { class: 'small muted' }, 'The brush, Fill, Corners, Text, Image, Line, Shape and Band paint every copy at once, as one step.'),
       this.ditherGrain.el));
-    $('paint-tools').closest('.step')!.after(step);
+    $('tools-more').closest('.step')!.after(step);
     this.renderPalette();
   }
 
