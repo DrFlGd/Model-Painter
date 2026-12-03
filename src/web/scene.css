@@ -87,18 +87,35 @@
 .fold-count { padding: 1px 7px; border-radius: 999px; background: var(--panel-2); color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .fold-count:empty { display: none; }
 
-/* Scene: a row per part, its eye to leave it out */
-.scene-parts { list-style: none; margin: 0; padding: 0 8px; display: flex; flex-direction: column; gap: 1px; }
+/* Scene: a row per part, its eye to leave it out; rows selected as in a file list, a bar of what to do with them over it */
+.scene-parts-bar { display: flex; align-items: center; gap: 2px; margin: 0 8px 4px; padding: 0 2px 0 8px; min-height: 34px; border-radius: 8px; background: var(--panel-2); }
+.scene-parts-bar.hidden { display: none; }
+.scene-parts-picked { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.scene-parts-bar button.icon { flex: none; width: 30px; min-width: 30px; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--text); }
+.scene-parts-bar button.icon:hover:not(:disabled) { background: var(--select-soft); color: var(--select-ink, var(--text)); }
+.scene-parts-bar button.icon:disabled { color: var(--faint); opacity: 1; }
+.scene-parts-bar button.icon[aria-disabled='true'] { color: var(--faint); cursor: not-allowed; }
+.scene-parts { list-style: none; margin: 0; padding: 0 8px; display: flex; flex-direction: column; gap: 1px; border-radius: 8px; }
 .scene-parts:empty { display: none; }
-.scene-parts li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 2px 2px 2px 8px; border-radius: 8px; font-size: 13px; }
-.scene-parts li:hover { background: var(--select-soft, color-mix(in srgb, var(--select, #5aa9ff) 16%, transparent)); }
+.scene-parts:focus { outline: none; }
+.scene-parts:focus-visible:not(:has(li.focus)) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.scene-parts li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 2px 2px 2px 8px; border-radius: 8px; font-size: 13px; cursor: default; user-select: none; -webkit-user-select: none; }
+.scene-parts li:hover { background: var(--panel-2); }
+.scene-parts li.selected { background: var(--select-soft); box-shadow: inset 3px 0 0 var(--select); }
+.scene-parts li.selected .part-label { color: var(--select-ink, var(--text)); font-weight: 600; }
+.scene-parts:focus-visible li.focus { outline: 2px solid var(--focus); outline-offset: -2px; }
 .scene-parts .part-icon { display: grid; place-items: center; flex: none; color: var(--muted); }
-.scene-parts li:hover .part-icon { color: var(--select, #5aa9ff); }
+.scene-parts li:hover .part-icon, .scene-parts li.selected .part-icon { color: var(--select); }
+.scene-parts .part-label { display: block; }
+.scene-parts .part-rename { display: block; width: 100%; min-height: 28px; margin: 0; padding: 2px 7px; border: 1px solid var(--select); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; font-weight: 500; user-select: text; -webkit-user-select: text; }
+.scene-parts .part-rename:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
 .scene-parts .part-name { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
 .scene-parts .part-name small { display: block; margin-top: 1px; font-size: 11.5px; color: var(--muted); }
 .scene-parts .part-faces { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .scene-parts .eye { flex: none; width: 32px; min-width: 32px; min-height: 32px; padding: 0; color: var(--muted); }
+#clean-parts .eye, #clean-parts .eye[aria-pressed='true'] { border-color: transparent; background: transparent; }
 .scene-parts .eye[aria-pressed='true'] { color: var(--text); }
+#clean-parts .eye:hover:not([aria-disabled='true']) { background: var(--hover); }
 .scene-parts .eye[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
 .scene-parts li.off .part-name, .scene-parts li.off .part-icon { color: var(--faint); }
 .scene-parts li.off .part-name { text-decoration: line-through; text-decoration-color: var(--line-strong); }

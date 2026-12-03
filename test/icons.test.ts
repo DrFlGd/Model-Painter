@@ -23,6 +23,8 @@ const ADDED = [
   'grid', 'light', 'dark', 'play', 'pause', 'stop', 'bone', 'attach', 'magnet', 'dowel', 'key', 'autoOrient', 'support', 'nozzle',
   'colourChange', 'download', 'upload', 'close', 'check', 'arrowUp', 'arrowDown', 'arrowLeft', 'arrowRight', 'drag', 'collapse',
   'expand', 'history', 'compare', 'scene', 'stats', 'symmetry', 'mix', 'chevronUp', 'painted',
+  // Scene's parts: their faces selected under Select (0.17.x)
+  'selectFaces',
 ];
 
 const ELEMENTS = new Set(['path', 'circle', 'rect', 'line', 'ellipse', 'polyline', 'polygon', 'g']);

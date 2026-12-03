@@ -36,6 +36,10 @@
             <button type="button" role="menuitem" data-press="redo" data-key="Ctrl+Y">Redo</button>
             <div class="menu-sep" role="separator"></div>
             <button type="button" role="menuitem" data-press="finish-back">Start from original</button>
+            <div class="menu-sep" role="separator"></div>
+            <button type="button" role="menuitem" data-press="scene-part-rename" data-key="F2">Rename part</button>
+            <button type="button" role="menuitem" data-press="scene-part-merge">Merge parts</button>
+            <button type="button" role="menuitem" data-press="scene-part-faces">Select the parts' faces</button>
           </div>
         </div>
         <div class="menu-wrap">
@@ -909,7 +913,13 @@
         <section id="rtab-history" class="rtab" role="tabpanel" aria-labelledby="history-tab-button">
           <details class="scene-fold" id="scene-parts" data-fold="scene-parts" open>
             <summary><h2 data-icon="part">Scene</h2><span class="fold-count" id="scene-parts-count"></span></summary>
-            <ul id="clean-parts" class="scene-parts" aria-label="The model's parts"></ul>
+            <div id="scene-parts-bar" class="scene-parts-bar hidden" role="toolbar" aria-label="The parts selected">
+              <span id="scene-parts-picked" class="scene-parts-picked" aria-live="polite"></span>
+              <button type="button" class="icon" id="scene-part-rename" data-icon="rename" data-icon-size="18" aria-label="Rename" title="Rename the part (F2, or double-click its name)" disabled></button>
+              <button type="button" class="icon" id="scene-part-merge" data-icon="merge" data-icon-size="18" aria-label="Merge" title="Merge: select two parts or more" disabled></button>
+              <button type="button" class="icon" id="scene-part-faces" data-icon="selectFaces" data-icon-size="18" aria-label="Select its faces" title="Select its faces: select a part first" disabled></button>
+            </div>
+            <ul id="clean-parts" class="scene-parts" role="listbox" aria-multiselectable="true" aria-label="The model's parts"></ul>
             <p id="clean-parts-none" class="small muted hidden">It is all one part.</p>
             <p id="elements-note" class="small muted">Open a model first.</p>
           </details>

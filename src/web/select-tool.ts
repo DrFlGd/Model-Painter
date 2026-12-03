@@ -9,6 +9,7 @@
 // with the faces that remain.
 
 import { dialog, h } from './prepare-image.ts';
+import { openSection } from './shell.ts';
 import { FaceFinder, FaceOverlay } from './face-overlay.ts';
 import { addStep } from './clean-tab.ts';
 import type { SourceControl } from './source.ts';
@@ -35,6 +36,8 @@ export interface SelectHost {
   moving(): boolean;
   /** what the mouse buttons do on the view changed (a drag selects faces, or not) */
   mouseChanged(): void;
+  /** in Part, a part was clicked: its row in Scene is marked as the click was (Shift adds, Alt takes away) */
+  partPicked?(group: number, how: 'set' | 'add' | 'remove'): void;
 }
 
 export class SelectTool {
@@ -233,7 +236,23 @@ export class SelectTool {
     if (!add && !takeAway) this.mask.fill(0);
     for (const g of faces) this.mask[g] = takeAway ? 0 : 1;
     if (this.mode() === 'piece') this.control.host.status(`The piece clicked has ${plural(faces.length, 'face')}${takeAway ? ', taken away' : ''}.`);
+    const group = this.model()?.model.faceGroup[f];
+    if (this.mode() === 'part' && group !== undefined) this.host.partPicked?.(group, takeAway ? 'remove' : add ? 'add' : 'set');
     this.render();
+  }
+
+  /** Turns Select on with `faces` of the model shown as the selection (Scene's Select its faces; the Model tab is shown first). */
+  async selectFaces(faces: ArrayLike<number>, what: string): Promise<void> {
+    if (!this.active || !this.model()) return;
+    if (!this.picking) await this.setPicking(true);
+    if (!this.selector()) return;
+    this.mask.fill(0);
+    for (let i = 0; i < faces.length; i++) if (faces[i] < this.mask.length) this.mask[faces[i]] = 1;
+    this.render();
+    const step = $('select-step');
+    openSection(step.querySelector('summary'));
+    step.scrollIntoView({ block: 'nearest' });
+    this.control.host.status(`The faces of ${what} selected (${plural(this.count(), 'face')}): remove them, keep only them, grow them or make them a part under Select.`);
   }
 
   // ---------- hovering: what a click would select ----------

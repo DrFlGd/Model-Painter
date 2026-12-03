@@ -5,7 +5,8 @@ import type { IndexedMesh } from '../src/core/mesh.ts';
 import type { RGB } from '../src/core/colour.ts';
 import {
   boxOf, relativePoint, absolutePoint, relativeView, pinhole, pinholeStampView, pinholeCandidates,
-  encodeLabels, decodeLabels, RecipeRecorder, makeRecipe, parseRecipe, replay, REPLAYABLE, describeStep, type Vec3,
+  encodeLabels, decodeLabels, RecipeRecorder, makeRecipe, parseRecipe, replay, REPLAYABLE, describeStep, matchPart, planPartStep,
+  type OpenPart, type RecipeStep, type Vec3,
 } from '../src/core/recipe.ts';
 
 /** Two boxes side by side (two parts), each split into an n × n grid on every side, `s` mm across, moved by `at`. */
@@ -215,4 +216,51 @@ test('a recipe of version 1 still makes the repairs its Make watertight settings
   const failed = await replay(old, { ...host, watertight: async () => { ops.push('watertight'); return false; } });
   assert.deepEqual(ops, ['watertight']);
   assert.deepEqual(failed.missed, ['Make it watertight']);
+});
+
+test('parts renamed and merged are kept by name, matched on another model by name (or by number where it names none), and skipped with why', async () => {
+  const rename: RecipeStep = { kind: 'part-rename', part: { name: 'Body', part: 2 }, to: 'Torso' };
+  const merge: RecipeStep = { kind: 'part-merge', parts: [{ name: 'Left arm', part: 3 }, { name: 'Right arm', part: 4 }] };
+  assert.equal(describeStep(rename), 'Rename the part Body to Torso');
+  assert.equal(describeStep(merge), 'Merge the parts Left arm and Right arm');
+  assert.ok(REPLAYABLE['part-rename'] && REPLAYABLE['part-merge']);
+  // version 3 only with them, so a Model Workshop before them says it is newer; without them, 2 as before
+  const r = parseRecipe(JSON.stringify(makeRecipe('Robot', [rename, merge], null)));
+  assert.equal(r.version, 3);
+  assert.deepEqual(r.steps, [rename, merge]);
+  assert.equal(makeRecipe('Paint', [{ kind: 'fill-all', colour: 1 }], null).version, 2);
+  assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 3, steps: [{ kind: 'part-merge', parts: [{ name: 'a', part: null }] }] }), /Step 1/);
+  assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 3, steps: [{ kind: 'part-rename', part: { name: 'a', part: -1 }, to: 'b' }] }), /Step 1/);
+  assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 3, steps: [{ kind: 'part-rename', part: { name: 'a', part: 0 }, to: '  ' }] }), /Step 1/);
+
+  const named: OpenPart[] = ['Base', 'Legs', 'body', 'Left arm', 'Right arm'].map((name, group) => ({ group, name, own: true, named: true, changeable: true }));
+  assert.equal(matchPart(named, { name: 'BODY ', part: 0 }), 2, 'by name first, case aside');
+  assert.equal(matchPart(named, { name: 'Hat', part: 1 }), null, 'its number is a part with a name of its own: no');
+  const unnamed: OpenPart[] = [0, 1, 2].map((group) => ({ group, name: `Part ${group + 1}`, own: true, named: false, changeable: true }));
+  assert.equal(matchPart(unnamed, { name: 'Body', part: 2 }), 2, 'a model naming none: by number');
+  assert.equal(matchPart(unnamed, { name: 'Lid', part: null }), null, 'a part made under Select: by name only');
+  assert.equal(matchPart([{ group: 9, name: 'Body', own: false, named: true, changeable: false }], { name: 'Body', part: 9 }), null, 'not a part of a model attached');
+  assert.deepEqual(planPartStep(rename as never, named), { op: 'rename', group: 2, name: 'Torso', from: 'body' });
+  assert.deepEqual(planPartStep(merge as never, named), { op: 'merge', groups: [3, 4], names: ['Left arm', 'Right arm'] });
+  assert.deepEqual(planPartStep(merge as never, named.slice(0, 4)), { why: 'no part called Right arm here' });
+  assert.deepEqual(planPartStep({ kind: 'part-rename', part: { name: 'Base', part: 0 }, to: 'Base' } as never, named), { why: 'it is called Base already' });
+  assert.deepEqual(planPartStep({ kind: 'part-merge', parts: [{ name: 'Base', part: 0 }, { name: 'base', part: null }] } as never, named), { why: 'they are one part here already' });
+
+  // played back: done where the host does them, found nothing with why where not, listed only with no host for parts
+  const paint = new PaintModel(twoBoxes());
+  const asked: string[] = [];
+  const host = {
+    paint: () => paint, palette: () => {}, watertight: async () => true,
+    parts: async (step: RecipeStep & { kind: 'part-rename' | 'part-merge' }) => {
+      asked.push(step.kind);
+      const plan = planPartStep(step, named.slice(0, 4));
+      return 'why' in plan ? plan.why : true as const;
+    },
+  };
+  const done = await replay(r, host);
+  assert.deepEqual(asked, ['part-rename', 'part-merge']);
+  assert.equal(done.done, 1);
+  assert.deepEqual(done.missed, ['Merge the parts Left arm and Right arm (no part called Right arm here)']);
+  const listed = await replay(r, { paint: () => paint, palette: () => {}, watertight: async () => true });
+  assert.deepEqual(listed.skipped, ['Rename the part Body to Torso', 'Merge the parts Left arm and Right arm']);
 });
