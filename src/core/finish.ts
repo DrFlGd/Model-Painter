@@ -1151,7 +1151,7 @@ export async function makeWatertight(mesh: IndexedMesh, groups: ArrayLike<number
   }
   let looseRemoved = 0;
   if (s.loose > 0) {
-    const r = removeLoose(o, solid, s.loose);
+    const r = removeLooseKeepingHollows(o, solid, s.loose);
     solid = r.solid;
     looseRemoved = r.removed;
     if (r.removed) notes.push(`${plural(r.removed, 'loose bit')} smaller than ${s.loose}% of the model removed.`);
@@ -1174,24 +1174,40 @@ export async function makeWatertight(mesh: IndexedMesh, groups: ArrayLike<number
     await idle();
     solid = hollowOut(o, solid, s, notes);
   }
-  let pieces = solid.decompose();
-  // slivers with next to no volume, left where many parts' surfaces met when they were joined
-  const kept = pieces.filter((p) => Math.abs(p.volume()) >= SPECK);
-  if (kept.length && kept.length < pieces.length) {
-    notes.push(`${plural(pieces.length - kept.length, 'sliver')} with no volume, left where parts met, removed.`);
-    solid.delete();
-    solid = o.m.Manifold.compose(kept);
-    for (const p of pieces) p.delete();
-    pieces = kept.length > 1 ? solid.decompose() : [];
-  }
-  const shells = Math.max(1, pieces.length);
-  for (const p of pieces) p.delete();
-  if (shells > 1) notes.push(`${shells} separate pieces don't touch the rest; each is watertight.`);
   progress?.(0.98, 'Done');
-  const { mesh: out, source } = o.read(solid);
+  const t = tidy(o, solid, notes, true);
+  return { mesh: t.mesh, source: t.source, notes, volume: t.volume, shells: t.shells, hollows, gapVolume, looseRemoved };
+}
+
+/**
+ * The end of finishing or a repair: the solid read, with slivers of next to
+ * no volume left where surfaces met (and specks of space) removed when
+ * `slivers`, and its separate pieces counted (noted when more than one). A
+ * hollow sealed inside stays, and isn't a piece: it is a shell of the piece
+ * round it (manifold's decompose gives it as a piece of its own, and compose
+ * drops it). The solid given is used up.
+ */
+function tidy(o: Origins, solid: Manifold, notes: string[], slivers: boolean): { mesh: IndexedMesh; source: Int32Array; volume: number; shells: number } {
+  const read = shellsOf(o, solid);
+  let { mesh, source } = read;
+  let outer = read.shells.filter((x) => x.volume > 0).length;
+  const keep = read.shells.filter((x) => Math.abs(x.volume) >= SPECK);
+  if (slivers && keep.length && keep.length < read.shells.length) {
+    const s2 = fromShells(o, read.mesh, read.source, keep);
+    if (s2) {
+      const gone = read.shells.filter((x) => x.volume > 0 && x.volume < SPECK).length;
+      if (gone) notes.push(`${plural(gone, 'sliver')} with no volume, left where parts met, removed.`);
+      solid.delete();
+      solid = s2;
+      ({ mesh, source } = o.read(solid));
+      outer = keep.filter((x) => x.volume > 0).length;
+    }
+  }
+  const shells = Math.max(1, outer);
+  if (shells > 1) notes.push(`${shells} separate pieces don't touch the rest; each is watertight.`);
   const volume = solid.volume();
   solid.delete();
-  return { mesh: out, source, notes, volume, shells, hollows, gapVolume, looseRemoved };
+  return { mesh, source, volume, shells };
 }
 
 // ---------------------------------------------------------------- repairs on the watertight model
@@ -1443,28 +1459,9 @@ export async function repairSolid(mesh: IndexedMesh, op: RepairOp, options: { sh
   }
   const changed = remade || (solid !== start && !same);
   progress?.(0.95, 'Reading the result');
-  const read = shellsOf(o, solid);
-  let out = read.mesh, source = read.source;
-  let outer = read.shells.filter((x) => x.volume > 0).length;
-  if (changed) {
-    // slivers with next to no volume (and specks of space), left where surfaces met
-    const keep = read.shells.filter((x) => Math.abs(x.volume) >= SPECK);
-    if (keep.length && keep.length < read.shells.length) {
-      const s2 = fromShells(o, read.mesh, read.source, keep);
-      if (s2) {
-        const slivers = read.shells.filter((x) => x.volume > 0 && x.volume < SPECK).length;
-        if (slivers) notes.push(`${plural(slivers, 'sliver')} with no volume, left where parts met, removed.`);
-        solid.delete();
-        solid = s2;
-        ({ mesh: out, source } = o.read(solid));
-        outer = keep.filter((x) => x.volume > 0).length;
-      }
-    }
-  }
-  const shells = Math.max(1, outer);
-  if (shells > 1) notes.push(`${shells} separate pieces don't touch the rest; each is watertight.`);
-  const volume = solid.volume();
-  solid.delete();
+  const t = tidy(o, solid, notes, changed);
+  let out = t.mesh, source = t.source;
+  const { volume, shells } = t;
   // nothing done: the model as it was, triangle for triangle (copied, so the caller's mesh is its own)
   if (!changed && !welded) { out = { positions: Float32Array.from(mesh.positions), triangles: Uint32Array.from(mesh.triangles) }; source = own; }
   progress?.(1, 'Done');
