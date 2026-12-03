@@ -2093,6 +2093,7 @@ handles = new PartHandles({
   takeOver: () => {
     if (measurer?.active) setMeasuring(false);
     if (layFlat?.active) void layFlat.setActive(false);
+    variants?.endCompare();
     if (document.getElementById('turn-free')?.getAttribute('aria-pressed') === 'true') $('turn-free').click();
   },
 });
@@ -4259,6 +4260,8 @@ onPrinter(() => scenePanel?.render());
 // Variants in the Scene tab: the work kept under names, opened again and compared side by side (variants-view.ts)
 variants = new VariantsPanel({
   stage,
+  // one thing in the view at a time: the part handles and Lay flat are put down when two variants are compared
+  comparing: () => { handles?.setMode(null); void layFlat?.setActive(false); },
   sideBySide: () => sideBySide,
   facts: sceneFacts,
   mesh: () => loaded?.model.mesh ?? null,

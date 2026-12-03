@@ -61,6 +61,8 @@ export interface VariantsHost {
   lastStep(): string;
   /** Wireframe and Overhangs under the view */
   aids(): { wireframe: boolean; overhangs: boolean };
+  /** comparing began: what else holds the view (handles, Lay flat) is put down first */
+  comparing?(): void;
   status(text: string): void;
   progress(text: string | null, fraction?: number): void;
 }
@@ -238,6 +240,7 @@ export class VariantsPanel {
     const others = this.list.filter((v) => v.id !== this.current || this.changed);
     a ??= NOW;
     b ??= (others.at(-1) ?? this.list.at(-1)!).id;
+    this.host.comparing?.();
     this.cmp = { a, b, drawn: new Map(), key: '' };
     $('variant-compare-panel').classList.remove('hidden');
     this.renderPicks();
@@ -398,7 +401,7 @@ export class VariantsPanel {
     },
     thumb ? h('img', { class: 'variant-thumb', src: thumb, alt: '', width: '40', height: '40' }) : h('span', { class: 'variant-thumb blank' }),
     h('span', { class: 'variant-text' },
-      h('span', { class: 'variant-name' }, v.name, open ? h('span', { class: `variant-tag ${changed ? 'changed' : ''}` }, changed ? 'Open, changed' : 'Open') : null),
+      h('span', { class: 'variant-name' }, h('span', { class: 'variant-label', title: v.name }, v.name), open ? h('span', { class: `variant-tag ${changed ? 'changed' : ''}` }, changed ? 'Open, changed' : 'Open') : null),
       h('span', { class: 'variant-meta' }, `${n.triangles.toLocaleString('en-GB')} triangles · ${size}`),
       h('span', { class: 'variant-meta' }, `${n.pieces ? `${n.pieces} pieces · ` : ''}${n.edited ? 'Watertight edit · ' : ''}Kept ${when(v.kept)}`)));
     const act = (name: Parameters<typeof icon>[0], label: string, title: string, run: () => void, cls = '') =>
