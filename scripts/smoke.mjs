@@ -1499,6 +1499,9 @@ await smokeMixing({ page, check, open, out, unzip });
   check(/Mirrored left to right/.test(await say()) && areas1 === areas0, `mirrored with its paint: ${areas1}`);
   await page.click('#turn-auto');
   check(/support/.test(await page.textContent('#orient-info')), `least support: ${await page.textContent('#orient-info')}`);
+  // the printer is on the Print step
+  await goTab(page, 'print');
+  check(await page.isVisible('#printer-step'), 'the printer leads the Print step');
   await page.selectOption('#bed', 'bambu-a1-mini');
   check(/It fits on the Bambu Lab A1 mini/.test(await page.textContent('#bed-fit')), `the bed: ${await page.textContent('#bed-fit')}`);
   const outline = await page.evaluate(() => { let n = 0; window.modelPainter.stage.extras.traverse((o) => { if (o.name === 'bed-outline') n++; }); return n; });
@@ -1509,6 +1512,7 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.dispatchEvent('#bed-custom-0', 'change');
   check(/Too big for/.test(await page.textContent('#bed-fit')), `on a 30 mm bed it doesn't fit: ${await page.textContent('#bed-fit')}`);
   await page.selectOption('#bed', 'bambu-a1');
+  await goTab(page, 'model');
   await page.click('#turn-reset');
 
   // joints placed by hand: a cut across Z, two dowels put where they are clicked
@@ -1745,7 +1749,9 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   const reopened = await relief();
   check(reopened.n === displaced.n && Math.abs(reopened.height - displaced.height) < 1e-3 && reopened.uvs, `a project keeps the displaced model: ${JSON.stringify(reopened)}`);
-  // a lithophane of the quarters, opened as a model of its own
+  // a lithophane of the quarters, opened as a model of its own (from the Open step)
+  await goTab(page, 'model');
+  check(await page.isHidden('#tab-relief #relief-litho-run') && await page.isVisible('#litho-more'), 'the lithophane is made from the Open step, not Relief');
   await page.setInputFiles('#relief-litho-file', join(out, 'quarters.png'));
   await page.fill('#relief-litho-width', '40');
   await page.fill('#relief-litho-step', '0.5');

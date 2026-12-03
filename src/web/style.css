@@ -96,6 +96,9 @@ p { margin: 8px 0; }
 .step h2 .n { display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; }
 .step > :last-child { margin-bottom: 0; }
 
+/* parts inside a fold */
+.fold-part { padding: 8px 0 4px; }
+.fold-part h3 { margin: 6px 0 8px; font-size: 13px; font-weight: 620; }
 details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); user-select: none; }
 details > summary::-webkit-details-marker { display: none; }
