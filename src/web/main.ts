@@ -14,7 +14,11 @@ import { Picker } from './pick.ts';
 import { TexturedView, type MaterialLook } from './textured.ts';
 import { TextureJobs, Cancelled, type FinishOutput } from './texture-jobs.ts';
 import { CutTab, type CutSource, type PieceFormat } from './cut-tab.ts';
-import { prepareTexture, planNames, planPalette, type TexturePlan } from './prepare-texture.ts';
+import { colourChips, defaultMix, mixSourceText, prepareTexture, planNames, planPalette, spoolList, type MixPlan, type TexturePlan } from './prepare-texture.ts';
+import { planTexture, withEntries } from './texture-plan.ts';
+import { mixRecipes } from './mix-recipes.ts';
+import { DEFAULT_MIXES, MIN_MIXES } from '../core/mixing/palette.ts';
+import { materialFaces, mergedFaces, mergePaint, PaintMergeError } from '../core/paint-merge.ts';
 import { prepareImage, tracedPreview, dialog, h, hex, type ImageSettings } from './prepare-image.ts';
 import { registerThreeImporters } from './import-three.ts';
 import { browserDecoder } from './decode.ts';
@@ -28,7 +32,7 @@ import { MAX_COLOURS, MAX_PAINT, type FaceState } from '../core/paint-model.ts';
 import { untouched } from '../core/working.ts';
 import { isPosed } from '../core/pose/rig.ts';
 import { isMixPalette, mixing3mf, painted3mf, parts3mf, stl, type MixLayer } from '../core/export.ts';
-import { DEFAULT_SPOOLS, parseRecipeId } from '../core/mixing/recipes.ts';
+import { DEFAULT_SPOOLS, MAX_MIXES, parseRecipeId } from '../core/mixing/recipes.ts';
 import { filamentName } from '../core/colour-name.ts';
 import { join } from '../core/zip-write.ts';
 import { insidePolygon, type FillMode, type FillRule } from '../core/paint-fill.ts';
@@ -149,8 +153,11 @@ function openGenerateDialog(kind: PictureKind) {
     hasUvs: () => !!loaded?.model.uvs,
     useAsTexture: async (i, name, bytes) => {
       choosingFor = i;
+      pickedMaterial = i;
       await textureFromBytes(name, bytes);
       setTab('textures');
+      showTexture('advanced');
+      updateButtons();
       if (!$<HTMLButtonElement>('prepare-texture').disabled) $('prepare-texture').click();
     },
     projectAsPhoto: async (name, bytes) => {
@@ -277,6 +284,7 @@ function modelChanged() {
     sources: new Map(l.model.materials.map((_, i) => [i, sourceOf(l, i)])),
   };
   jobs.setModel(input);
+  planJobs.setModel(input);
 }
 
 const anyPaintSource = () => !!loaded && loaded.use.some((u, i) => u !== 'none' && (u !== 'texture' || !!loaded!.pictures[i]));
@@ -293,6 +301,10 @@ function closeModel() {
   loaded = null;
   shown = 'original'; finishInfo = null; changes = 0; finishedWork = 0;
   plan = null; lastPaint = null;
+  // a new model is planned for afresh, and painted on its own
+  opened++; planKey = ''; materialPlans = new Map(); mixUsed = null; pickedMaterial = 0;
+  dropPlanRun();
+  $('tex-custom-result').textContent = '';
   dropRelief();
   sweep();
   reliefTab?.reset();
@@ -396,7 +408,7 @@ async function openModel(model: ImportedModel, fileName: string) {
   $('model-notes').replaceChildren(...notes.map((n) => h('li', null, n)));
   for (const id of ['size-height', 'size-width', 'turn-x', 'turn-y', 'turn-z', 'turn-reset']) $<HTMLInputElement>(id).disabled = false;
   renderMaterials();
-  renderPlan();
+  schedulePlan(0);
   renderPalette();
   updatePaintInfo();
   renderFinish();
@@ -621,40 +633,65 @@ function renderMaterials() {
   const l = loaded;
   // the colour textures the file lists for the model (docs/INTERCHANGE.md §4.5): any of them for any material
   // (those it couldn't tell the role of come after: a skin whose name doesn't say it is a colour texture is among them)
-  const withBytes = (l.model.textures ?? []).filter((t) => t.texture.bytes);
-  const listed = withBytes.filter((t) => t.role === 'colour').map((t) => t.texture);
-  const unsure = withBytes.filter((t) => t.role === 'other').map((t) => t.texture);
+  const { listed, unsure } = listedTextures(l);
   box.replaceChildren(...l.model.materials.map((m, i) => {
-    const thumb = h('div', { class: 'material-thumb' });
+    const thumb = materialThumb(l, i, 'material-thumb');
     const pic = l.pictures[i];
-    if (pic) {
-      const c = h('canvas', { width: '44', height: '44' });
-      const full = document.createElement('canvas');
-      full.width = pic.width; full.height = pic.height;
-      const data = new Uint8ClampedArray(pic.data.length); data.set(pic.data);
-      for (let k = 3; k < data.length; k += 4) data[k] = 255;
-      full.getContext('2d')!.putImageData(new ImageData(data, pic.width, pic.height), 0, 0);
-      c.getContext('2d')!.drawImage(full, 0, 0, 44, 44);
-      thumb.append(c);
-    } else if (m.colour) thumb.style.background = hex(m.colour);
-    else thumb.textContent = 'none';
     const options: Use[] = ['texture', 'colour', 'vertex', 'none'];
     const select = h('select', { 'aria-label': `What ${m.name} is painted from` }, ...options
       .filter((u) => u === 'none' || u === l.use[i] || (u === 'texture' && pic) || (u === 'colour' && m.colour) || (u === 'vertex' && l.model.vertexColours))
       .map((u) => h('option', { value: u, selected: u === l.use[i] ? true : undefined }, USE_LABEL[u])));
     select.value = l.use[i];
-    select.onchange = () => { l.use[i] = select.value as Use; surface = 'textured'; l.textured.setLooks(looks(l)); plan = null; modelChanged(); renderMaterials(); renderPlan(); updateButtons(); stage.render(); };
+    select.onchange = () => { l.use[i] = select.value as Use; surface = 'textured'; l.textured.setLooks(looks(l)); modelChanged(); renderMaterials(); schedulePlan(0); updateButtons(); stage.render(); };
     const tex = m.texture
       ? h('div', { class: `material-tex ${m.texture.bytes && pic ? '' : 'missing'}` }, m.texture.bytes && pic ? `${m.texture.name}, ${pic.width} × ${pic.height}${m.texture.path && m.texture.path.includes('/') ? ` (${m.texture.path})` : ''}` : `${m.texture.name}: ${m.note ?? 'not found'}`)
       : h('div', { class: 'material-tex' }, m.colour ? `No texture; colour ${hex(m.colour).toUpperCase()}` : 'No texture');
     const note = m.note && pic ? h('div', { class: 'material-tex missing' }, m.note) : null;
-    const choose = listed.length + unsure.length ? textureMenu(i, m.name, listed, unsure, pic ? 'Other texture…' : 'Choose texture…')
-      : h('button', { type: 'button', title: 'Pick the picture this material is coloured with', onclick: () => chooseTexture(i) }, pic ? 'Other texture…' : 'Choose texture…');
+    const choose = textureChooser(l, i, listed, unsure);
     return h('div', { class: 'material' }, thumb,
       h('div', { class: 'material-name', title: m.name }, m.name),
       tex, note,
       h('div', { class: 'material-row' }, select, choose));
   }));
+}
+
+/** The colour textures the file lists for the model (docs/INTERCHANGE.md §4.5), and the pictures it couldn't tell the role of. */
+function listedTextures(l: Loaded): { listed: TextureRef[]; unsure: TextureRef[] } {
+  const withBytes = (l.model.textures ?? []).filter((t) => t.texture.bytes);
+  return { listed: withBytes.filter((t) => t.role === 'colour').map((t) => t.texture), unsure: withBytes.filter((t) => t.role === 'other').map((t) => t.texture) };
+}
+
+/** each texture drawn small once (the lists are drawn again often, and a texture can be 4096 across) */
+const thumbs = new WeakMap<Picture, HTMLCanvasElement>();
+/** A small picture of material `i`: its texture, else its colour. */
+function materialThumb(l: Loaded, i: number, cls: string, size = 44): HTMLElement {
+  const thumb = h('div', { class: cls });
+  const m = l.model.materials[i], pic = l.pictures[i];
+  if (pic) {
+    let small = thumbs.get(pic);
+    if (!small) {
+      small = h('canvas', { width: '88', height: '88' });
+      const full = document.createElement('canvas');
+      full.width = pic.width; full.height = pic.height;
+      const data = new Uint8ClampedArray(pic.data.length); data.set(pic.data);
+      for (let k = 3; k < data.length; k += 4) data[k] = 255;
+      full.getContext('2d')!.putImageData(new ImageData(data, pic.width, pic.height), 0, 0);
+      small.getContext('2d')!.drawImage(full, 0, 0, 88, 88);
+      thumbs.set(pic, small);
+    }
+    const c = h('canvas', { width: String(size), height: String(size) });
+    c.getContext('2d')!.drawImage(small, 0, 0, size, size);
+    thumb.append(c);
+  } else if (m.colour) thumb.style.background = hex(m.colour);
+  else thumb.textContent = 'none';
+  return thumb;
+}
+
+/** A way to give material `i` another texture: the model's listed textures and a file, or a file alone. */
+function textureChooser(l: Loaded, i: number, listed: TextureRef[], unsure: TextureRef[]): HTMLElement {
+  const m = l.model.materials[i], pic = l.pictures[i];
+  return listed.length + unsure.length ? textureMenu(i, m.name, listed, unsure, pic ? 'Other texture…' : 'Choose texture…')
+    : h('button', { type: 'button', title: 'Pick the picture this material is coloured with', onclick: () => chooseTexture(i) }, pic ? 'Other texture…' : 'Choose texture…');
 }
 
 /** A material's other texture: one of the model's listed colour textures, by name, or a picture from a file. */
@@ -677,34 +714,64 @@ function textureMenu(i: number, name: string, listed: TextureRef[], unsure: Text
   return select;
 }
 
-/** The material picked on Texture's Advanced part (its texture chosen there). */
+/** The material picked on Texture's Advanced part: Paint custom texture paints it on its own. */
 let pickedMaterial = 0;
-/** Texture, Advanced: the materials as a list to pick one from. */
+/**
+ * Texture, Advanced: the materials as a list to pick one from, each with its
+ * texture, a way to choose another, and whether it is painted yet.
+ */
 function renderMaterialPick() {
   const list = $('tex-pick');
-  const choose = $<HTMLButtonElement>('tex-pick-choose');
-  if (!loaded) { list.replaceChildren(h('li', { class: 'small muted' }, 'Open a model first.')); choose.disabled = true; return; }
+  if (!loaded) { list.replaceChildren(h('li', { class: 'small muted' }, 'Open a model first.')); return; }
   const l = loaded;
   pickedMaterial = Math.max(0, Math.min(pickedMaterial, l.model.materials.length - 1));
+  const { listed, unsure } = listedTextures(l);
+  const painted = paintedMaterials();
   list.replaceChildren(...l.model.materials.map((m, i) => {
     const pic = l.pictures[i];
     const on = i === pickedMaterial;
-    const li = h('li', { role: 'option', 'aria-selected': String(on), tabindex: on ? '0' : '-1', class: on ? 'selected' : '' },
-      h('i', { class: 'pick-swatch', style: { background: m.colour ? hex(m.colour) : 'var(--panel-2)' } }),
-      h('span', { class: 'pick-name' }, m.name, h('small', null, pic ? `${m.texture?.name ?? 'texture'}, ${pic.width} × ${pic.height}` : m.texture ? `${m.texture.name}: not found` : 'No texture')));
-    const pick = () => { pickedMaterial = i; renderMaterialPick(); (list.children[i] as HTMLElement | undefined)?.focus(); };
-    li.addEventListener('click', pick);
+    const choose = textureChooser(l, i, listed, unsure);
+    if (on) choose.id = 'tex-pick-choose';
+    const li = h('li', { role: 'option', 'aria-selected': String(on), tabindex: on ? '0' : '-1', class: on ? 'selected' : '', 'data-material': String(i) },
+      materialThumb(l, i, 'pick-thumb', 36),
+      h('span', { class: 'pick-name' }, m.name,
+        h('small', null, pic ? `${m.texture?.name ?? 'texture'}, ${pic.width} × ${pic.height}` : m.texture ? `${m.texture.name}: not found` : 'No texture'),
+        h('small', { class: `pick-state ${painted.has(i) ? 'done' : ''}` }, paintedWords(painted.has(i)))),
+      h('span', { class: 'pick-choose' }, choose));
+    const pick = () => { if (pickedMaterial === i) return; pickedMaterial = i; renderMaterialPick(); updateButtons(); (list.children[i] as HTMLElement | undefined)?.focus(); };
+    // the texture chooser works on its own row (drawing the list again would shut its menu)
+    li.addEventListener('click', (e) => { if (!(e.target as Element).closest('.pick-choose')) pick(); });
     li.addEventListener('keydown', (e) => {
+      if (e.target !== li) return; // the texture chooser's own keys
       const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : -1;
-      if (to >= 0 && to < l.model.materials.length) { e.preventDefault(); pickedMaterial = to; renderMaterialPick(); (list.children[to] as HTMLElement | undefined)?.focus(); }
+      if (to >= 0 && to < l.model.materials.length) { e.preventDefault(); pickedMaterial = to; renderMaterialPick(); updateButtons(); (list.children[to] as HTMLElement | undefined)?.focus(); }
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); }
     });
     return li;
   }));
-  choose.disabled = false;
-  choose.textContent = l.pictures[pickedMaterial] ? 'Choose another texture…' : 'Choose its texture…';
+  const pic = l.pictures[pickedMaterial] && l.use[pickedMaterial] === 'texture';
+  $('prepare-texture').title = pic ? `Colours, cleanup and detail for ${l.model.materials[pickedMaterial].name}, with its texture and the result side by side`
+    : `${l.model.materials[pickedMaterial].name} has no texture to paint from: choose one for it above`;
 }
-$('tex-pick-choose').onclick = () => { if (loaded) void chooseTexture(pickedMaterial); };
+const paintedWords = (yes: boolean) => (yes ? 'Painted' : 'Not painted yet');
+/** The materials some of whose faces are painted other than colour 1 everywhere. */
+function paintedMaterials(): Set<number> {
+  const out = new Set<number>();
+  if (!loaded || !paint) return out;
+  const fm = loaded.model.faceMaterial, n = Math.min(fm.length, paint.faceMaterial.length);
+  for (let f = 0; f < n; f++) if (!out.has(fm[f]) && (paint.faceMaterial[f] !== 0 || paint.codes.has(f))) out.add(fm[f]);
+  return out;
+}
+/** Each material's Painted or Not painted yet, after the paint changed. */
+function markPainted() {
+  if (!loaded) return;
+  const painted = paintedMaterials();
+  for (const li of $('tex-pick').querySelectorAll<HTMLElement>('li[data-material]')) {
+    const yes = painted.has(Number(li.dataset.material));
+    const st = li.querySelector('.pick-state');
+    if (st) { st.textContent = paintedWords(yes); st.classList.toggle('done', yes); }
+  }
+}
 
 async function chooseTexture(i: number) {
   choosingFor = i;
@@ -738,9 +805,8 @@ async function textureFromBytes(name: string, bytes: Uint8Array) {
     l.use[i] = 'texture';
     surface = 'textured';
     l.textured.setLooks(looks(l));
-    plan = null;
     modelChanged();
-    renderMaterials(); renderPlan(); updateButtons();
+    renderMaterials(); schedulePlan(0); updateButtons();
     setLook('original');
     status(`${name} is the texture of ${m.name} now.`);
   } catch (e) {
@@ -749,61 +815,243 @@ async function textureFromBytes(name: string, bytes: Uint8Array) {
 }
 
 // ---------- painting from the textures ----------
-function textureSettings(): Partial<TextureSettings> {
-  return plan ? plan.settings : { ...DEFAULT_SETTINGS, colours: num('tex-count') };
+// Basic paints every material from its source in colours chosen from them
+// all: a plain palette of so many colours, or so many colour mixes. The
+// colours are planned as soon as a model with something to paint from is
+// open (texture-plan.ts) and shown as chips, to change or leave out before
+// Paint the model paints in exactly them. They are chosen again when the
+// model, a material's source, the count or the mode changes, in a worker of
+// their own (planJobs), so choosing them never holds up, or is stopped with,
+// the work in the other. Advanced paints one material at a time in Paint
+// custom texture, merged into the paint already on the model (paint-merge.ts).
+
+/** The worker the planned colours are chosen in: put away when idle, as it holds a copy of the model. */
+const planJobs = new TextureJobs();
+let planIdle = 0;
+/** A material's texture, as the plan knows it: a few of its texels, so the same picture read again counts as the same. */
+const pictureKeys = new WeakMap<Picture, string>();
+function pictureKey(p: Picture): string {
+  let k = pictureKeys.get(p);
+  if (k) return k;
+  let sum = 0;
+  const step = Math.max(4, Math.floor(p.data.length / 4 / 509) * 4);
+  for (let i = 0; i < p.data.length; i += step) sum = (sum * 31 + p.data[i] + p.data[i + 1] * 7 + p.data[i + 2] * 13) % 1e9;
+  k = `${p.width}x${p.height}:${sum}`;
+  pictureKeys.set(p, k);
+  return k;
+}
+/** models opened (or projects): a new one is planned for afresh */
+let opened = 0;
+const texMode = (): 'palette' | 'mixing' => ($<HTMLInputElement>('tex-basic-mode-mixing').checked ? 'mixing' : 'palette');
+/** What a plan is made for now: the model, each material's source, the mode and the count ('' with nothing to paint from). */
+function planWanted(): string {
+  if (!loaded || !anyPaintSource()) return '';
+  const l = loaded;
+  const sources = l.use.map((u, i) => {
+    if (u === 'texture') return l.pictures[i] ? `${i}t${pictureKey(l.pictures[i]!)}` : '';
+    if (u === 'colour') return `${i}c${hex(l.model.materials[i].colour ?? [255, 255, 255])}`;
+    return u === 'vertex' ? `${i}v` : '';
+  }).filter(Boolean).join(',');
+  const mode = texMode();
+  return `${opened}|${sources}|${mode}|${mode === 'mixing' ? `${num('tex-mix-count')}|${mixRecipes().name}` : num('tex-count')}`;
+}
+/** what the plan shown (`plan`) was made for */
+let planKey = '';
+/** the plan being made, and what for */
+let planRun: Promise<void> | null = null;
+let planRunKey = '';
+let planGen = 0;
+let planTimer = 0;
+/** why the last plan could not be made */
+let planError = '';
+/** the plan of each material painted on Advanced, to open Paint custom texture with again */
+let materialPlans = new Map<number, TexturePlan>();
+/** the colour mixes painted last (their spools are the mixing 3MF's) */
+let mixUsed: MixPlan | null = null;
+
+const planReady = () => !!plan && !!planKey && planKey === planWanted();
+
+/** The plan to be made again for what is wanted now, after a pause (so typing a count or dragging is never held up). */
+function schedulePlan(delay = 250) {
+  clearTimeout(planTimer);
+  const want = planWanted();
+  // a plan being made for something no longer wanted is stopped
+  if (planRunKey && planRunKey !== want) dropPlanRun();
+  if (!want || (plan && planKey === want)) { renderPlan(); return; }
+  planError = '';
+  renderPlan();
+  if (planRunKey !== want) planTimer = window.setTimeout(() => void startPlan(), delay);
 }
 
+/** Stops the plan being made (its answer, should it come, is not taken). */
+function dropPlanRun() {
+  clearTimeout(planTimer);
+  planGen++;
+  planRun = null;
+  planRunKey = '';
+  if (planJobs.busy) planJobs.cancel();
+}
+
+/** Starts making the plan for what is wanted now (a plan still being made for something else is stopped). */
+function startPlan(): Promise<void> {
+  clearTimeout(planTimer);
+  const want = planWanted();
+  if (!want || !loaded) return Promise.resolve();
+  if (planRun && planRunKey === want) return planRun;
+  if (planJobs.busy) planJobs.cancel();
+  clearTimeout(planIdle);
+  const gen = ++planGen;
+  planError = '';
+  const mixing = texMode() === 'mixing' ? { ...defaultMix(), count: num('tex-mix-count') } : null;
+  planRunKey = want;
+  planRun = (async () => {
+    try {
+      const got = await planTexture(planJobs, { settings: { ...DEFAULT_SETTINGS, colours: num('tex-count') }, mixing, recipes: mixing ? mixRecipes().recipes : null });
+      if (gen !== planGen) return;
+      plan = got;
+      planKey = want;
+      planError = '';
+    } catch (e) {
+      if (gen !== planGen) return;
+      planError = e instanceof Cancelled ? 'Choosing the colours was stopped: Choose afresh chooses them again.' : `The colours couldn't be chosen: ${errorText(e)}`;
+    } finally {
+      if (gen === planGen) {
+        planRun = null; planRunKey = '';
+        renderPlan();
+        updateButtons();
+        planIdle = window.setTimeout(() => { if (!planJobs.busy) planJobs.cancel(); }, 30000);
+      }
+    }
+  })();
+  return planRun;
+}
+
+/** The plan to paint with, made now if it isn't ready (null when it can't be). */
+async function readyPlan(): Promise<TexturePlan | null> {
+  // what is wanted may change while it is made (the count typed again): then it is made again
+  for (let tries = 0; tries < 4; tries++) {
+    if (planReady()) return plan;
+    if (!planWanted()) return null;
+    await startPlan();
+    if (planError) return null;
+  }
+  return planReady() ? plan : null;
+}
+
+/** Basic's Colours: the mode, its count, the planned colours as chips, and what they are. */
 function renderPlan() {
+  const mixing = texMode() === 'mixing';
+  $('tex-count-row').classList.toggle('hidden', mixing);
+  $('tex-mix-count-row').classList.toggle('hidden', !mixing);
+  $('tex-mix-info').classList.toggle('hidden', !mixing);
+  if (mixing) {
+    $('tex-basic-spools').replaceChildren(spoolList(plan?.mixing?.spools ?? defaultMix().spools));
+    $('tex-basic-mix-source').textContent = mixSourceText();
+  }
   const box = $('plan-colours');
-  const colours = plan ? planPalette(plan.entries) : [];
-  const ids = plan?.mixing ? planNames(plan.entries) : [];
-  box.replaceChildren(...colours.map((c, i) => h('span', { class: 'plan-colour', title: ids[i] ? `${ids[i]}, shown as ${hex(c).toUpperCase()}` : '' }, h('i', { style: { background: hex(c) } }), ids[i] || hex(c).toUpperCase())));
-  $('plan-info').textContent = plan?.mixing
-    ? `${plural(colours.length, 'colour mix', 'colour mixes')} of cyan, magenta, yellow, black and white from Paint custom texture (recipes from Bambu Studio); smallest feature ${plan.settings.feature} mm. Save it as a Bambu mixing 3MF (P3C). Changing the count above goes back to a plain palette.`
-    : plan
-    ? `${plural(colours.length, 'colour')} from Paint custom texture; smallest feature ${plan.settings.feature} mm. Changing the count above chooses afresh.`
-    : 'The colours are chosen from the textures, by how much of the model each covers. Paint custom texture, on Advanced, shows them and lets you change them.';
+  const want = planWanted();
+  const ready = planReady();
+  const changed = ready && plan!.entries.some((e) => e.edited || !e.keep);
+  $<HTMLButtonElement>('plan-afresh').disabled = !want || (!changed && !planError);
+  const help = $('plan-help');
+  help.classList.toggle('hidden', !ready);
+  help.textContent = mixing
+    ? 'Click a mix to leave it out (its texels take the nearest mix kept). Each is named for its recipe: the spools and their shares.'
+    : 'Click a colour to leave it out (its texels take the nearest colour kept). Click its swatch to change it to the filament you have.';
+  const info = $('plan-info');
+  if (!loaded) { box.replaceChildren(); info.textContent = 'Open a model first: its colours are planned here.'; return; }
+  if (!want) { box.replaceChildren(); info.textContent = 'There is nothing to paint from: choose a texture for a material above, or paint it by hand on Paint.'; return; }
+  if (!ready) {
+    box.replaceChildren(h('span', { class: 'small muted plan-choosing' }, planError ? '' : mixing ? `Choosing ${num('tex-mix-count')} mixes…` : 'Choosing colours…'));
+    info.textContent = planError || 'The colours are chosen from the textures, by how much of the model each covers.';
+    return;
+  }
+  box.replaceChildren(...colourChips({
+    entries: () => (planReady() ? plan!.entries : null),
+    change: (next, done) => {
+      if (!plan) return;
+      if (!next.some((e) => e.keep)) { renderPlan(); $('plan-info').textContent = 'Keep at least one colour.'; return; }
+      plan = withEntries(plan, next);
+      edited();
+      if (done) renderPlan(); else renderPlanInfo();
+    },
+  }));
+  renderPlanInfo();
 }
 
-function setCount(v: number, fromPlan = false) {
+/** What the planned colours are, in words. */
+function renderPlanInfo() {
+  if (!plan || !planReady()) return;
+  const kept = planPalette(plan.entries).length, out = plan.entries.length - kept;
+  const changed = plan.entries.filter((e) => e.edited).length;
+  const edits = [out ? `${out} left out` : '', changed ? `${changed} changed` : ''].filter(Boolean).join(', ');
+  $('plan-info').textContent = plan.mixing
+    ? `${plural(kept, 'colour mix', 'colour mixes')} of cyan, magenta, yellow, black and white${edits ? ` (${edits})` : ''}, chosen from the textures (recipes from Bambu Studio). Paint the model, then save it as a Bambu mixing 3MF (P3C). Changing the count or the mode chooses afresh.`
+    : `${plural(kept, 'colour')}${edits ? ` (${edits})` : ''}, chosen from the textures by how much of the model each covers. Paint the model paints in exactly these. Changing the count or the mode chooses afresh.`;
+}
+
+function setCount(v: number) {
   const n = Math.max(1, Math.min(MAX_COLOURS, Math.round(v) || 1));
   $<HTMLInputElement>('tex-count').value = String(n);
   $<HTMLInputElement>('tex-count-num').value = String(n);
   fillSlider($<HTMLInputElement>('tex-count'));
-  if (!fromPlan && plan) { plan = null; renderPlan(); }
 }
-$('tex-count').addEventListener('input', () => setCount(num('tex-count')));
-$('tex-count-num').addEventListener('change', () => setCount(num('tex-count-num')));
-
-$('prepare-texture').onclick = async () => {
-  if (!loaded) return;
-  const l = loaded;
-  const textures = l.model.materials.map((m, i) => ({ material: i, name: `${m.name}${m.texture ? `: ${m.texture.name}` : ''}`, picture: l.pictures[i]! }))
-    .filter((t, i) => t.picture && l.use[i] === 'texture');
-  const initial = plan ?? { settings: { ...DEFAULT_SETTINGS, colours: num('tex-count') }, entries: [] };
-  const got = await prepareTexture(jobs, textures, initial, l.textured);
-  if (!got) { status('Paint custom texture: nothing changed.'); return; }
-  plan = got;
-  setCount(planPalette(got.entries).length, true);
-  renderPlan();
-  await paintFromTextures();
+function setMixCount(v: number) {
+  const n = Math.max(MIN_MIXES, Math.min(MAX_MIXES, Math.round(v) || DEFAULT_MIXES));
+  $<HTMLInputElement>('tex-mix-count').value = String(n);
+  $<HTMLInputElement>('tex-mix-count-num').value = String(n);
+  fillSlider($<HTMLInputElement>('tex-mix-count'));
+}
+$('tex-count').addEventListener('input', () => { setCount(num('tex-count')); schedulePlan(); });
+$('tex-count-num').addEventListener('change', () => { setCount(num('tex-count-num')); schedulePlan(); });
+$('tex-mix-count').addEventListener('input', () => { setMixCount(num('tex-mix-count')); schedulePlan(); });
+$('tex-mix-count-num').addEventListener('change', () => { setMixCount(num('tex-mix-count-num')); schedulePlan(); });
+for (const r of $('tex-basic-mode').querySelectorAll<HTMLInputElement>('input[type="radio"]')) r.addEventListener('change', () => schedulePlan(0));
+// shown again: the colours brought up to date (a plan stopped, or recipes loaded since, are planned now)
+for (const id of ['textures-tab-button', 'tex-sub-basic']) $(id).addEventListener('click', () => schedulePlan(0));
+$('plan-afresh').onclick = () => {
+  // the changes dropped: chosen from the textures again
+  plan = null; planKey = ''; planError = '';
+  edited();
+  schedulePlan(0);
 };
+
+/** The plan a project kept for Basic, shown again as it was (with the mode and count it was made for). */
+function restorePlan(page: Partial<PageState>) {
+  plan = page.plan && !page.plan.only?.length ? page.plan : null;
+  planKey = ''; planError = '';
+  if (plan) {
+    $<HTMLInputElement>(plan.mixing ? 'tex-basic-mode-mixing' : 'tex-basic-mode-palette').checked = true;
+    if (plan.mixing) setMixCount(plan.mixing.count); else setCount(plan.settings.colours);
+    planKey = planWanted();
+  }
+  materialPlans = new Map((page.materialPlans ?? []).filter(([m, p]) => Number.isInteger(m) && !!p?.entries));
+  mixUsed = page.mixUsed ?? plan?.mixing ?? null;
+  schedulePlan(0);
+}
 
 /** paint edits as they stood after the last painting from the textures */
 let texturePaintEdits = -1;
+/** Basic: the whole model painted from its textures in the colours planned. */
 async function paintFromTextures() {
   if (!loaded || !anyPaintSource()) return;
-  const settings = textureSettings();
+  const l = loaded;
   const t0 = performance.now();
-  progress('Painting from the textures…', 0.02, () => jobs.cancel());
   $<HTMLButtonElement>('paint-textures').disabled = true;
   try {
-    const r = await jobs.paint(settings, null, (f, m) => progress(m, f));
+    if (!planReady()) progress('Choosing the colours…', 0.01, () => planJobs.cancel());
+    const p = await readyPlan();
+    if (loaded !== l) return;
+    if (!p) { status(planError || 'There is nothing to paint from.'); return; }
+    progress('Painting from the textures…', 0.02, () => jobs.cancel());
+    const r = await jobs.paint(p.settings, null, (f, m) => progress(m, f));
+    if (loaded !== l) return;
     progress('Showing the paint…', 0.98);
     await frame();
     palette = r.palette.slice(0, MAX_PAINT);
     // painted in mixes: each colour is named for its recipe, which is how it is saved for colour mixing
-    names = plan?.mixing ? planNames(plan.entries).slice(0, palette.length) : [];
+    names = p.mixing ? planNames(p.entries).slice(0, palette.length) : [];
+    if (p.mixing) mixUsed = { ...p.mixing, spools: { ...p.mixing.spools } };
     // paint and stamps this replaces (changed since the last painting from the textures): said after, Undo brings them back
     const handWork = !!paint && paintEdits !== texturePaintEdits;
     const stampsGone = stamps.stackOf(paint)?.records.length ?? 0;
@@ -818,22 +1066,114 @@ async function paintFromTextures() {
     renderPalette();
     const secs = (performance.now() - t0) / 1000;
     const total = r.faceMaterial.length;
-    let text = `Painted in ${plural(r.palette.length, plan?.mixing ? 'colour mix' : 'colour', plan?.mixing ? 'colour mixes' : 'colours')}: ${plural(r.splitFaces, 'triangle')} of ${total.toLocaleString()} split where colours meet, into ${plural(r.leaves, 'piece')} (${secs.toFixed(1)} s).`;
-    if (r.leaves > MANY_LEAVES) text += ` That is a lot of paint for a slicer to read; a bigger smallest feature (Paint custom texture) makes less.`;
+    let text = `Painted in ${plural(r.palette.length, p.mixing ? 'colour mix' : 'colour', p.mixing ? 'colour mixes' : 'colours')}: ${plural(r.splitFaces, 'triangle')} of ${total.toLocaleString()} split where colours meet, into ${plural(r.leaves, 'piece')} (${secs.toFixed(1)} s).`;
+    if (r.leaves > MANY_LEAVES) text += ` That is a lot of paint for a slicer to read; a bigger smallest feature (Paint custom texture, on Advanced) makes less.`;
     if (r.unpainted) text += ` ${plural(r.unpainted, 'triangle')} had nothing to paint from and took colour 1.`;
     if (r.notes.length) text += ' ' + r.notes.join(' ');
     $('paint-result').textContent = text;
     const replaced = handWork || stampsGone ? ` It replaced ${handWork ? 'the paint that was on it' : ''}${handWork && stampsGone ? ' and ' : ''}${stampsGone ? plural(stampsGone, 'stamp') : ''}: Undo brings ${handWork && !stampsGone ? 'it' : 'them'} back.` : '';
-    status((plan?.mixing ? 'Painted from the textures in colour mixes. Save it as a Bambu mixing 3MF (P3C), or touch it up on Paint.' : `Painted from the textures. Save it as a painted 3MF, or touch it up on Paint.`) + replaced);
+    status((p.mixing ? 'Painted from the textures in colour mixes. Save it as a Bambu mixing 3MF (P3C), or touch it up on Paint.' : `Painted from the textures. Save it as a painted 3MF, or touch it up on Paint.`) + replaced);
     texturePaintEdits = paintEdits;
   } catch (e) {
     status(e instanceof Cancelled ? 'Painting stopped.' : `Painting from the textures failed: ${errorText(e)}`);
   } finally {
     progress(null);
     updateButtons();
+    renderMaterialPick();
   }
 }
 $('paint-textures').onclick = () => void paintFromTextures();
+
+// Advanced: Paint custom texture for the material picked, painted on its own and merged into the paint on the model
+$('prepare-texture').onclick = async () => {
+  if (!loaded) return;
+  const l = loaded, m = pickedMaterial;
+  const mat = l.model.materials[m], pic = l.pictures[m];
+  if (!mat || !pic || l.use[m] !== 'texture') return;
+  // the dialog starts as this material was last painted; but on a model painted in colour mixes already in colour
+  // mixing, which can join them, and on one painted in plain colours in plain colours
+  const saved = materialPlans.get(m);
+  const mixes = paintedAtAll() ? isMixPalette(palette, names) : null;
+  const initial: TexturePlan = !saved ? { settings: { ...DEFAULT_SETTINGS, colours: num('tex-count') }, entries: [], mixing: mixes ? defaultMix() : null }
+    : mixes === null || mixes === !!saved.mixing ? saved
+    : { settings: saved.settings, entries: [], mixing: mixes ? defaultMix() : null };
+  const got = await prepareTexture(jobs, [{ material: m, name: `${mat.name}${mat.texture ? `: ${mat.texture.name}` : ''}`, picture: pic }], initial, l.textured, [m]);
+  // the recipes may have been changed in it: Basic's mixes are chosen from them too
+  schedulePlan(0);
+  if (!got) { status('Paint custom texture: nothing changed.'); return; }
+  if (loaded !== l) return;
+  materialPlans.set(m, got);
+  edited();
+  await paintMaterial(m, got);
+};
+
+/** True when the paint on the model is more than colour 1 everywhere. */
+const paintedAtAll = () => !!paint && (paint.codes.size > 0 || paint.faceMaterial.some((v) => v !== 0));
+
+/**
+ * Advanced: material `m` painted from its texture as planned, its faces
+ * alone, merged into the paint on the model (the other faces keep theirs
+ * exactly, the palettes merged): one step of undo.
+ */
+async function paintMaterial(m: number, p: TexturePlan) {
+  if (!loaded) return;
+  const l = loaded;
+  const what = l.model.materials[m]?.name || `Material ${m + 1}`;
+  const result = $('tex-custom-result');
+  const t0 = performance.now();
+  progress(`Painting ${what} from its texture…`, 0.02, () => jobs.cancel());
+  try {
+    const r = await jobs.paint(p.settings, null, (f, msg) => progress(msg, f), [m]);
+    if (loaded !== l) return;
+    const chosen = materialFaces(l.model.faceMaterial, [m]);
+    const part = { faceMaterial: r.faceMaterial, codes: r.codes, palette: r.palette, names: p.mixing ? planNames(p.entries).slice(0, r.palette.length) : [] };
+    // nothing painted yet: the other faces keep the colour they show (colour 1), or with mixes take the first mix
+    const base = paintedAtAll()
+      ? { faceMaterial: paint!.faceMaterial, codes: paint!.codes, palette, names }
+      : p.mixing ? null : { faceMaterial: new Uint8Array(chosen.length), codes: new Map<number, string>(), palette: [palette[0]], names: [names[0] ?? ''] };
+    let merged: ReturnType<typeof mergePaint>;
+    try {
+      merged = mergePaint(base, part, chosen);
+    } catch (e) {
+      if (!(e instanceof PaintMergeError)) throw e;
+      result.textContent = `${what} was not painted. ${e.message}`;
+      status(`${what} was not painted: ${e.message}`);
+      return;
+    }
+    progress('Showing the paint…', 0.98);
+    await frame();
+    ensurePaint();
+    const pv = paint!;
+    pv.snapshot(`Paint ${what} from its texture`);
+    // stamps on its faces go, as painting the whole model takes them all; the others stay stamps
+    const stampsGone = stamps.stackOf(pv)?.dropOn(chosen) ?? 0;
+    pv.writeFaces(mergedFaces(merged, chosen));
+    palette = merged.palette.map((c) => [c[0], c[1], c[2]] as RGB);
+    names = merged.names.slice();
+    pv.usePalette(palette, names, true);
+    if (p.mixing) mixUsed = { ...p.mixing, spools: { ...p.mixing.spools } };
+    active = Math.min(active, palette.length - 1);
+    setLook('painted');
+    renderPalette();
+    updatePaintInfo();
+    updateHistory();
+    const secs = (performance.now() - t0) / 1000;
+    const colours = merged.mixing ? plural(r.palette.length, 'colour mix', 'colour mixes') : plural(r.palette.length, 'colour');
+    let text = `${what} painted in ${colours} (${secs.toFixed(1)} s): ${plural(merged.faces, 'triangle')}, the other materials' paint as it was. `
+      + `The palette has ${plural(palette.length, merged.mixing ? 'colour mix' : 'colour', merged.mixing ? 'colour mixes' : 'colours')} now${merged.added.length ? `, ${merged.added.length} of them new` : ''}${merged.reused.length ? `; ${plural(merged.reused.length, 'colour')} already on the model ${merged.reused.length === 1 ? 'was' : 'were'} shared` : ''}.`;
+    if (merged.notes.length) text += ' ' + merged.notes.join(' ');
+    if (stampsGone) text += ` ${plural(stampsGone, 'stamp')} on it went: Undo brings ${stampsGone === 1 ? 'it' : 'them'} back.`;
+    if (r.notes.length) text += ' ' + r.notes.join(' ');
+    result.textContent = text;
+    status(`${what} painted from its texture. Undo takes it off.${merged.mixing ? ' Save it as a Bambu mixing 3MF (P3C).' : ''}`);
+  } catch (e) {
+    status(e instanceof Cancelled ? 'Painting stopped.' : `Painting ${what} failed: ${errorText(e)}`);
+  } finally {
+    progress(null);
+    updateButtons();
+    renderMaterialPick();
+  }
+}
 $('photo-paint').onclick = () => photoTool.show();
 $('ai-generate').onclick = () => openGenerateDialog('texture');
 
@@ -1796,6 +2136,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.
 
 function updatePaintInfo() {
   historyPanel.changed();
+  markPainted();
   lookPanel.apply();
   if (!$('look-panel').classList.contains('hidden')) lookPanel.renderFinishes();
   const box = $('paint-info');
@@ -1834,7 +2175,7 @@ function updateHistory() {
 
 function updateButtons() {
   const has = !!loaded;
-  $<HTMLButtonElement>('prepare-texture').disabled = !has || !loaded!.use.some((u, i) => u === 'texture' && loaded!.pictures[i]);
+  $<HTMLButtonElement>('prepare-texture').disabled = !has || loaded!.use[pickedMaterial] !== 'texture' || !loaded!.pictures[pickedMaterial] || jobs.busy;
   $<HTMLButtonElement>('paint-textures').disabled = !has || !anyPaintSource() || jobs.busy;
   $<HTMLButtonElement>('photo-paint').disabled = !has;
   for (const id of ['export-3mf', 'export-stl', 'export-glb']) $<HTMLButtonElement>(id).disabled = !has;
@@ -2061,7 +2402,7 @@ function fillSlider(r: HTMLInputElement) {
 // 0.01 (counts to whole numbers) when it is entered, before anything reads
 // it; no minus sign goes in where the box cannot go below zero; PageUp and
 // PageDown move ten steps.
-const COUNT_BOXES = new Set(['tex-count-num']);
+const COUNT_BOXES = new Set(['tex-count-num', 'tex-mix-count-num']);
 /** A value to two places, without float dust (2.1300000001 → "2.13"). */
 const fine = (v: number) => String(Number((Math.round(v * 100) / 100).toFixed(2)));
 const within = (el: HTMLInputElement, v: number) => {
@@ -2142,6 +2483,7 @@ pair('text-outline-width', 'text-outline-width-num', () => textChanged());
 pair('stamp-width', 'stamp-width-num', () => drawOverlay());
 pair('stamp-angle', 'stamp-angle-num', () => drawOverlay());
 pair('tex-count', 'tex-count-num');
+pair('tex-mix-count', 'tex-mix-count-num');
 $('text-value').addEventListener('input', () => textChanged());
 
 const brushRadius = () => Math.max(0.1, Number($<HTMLInputElement>('brush-num').value) || num('brush'));
@@ -2871,9 +3213,10 @@ $('export-3mf').onclick = async () => {
 };
 
 // ---------- colour mixing: a Bambu Studio project for the P3C ----------
-// Painted in colour mixes (Prepare texture's Colour mixing), each colour is
-// named for its recipe: saved as a project whose five spools are filaments 1
-// to 5 and whose mixes follow, the paint renumbered to them (export.ts).
+// Painted in colour mixes (Colour mixing on Texture's Basic part, or in Paint
+// custom texture on Advanced), each colour is named for its recipe: saved as
+// a project whose five spools are filaments 1 to 5 and whose mixes follow,
+// the paint renumbered to them (export.ts).
 let wasMixing = false;
 function updateMixExport() {
   const b = $<HTMLButtonElement>('export-mixing');
@@ -2890,8 +3233,8 @@ function updateMixExport() {
   $('export-3mf').classList.toggle('primary', !ok);
   $('export-mix-layer-row').classList.toggle('hidden', !mixing);
   b.title = ok ? 'A Bambu Studio project for the P3C: the five spools, then a mixed filament per colour (the whole model)'
-    : notMixes.length ? `${which} a colour mix (added, matched or renamed since): remove ${notMixes.length === 1 ? 'it' : 'them'}, or choose mixes again in Paint custom texture, to save for colour mixing`
-    : 'Paint the model in colour mixes first: Texture, Advanced, Paint custom texture, Colour mixing (CMYK + white)';
+    : notMixes.length ? `${which} a colour mix (added, matched or renamed since): remove ${notMixes.length === 1 ? 'it' : 'them'}, or paint in mixes again on Texture (Colour mixing on Basic, or in Paint custom texture on Advanced), to save for colour mixing`
+    : 'Paint the model in colour mixes first: on Texture, choose Colour mixing (CMYK + white) on Basic, or in Paint custom texture on Advanced';
   if (wasMixing && !ok && loaded && paint && notMixes.length) status(`${which} a colour mix, so the Bambu mixing 3MF (P3C) can't be saved until ${notMixes.length === 1 ? 'it is' : 'they are'} removed or made mixes again.`);
   wasMixing = ok;
 }
@@ -2903,7 +3246,7 @@ $('export-mixing').onclick = async () => {
   progress('Writing the colour mixing 3MF…', 0.3);
   await frame();
   try {
-    const spools = plan?.mixing?.spools ?? DEFAULT_SPOOLS;
+    const spools = mixUsed?.spools ?? plan?.mixing?.spools ?? DEFAULT_SPOOLS;
     const parts = await mixing3mf({ name, mesh: loaded.model.mesh, codes: paint.paintCodes(), faceMaterial: paint.faceMaterial, palette, names, spools, layer, thumbnail: await thumbnail() });
     progress(null);
     if (await save(`${name} P3C mixing.3mf`, parts)) {
@@ -3013,6 +3356,10 @@ interface PageState {
   text?: { font: string; label: string; align: string; curve: string; outline: string };
   /** the Relief tab's colour heights (its other settings are among the inputs) */
   relief?: ReliefState;
+  /** Texture, Advanced: each material's plan as Paint custom texture last painted it */
+  materialPlans?: [number, TexturePlan][];
+  /** the colour mixes painted last, whose spools the mixing 3MF has */
+  mixUsed?: MixPlan | null;
 }
 
 /** The panels whose inputs a project keeps (the Cut tab's own are kept with each cut). */
@@ -3037,6 +3384,8 @@ function pageState(): PageState {
     stampKind: stamp?.kind,
     text: { font: textFont, label: $('text-font').textContent ?? '', align: segmentValue('text-align', 'align'), curve: segmentValue('text-curve', 'curve'), outline: segmentValue('text-outline', 'outline') },
     relief: reliefTab.getState(),
+    materialPlans: [...materialPlans],
+    mixUsed,
   };
 }
 
@@ -3308,11 +3657,11 @@ async function openProject(p: Project) {
   showFillMode();
   if (page.cutWall) $<HTMLInputElement>('cut-wall').value = page.cutWall;
   if (page.cutSpread) $<HTMLInputElement>('cut-spread').value = page.cutSpread;
-  plan = page.plan ?? null;
-  if (plan) setCount(planPalette(plan.entries).length, true);
   finishInfo = f && page.finishInfo ? { request: page.finishInfo.request, out: page.finishInfo.out, triangles: page.finishInfo.triangles, before: page.finishInfo.before, from: page.finishInfo.stale ? -1 : changes } : null;
   // with an edited model, that is the one worked on (older projects may have saved the original shown)
   if (other) show('finished');
+  // Basic's colours as they were planned and changed (after the inputs: the mode and count they were made for)
+  restorePlan(page);
   active = Math.max(0, Math.min(palette.length - 1, page.active ?? 1));
   if (p.cut) cut.restore(p.cut); else cut.reset();
   if (page.stamp?.layers.length) {
@@ -3347,7 +3696,6 @@ async function openProject(p: Project) {
     stage.controls.update();
   } else stage.frame(new THREE.Box3().setFromObject(stage.content));
   renderMaterials();
-  renderPlan();
   renderPalette();
   updatePaintInfo();
   renderFinish();
@@ -3534,10 +3882,12 @@ setTab('model');
 renderPalette();
 updateButtons();
 setCount(4);
+setMixCount(DEFAULT_MIXES);
+renderPlan();
 if (desktop) $('subtitle').textContent = 'get 3D models ready to print';
 renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
-  get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, get names() { return names; }, get plan() { return plan; }, stage, jobs, cut, tools,
+  get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, get names() { return names; }, get plan() { return plan; }, get materialPlans() { return materialPlans; }, get mixUsed() { return mixUsed; }, get pickedMaterial() { return pickedMaterial; }, stage, jobs, cut, tools,
   sources, poseTab, cleanTab,
   get shown() { return shown; }, get project() { return project; }, library,
   /** the model put aside (the original, while the watertight one is worked on), and whether it is shown to compare */

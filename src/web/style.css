@@ -582,6 +582,24 @@ canvas.picking-faces { cursor: crosshair; }
 .pick-swatch { flex: none; width: 18px; height: 18px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%); }
 .pick-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pick-name small { display: block; color: var(--muted); font-size: 11.5px; }
+.pick-thumb { flex: none; width: 36px; height: 36px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel-2); display: grid; place-items: center; overflow: hidden; font-size: 10px; color: var(--faint); }
+.pick-thumb canvas { width: 100%; height: 100%; display: block; }
+.pick-name .pick-state { color: var(--faint); }
+.pick-name .pick-state.done { color: var(--muted); font-weight: 600; }
+.pick-choose { flex: none; max-width: 42%; }
+.pick-choose select, .pick-choose button { min-height: 26px; margin: 0; padding: 0 6px; font-size: 12px; max-width: 100%; }
+
+/* ---------- Texture, Basic: the mode as a segmented choice of radio buttons, the planned colours as chips ---------- */
+.segmented.radios label { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; min-height: 28px; padding: 2px 8px; border-radius: 6px; color: var(--muted); text-align: center; font-size: 12.5px; line-height: 1.25; cursor: pointer; }
+.segmented.radios input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.segmented.radios label:has(input:checked) { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 12%); }
+.segmented.radios label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.segmented.radios label:hover:not(:has(input:checked)) { background: color-mix(in srgb, var(--panel) 60%, transparent); }
+#tex-basic-mode { margin-bottom: 10px; }
+#tex-mix-info { margin: 6px 0 4px; }
+.tex-spool .spool-swatch { display: inline-block; width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%); }
+.plan-colours .plan-choosing { padding: 4px 0; }
+#plan-help { margin-bottom: 6px; }
 
 /* the look panel's head, with its close button */
 .look-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
