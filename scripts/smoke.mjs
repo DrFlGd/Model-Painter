@@ -1355,6 +1355,21 @@ await page.dispatchEvent('#brush-num', 'change');
   await page.waitForFunction(() => /duplicate/i.test(document.getElementById('status').textContent), null, { timeout: 30000 });
   await goTab(page, 'paint');
   check(stampsBefore === 1 && (await records()).length === 1 && JSON.stringify(await areas()) === JSON.stringify(s0), `a Clean step keeps the stamp a stamp: ${(await records()).length} (${await statusText()})`);
+  // mirrored, it stays a stamp, painted the same
+  void page.evaluate(() => window.modelPainter.mirror('x'));
+  await page.waitForSelector('dialog#mirror-keep', { timeout: 10000 });
+  await page.click('#mirror-keep-yes');
+  await page.waitForFunction(() => /Mirrored left to right/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
+  const s1 = await areas();
+  check((await records()).length === 1 && s1.every((a, i) => near(a, s0[i] ?? 0, 0.03)) && /stamps/.test(await statusText()), `mirrored, the stamp stays a stamp: ${s0.join(', ')} → ${s1.join(', ')} (${await statusText()})`);
+  // made watertight, the watertight model has it as a stamp too
+  await goTab(page, 'finish');
+  await page.click('#finish-base button[data-base="none"]');
+  await page.click('#finish-run');
+  await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const s2 = await areas();
+  check((await page.evaluate(() => window.modelPainter.shown)) === 'finished' && (await records()).length === 1 && near(s2[1], s1[1], 0.1), `made watertight, the stamp stays a stamp: ${s1.join(', ')} → ${s2.join(', ')} (${await statusText()})`);
+  await goTab(page, 'paint');
 }
 
 // the library: Ctrl+S names the work and keeps it; saving again keeps the save before; it opens again from the Library,

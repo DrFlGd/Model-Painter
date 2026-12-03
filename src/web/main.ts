@@ -46,7 +46,7 @@ import { Library } from './library-view.ts';
 import { StampTool, type StampDraft } from './stamp-tool.ts';
 import { renderStampsPanel } from './stamps-panel.ts';
 import { MeasureTool } from './measure-tool.ts';
-import { readStamp, type StampKind, type StampLayer as RecordLayer } from '../core/stamps.ts';
+import { carryStamps, mirrorStamps, readStamp, type StampKind, type StampLayer as RecordLayer, type StampRecord } from '../core/stamps.ts';
 import { freshSession, projectOf, sessionFromProject, SourceControl, type SourceSession } from './source.ts';
 import { PoseTab } from './pose-tab.ts';
 import { CleanTab } from './clean-tab.ts';
@@ -1022,7 +1022,10 @@ async function runFinish() {
   status(`Making ${l.model.name} watertight…`);
   $<HTMLButtonElement>('finish-run').disabled = true;
   try {
-    const out = await jobs.finish(l.model.faceGroup, paint ? { colour: paint.faceMaterial.slice(), codes: new Map(paint.codes) } : null, settings, l.model.materials.length, (f, m) => progress(m, f));
+    // the paint under the stamps goes, and the stamps are laid on the watertight model afresh
+    const stamped = stamps.stackOf(paint);
+    const sent = paint ? (stamped?.records.length ? unstamped(paint, stamped.under) : { colour: paint.faceMaterial.slice(), codes: new Map(paint.codes) }) : null;
+    const out = await jobs.finish(l.model.faceGroup, sent, settings, l.model.materials.length, (f, m) => progress(m, f));
     progress('Showing it…', 0.99);
     await frame();
     dropOther();
@@ -1031,6 +1034,8 @@ async function runFinish() {
     if (settings.base !== 'none' || settings.hollow > 0) { materials.push({ name: settings.base !== 'none' ? 'Base' : 'Inside', colour: [205, 205, 205] }); pictures.push(null); use.push('none'); }
     dropRelief('finished');
     other = makeSlot(m, { name: l.model.name, format: `${l.model.format}, made watertight`, materials, pictures, use, palette, names, look });
+    // the original's stamps stay stamps on it
+    if (stamped?.records.length && other.paint) carryStamps(stamped, stamps.stackOf(other.paint)!, { painted: 'under' });
     const model = other.loaded.model;
     const { model: _model, ...rest } = out;
     finishInfo = { request, from, out: rest, triangles: model.mesh.triangles.length / 3, before: l.model.mesh.triangles.length / 3 };
@@ -1109,6 +1114,14 @@ function hideModel(hidden: boolean) {
   if (paint) paint.object.visible = !hidden;
   stage.render();
 }
+/** A paint's colours with what is under its stamps in their place: for a model made again, the stamps laid on it afresh. */
+function unstamped(p: PaintView, under: Map<number, FaceState>): { colour: Uint8Array; codes: Map<number, string> } {
+  const colour = p.faceMaterial.slice(), codes = new Map(p.codes);
+  for (const [f, s] of under) { colour[f] = s.m; if (s.code) codes.set(f, s.code); else codes.delete(f); }
+  return { colour, codes };
+}
+/** Whether a stamp is raised or sunk (its layers or border), so relief made it part of the shape. */
+const hasRelief = (r: StampRecord) => !!r.relief?.some((x) => x !== 0) || !!r.border?.relief;
 const reliefTab: ReliefTab = new ReliefTab({
   stage, jobs,
   target: () => (loaded ? { id: loaded.id, model: loaded.model, paint, stamps: stamps.stackOf(paint), watertight: shown === 'finished' } : null),
@@ -1122,6 +1135,9 @@ const reliefTab: ReliefTab = new ReliefTab({
     const cur: Slot = on === 'finished' ? finishedSlot()! : { loaded: loaded!, paint, picker, look, palette, names };
     const l = cur.loaded;
     const next = makeSlot(m, { name: l.model.name, format: l.model.format.includes('relief') ? l.model.format : `${l.model.format}, with relief`, materials: l.model.materials, pictures: l.pictures, use: l.use, palette: cur.palette, names: cur.names, look: cur.paint ? 'painted' : cur.look });
+    // stamps stay stamps on it, but those raised or sunk are part of its shape now
+    const from = stamps.stackOf(cur.paint);
+    if (from?.records.length && next.paint) carryStamps(from, stamps.stackOf(next.paint)!, { keep: (r) => !hasRelief(r) });
     hideModel(false);
     const before = on === 'finished' ? putFinished(next) : putOriginal(next);
     reliefSteps.push({ what, on, before });
@@ -2989,11 +3005,14 @@ async function mirrorShown(axis: Axis) {
     if (!loaded || jobs.busy) return;
   }
   const l = loaded, R = l.turn;
+  // the stamps, to lay on the mirrored model where they were
+  const st = stamps.stackOf(paint);
+  const keptStamps = st?.records.length ? { records: st.records.slice(), mesh: { positions: l.model.mesh.positions, triangles: l.model.mesh.triangles } } : null;
   // the mirror in the model's own frame: Rᵀ M R
   const Rt = [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]];
   const m = mirrorModel({
     original: l.original, triangles: l.model.mesh.triangles, uvs: l.model.uvs, vertexColours: l.model.vertexColours,
-    faceMaterial: l.model.faceMaterial, faceGroup: l.model.faceGroup, paint: paint ? { colour: paint.faceMaterial.slice(), codes: new Map(paint.codes) } : null,
+    faceMaterial: l.model.faceMaterial, faceGroup: l.model.faceGroup, paint: paint ? (st && keptStamps ? unstamped(paint, st.under) : { colour: paint.faceMaterial.slice(), codes: new Map(paint.codes) }) : null,
   }, multiply(Rt, multiply(mirrorOf(axis), R)));
   l.original = m.original;
   // its skeleton (unmirrored) and the Pose and Clean work stay behind: what they made is the model now
@@ -3012,11 +3031,14 @@ async function mirrorShown(axis: Axis) {
   l.check = undefined;
   setLook(look);
   applyTransform();
+  // in the view's frame the mirror is M itself (the model's turn and size cancel)
+  const M = mirrorOf(axis);
+  if (keptStamps && paint) mirrorStamps(keptStamps.records, keptStamps.mesh, stamps.stackOf(paint)!, (v) => [0, 1, 2].map((d) => M[d * 3] * v[0] + M[d * 3 + 1] * v[1] + M[d * 3 + 2] * v[2]) as [number, number, number]);
   updatePaintInfo();
   updateHistory();
   sources.reset();
   poseTab.reset();
-  status(`Mirrored ${axis === 'x' ? 'left to right' : axis === 'y' ? 'front to back' : 'top to bottom'}, its paint with it. Mirror again to undo it (the paint's undo starts afresh).`);
+  status(`Mirrored ${axis === 'x' ? 'left to right' : axis === 'y' ? 'front to back' : 'top to bottom'}, its paint${keptStamps ? ' and stamps (still reading the right way round)' : ''} with it. Mirror again to undo it (the paint's undo starts afresh).`);
 }
 
 /** A new palette, and the paint's colours moved by `map` (null: as they are), undone in one step. */

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PaintModel } from '../src/core/paint-model.ts';
 import { surfaceMap, MapLocator, surfaceDistance, type Vec3 } from '../src/core/surface-map.ts';
-import { StampStack, makeStamp, movedStamp, fillContours, borderContours, withBorder, stampPlace, readStamp, type StampLayer } from '../src/core/stamps.ts';
+import { StampStack, makeStamp, movedStamp, carryStamps, mirrorStamps, fromFaceLocal, fillContours, borderContours, withBorder, stampPlace, readStamp, type StampLayer } from '../src/core/stamps.ts';
 import type { IndexedMesh } from '../src/core/mesh.ts';
 import type { LabelImage } from '../src/core/paint-model.ts';
 import { area as contourArea } from '../src/vendor/contour.ts';
@@ -226,6 +226,67 @@ test('stamps: placed, moved, hidden, reordered, undone and baked, the paint unde
   assert.equal(stack.records.length, 2);
   stack.remove(blue.id);
   assert.ok(Math.abs((areas(paint).get(2) ?? 0) - hand) < 0.5, 'removing the blue leaves the hand paint');
+});
+
+test('stamps: carried onto a model made from it, they stay stamps where they were, the paint under them kept', () => {
+  const paint = new PaintModel(plate(30, 30));
+  const stack = new StampStack(paint);
+  const a = nearest(paint.mesh, [5, 3, 0]);
+  const red = makeStamp(paint, { name: 'red', kind: 'picture', layers: [box(5, 1)], width: 10, angle: 30, mode: 'projection', face: a.face, weights: a.weights, up: [0, 1, 0], look: [0, 0, -1] });
+  stack.add(red);
+  // the same plate in finer triangles, 0.4 mm higher (as a watertight model's skin might be), with the paint as it was
+  const finer = plate(30, 45);
+  for (let i = 2; i < finer.positions.length; i += 3) finer.positions[i] = 0.4;
+  const next = new PaintModel(finer);
+  for (let f = 0; f < next.count; f++) {
+    const c = [next.centroids[f * 3], next.centroids[f * 3 + 1], 0];
+    const n = nearest(paint.mesh, c as Vec3).face;
+    next.faceMaterial[f] = paint.faceMaterial[n];
+  }
+  const to = new StampStack(next);
+  const left = carryStamps(stack, to);
+  assert.equal(left, 0);
+  assert.equal(to.records.length, 1);
+  const r = to.records[0];
+  const p = next.point(r.at.face, r.at.weights);
+  assert.ok(Math.hypot(p[0] - 5, p[1] - 3) < 1.5 && Math.abs(p[2] - 0.4) < 1e-4, `at ${p}`);
+  assert.equal(r.angle, 30);
+  const near = (x: number, y: number) => Math.abs(x - y) < 2;
+  assert.ok(near(areas(next).get(1) ?? 0, 100), `the 10 mm square, painted again: ${areas(next).get(1)}`);
+  // it is a stamp: hidden, the plate's own colour shows under it
+  to.update({ ...r, hidden: true });
+  assert.ok(!areas(next).has(1), `hidden: ${[...areas(next)]}`);
+  // one that is turned down stays paint
+  const again = new StampStack(new PaintModel(plate(30, 45)));
+  assert.equal(carryStamps(stack, again, { keep: () => false }), 1);
+  assert.equal(again.records.length, 0);
+});
+
+test('stamps: on a mirrored model each stays where it was, reading the right way round', () => {
+  const paint = new PaintModel(plate(30, 20));
+  const stack = new StampStack(paint);
+  const a = nearest(paint.mesh, [-8, 4, 0]);
+  const red = makeStamp(paint, { name: 'red', kind: 'picture', layers: [box(5, 1)], width: 10, angle: 0, mode: 'wrap', face: a.face, weights: a.weights, up: [0, 1, 0] });
+  stack.add(red);
+  // mirrored left to right: x → −x, the second and third corners swapped
+  const m = paint.mesh, P = Float32Array.from(m.positions);
+  for (let i = 0; i < P.length; i += 3) P[i] = -P[i];
+  const T = Uint32Array.from(m.triangles);
+  for (let f = 0; f < T.length / 3; f++) { const t = T[f * 3 + 1]; T[f * 3 + 1] = T[f * 3 + 2]; T[f * 3 + 2] = t; }
+  const mirrored = new PaintModel({ positions: P, triangles: T });
+  // its paint mirrored from the paint under the stamps (one colour a triangle here)
+  mirrored.faceMaterial.set(paint.faceMaterial);
+  for (const [f, st] of stack.under) mirrored.faceMaterial[f] = st.m;
+  assert.ok(!areas(mirrored).has(1));
+  const to = new StampStack(mirrored);
+  mirrorStamps(stack.records, m, to, (v) => [-v[0], v[1], v[2]]);
+  const r = to.records[0];
+  const p = mirrored.point(r.at.face, r.at.weights), q = paint.point(red.at.face, red.at.weights);
+  assert.ok(Math.abs(p[0] + q[0]) < 1e-4 && Math.abs(p[1] - q[1]) < 1e-4, `${p} mirrors ${q}`);
+  assert.ok(Math.abs((areas(mirrored).get(1) ?? 0) - 100) < 2, `the square painted again: ${areas(mirrored).get(1)}`);
+  // its up is still up the plate
+  const up = fromFaceLocal(mirrored.mesh, r.at.face, r.up);
+  assert.ok(Math.abs(up[1] - 1) < 1e-4, `up: ${up}`);
 });
 
 test('stamps: hand paint over a stamp stays under it when it moves', () => {
