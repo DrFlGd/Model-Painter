@@ -62,7 +62,7 @@ export function setupPanels(): void {
   const app = $('app');
   const sides = [
     { key: 'left' as const, button: $<HTMLButtonElement>('panel-collapse'), what: 'the settings panel' },
-    { key: 'right' as const, button: $<HTMLButtonElement>('right-collapse'), what: 'the history and export panel' },
+    { key: 'right' as const, button: $<HTMLButtonElement>('right-collapse'), what: 'the Scene and Export panel' },
   ];
   const show = () => {
     for (const s of sides) {

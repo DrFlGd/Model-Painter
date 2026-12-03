@@ -166,7 +166,7 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
       ['Num 0', 'Look from the front right, above'],
       ['Num 1 / Ctrl+Num 1', 'Look from the front / the back'],
       ['Num 3 / Ctrl+Num 3', 'Look from the right / the left'],
-      ['Num 7', 'Look from above'],
+      ['Num 7 / Ctrl+Num 7', 'Look from above / below'],
     ],
   },
   {
