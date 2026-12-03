@@ -32,6 +32,7 @@ import { clipField, keptFaces } from '../../core/section.ts';
 import { sectionHalfSpace } from '../section-clip.ts';
 import { heart, regularPolygon, star } from '../../vendor/shapes.ts';
 import { check, colourChips, colourSelect, h, segmented, slider } from './ui.ts';
+import { decorateIcons, type IconName } from '../icons.ts';
 import './paint-tools.css';
 
 export interface ToolHost {
@@ -61,14 +62,15 @@ const AXES = ['X', 'Y', 'Z'] as const;
 const MIRROR_TITLES = ['Left and right: mirrored across X', 'Front and back: mirrored across Y', 'Top and bottom: mirrored across Z'];
 
 type ToolId = 'line' | 'shape' | 'band' | 'height' | 'pattern' | 'parts' | 'clean';
-const TOOLS: { id: ToolId; label: string; title: string }[] = [
-  { id: 'line', label: 'Line', title: 'Click points: a line along the surface between them (N)' },
-  { id: 'shape', label: 'Shape', title: 'A circle, rectangle or other shape laid on the surface where you click (O)' },
-  { id: 'band', label: 'Band', title: 'A band right round the model where you click (J)' },
-  { id: 'height', label: 'Height', title: 'Colour by height or by how steep the surface is' },
-  { id: 'pattern', label: 'Pattern', title: 'Fill with stripes, checks, hexagons, dots, camouflage or cells' },
-  { id: 'parts', label: 'Parts', title: 'Pick a part of the model by its shape, then fill it or paint only inside it (P)' },
-  { id: 'clean', label: 'Clean up', title: 'Grow, shrink or smooth a colour, remove specks' },
+/** The tools under More, each with its own icon (rail.ts names the same icons over the tool's settings). */
+const TOOLS: { id: ToolId; label: string; title: string; icon: IconName }[] = [
+  { id: 'line', label: 'Line', title: 'Click points: a line along the surface between them (N)', icon: 'pathLine' },
+  { id: 'shape', label: 'Shape', title: 'A circle, rectangle or other shape laid on the surface where you click (O)', icon: 'shapes' },
+  { id: 'band', label: 'Band', title: 'A band right round the model where you click (J)', icon: 'band' },
+  { id: 'height', label: 'Height', title: 'Colour by height or by how steep the surface is', icon: 'height' },
+  { id: 'pattern', label: 'Pattern', title: 'Fill with stripes, checks, hexagons, dots, camouflage or cells', icon: 'pattern' },
+  { id: 'parts', label: 'Parts', title: 'Pick a part of the model by its shape, then fill it or paint only inside it (P)', icon: 'splitParts' },
+  { id: 'clean', label: 'Clean up', title: 'Grow, shrink or smooth a colour, remove specks', icon: 'cleanUp' },
 ];
 
 const $info = (control: HTMLElement) => control.querySelector<HTMLElement>('#symmetry-info')!;
@@ -360,10 +362,11 @@ export class PaintTools {
 
     // more tools
     const bar = h('div', { class: 'toolbar pt-more', id: 'paint-tools-more' }, ...TOOLS.map((t) => {
-      const b = h('button', { type: 'button', 'data-tool': t.id, title: t.title, onclick: () => this.setTool(this.tool === t.id ? null : t.id) }, t.label);
+      const b = h('button', { type: 'button', 'data-tool': t.id, 'data-icon': t.icon, 'data-icon-size': '18', title: t.title, onclick: () => this.setTool(this.tool === t.id ? null : t.id) }, t.label);
       this.buttons.set(t.id, b);
       return b;
     }));
+    decorateIcons(bar);
     $('tools-more').append(bar); // under More tools in the Tool section (the main tools are on the tool rail)
     const anchor = $('fill-all').parentElement!;
     const add = (id: ToolId, ...children: (Node | string | null)[]) => {

@@ -8,7 +8,9 @@
 // handle takes the arrow keys. Painting goes on as ever on either side: it
 // is one model. It is offered only for a model with textures and paint, and
 // steps aside while the view can't be split (cut pieces shown, the original
-// shown to compare), coming back after.
+// shown to compare), coming back after. The same divider also draws two
+// variants of the work against each other (variants-view.ts sets a `SplitPair`):
+// that takes the view's split while it is set, and the paint's comes back after.
 
 import type * as THREE from 'three';
 import type { Stage } from './stage.ts';
@@ -34,6 +36,14 @@ export interface SplitHost {
   status(text: string): void;
 }
 
+/** Two other things drawn either side of the divider, in place of the textures and the paint: their names, and what shows each side. */
+export interface SplitPair {
+  /** the left side's name and the right's, over each */
+  names: [string, string];
+  /** what shows on each side (as the stage's `SplitDraw` has it) */
+  draw: { left(): void; right(): void; restore(): void };
+}
+
 /** Where the divider is, as a share of the view's width, kept off the very edges. */
 export const clampSplit = (at: number): number => Math.min(0.98, Math.max(0.02, at));
 
@@ -57,6 +67,9 @@ export class SideBySide {
   private handle: HTMLButtonElement;
   private labels: [HTMLElement, HTMLElement];
   private dragging: number | null = null;
+  /** two variants drawn instead (variants-view.ts), while set */
+  private pair: SplitPair | null = null;
+  private drawnPair: SplitPair | null = null;
 
   constructor(private host: SplitHost, private button: HTMLButtonElement, stageEl: HTMLElement) {
     this.handle = h('button', {
@@ -109,6 +122,19 @@ export class SideBySide {
   get active(): boolean { return this.drawn; }
   /** Where the divider is, as a share of the view's width. */
   get position(): number { return this.at; }
+  /** Two variants are drawn either side of the divider just now. */
+  get paired(): boolean { return !!this.pair; }
+
+  /** Two variants drawn either side of the divider (null: back to the paint's own side by side, if on). */
+  setPair(pair: SplitPair | null): void {
+    this.pair = pair;
+    this.refresh();
+  }
+
+  /** What the status bar says of the divider while the view is split. */
+  hint(): string {
+    return !this.drawn ? '' : this.pair ? ' · Drag the divider: more of one variant or the other' : ' · Drag the divider: more texture or more paint';
+  }
 
   setOn(on: boolean): void {
     if (on) {
@@ -142,11 +168,22 @@ export class SideBySide {
 
   /** Each frame: the split drawn, or put aside while the view can't be split. Cheap. */
   refresh(): void {
-    const want = this.on && !this.host.blocked() && !!this.host.textured() && !!this.host.painted();
-    if (want === this.drawn) return;
+    const pair = this.pair;
+    const want = !!pair || (this.on && !this.host.blocked() && !!this.host.textured() && !!this.host.painted());
+    if (want === this.drawn && pair === this.drawnPair) return;
     this.drawn = want;
+    this.drawnPair = pair;
     const stage = this.host.stage;
-    if (want) {
+    const [l, r] = pair ? pair.names : ['Textured', 'Painted'];
+    this.labels[0].textContent = l;
+    this.labels[1].textContent = r;
+    this.handle.setAttribute('aria-label', `Divider: ${pair ? l : 'the textured model'} on the left, ${pair ? r : 'its paint'} on the right`);
+    this.handle.title = pair
+      ? `Drag to wipe between ${l} and ${r} · Double-click: back to the middle · Arrow keys move it`
+      : 'Drag to wipe between the textured model and its paint · Double-click: back to the middle · Arrow keys move it';
+    if (pair) {
+      stage.split = { at: () => this.at * stage.width, ...pair.draw };
+    } else if (want) {
       let was: [boolean, boolean] = [false, false];
       const show = (t: boolean, p: boolean) => { const a = this.host.textured(), b = this.host.painted(); if (a) a.visible = t; if (b) b.visible = p; };
       stage.split = {
@@ -167,7 +204,8 @@ export class SideBySide {
     const pct = this.at * 100;
     this.wrap.style.setProperty('--split', `${pct}%`);
     this.handle.setAttribute('aria-valuenow', String(Math.round(pct)));
-    this.handle.setAttribute('aria-valuetext', Math.abs(pct - 50) < 0.5 ? 'Half and half' : `${Math.round(pct)}% textured, ${Math.round(100 - pct)}% painted`);
+    const [l, r] = this.pair ? this.pair.names : ['textured', 'painted'];
+    this.handle.setAttribute('aria-valuetext', Math.abs(pct - 50) < 0.5 ? 'Half and half' : `${Math.round(pct)}% ${l}, ${Math.round(100 - pct)}% ${r}`);
     // a label shows while its side is wide enough for it
     const w = this.wrap.clientWidth || 1;
     this.labels[0].classList.toggle('hidden', this.at * w < 96);

@@ -37,6 +37,7 @@ export async function addStep(control: SourceControl, op: CleanOp, what: string)
 /** The icon of a repair step in History's timeline. */
 export function stepIcon(op: CleanOp): IconName {
   if (op.op === 'remove') return op.kind === 'hidden_parts' || op.kind === 'hidden_faces' ? 'hidden' : op.kind === 'sheets' ? 'sheet' : 'remove';
+  if (op.op === 'move') return ({ move: 'move', turn: 'rotate', size: 'resize', drop: 'dropToBed' } as const)[op.how ?? 'move'];
   return ({ fill_holes: 'holes', dedupe: 'duplicates', weld: 'weld', fix_normals: 'normals', part: 'part', keep: 'keepOnly', rename: 'rename', merge: 'merge' } as Record<string, IconName>)[op.op] ?? 'repair';
 }
 

@@ -63,6 +63,35 @@
 .section-bar .section-cap { align-items: center; gap: 7px; white-space: nowrap; color: var(--text); }
 .section-bar .section-cap input { margin: 0; }
 
+/* Handles on the parts selected in Scene: the numbers, over the bars while the handles are up (part-handles.ts) */
+.stage .handles-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; max-width: 100%; padding: 3px 4px 3px 4px; border-radius: 11px; font-size: 12.5px; }
+.stage .handles-bar.hidden { display: none; }
+.handles-bar .segmented { padding: 2px; gap: 2px; background: var(--bg); border-color: var(--line); }
+.handles-bar .segmented button { flex: none; display: inline-grid; place-items: center; width: 32px; min-height: 32px; padding: 0; }
+.handles-bar .segmented button .ic { width: 18px; height: 18px; }
+.handles-bar .segmented button.active { background: var(--select-soft); color: var(--select-ink); box-shadow: inset 0 0 0 1px var(--select); }
+.handles-bar .handles-name { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; margin-left: 2px; }
+.handles-bar .handles-axes { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.handles-bar .handles-axis { display: inline-flex; align-items: center; position: relative; margin: 0; }
+.handles-bar .axis-tag { position: absolute; left: 8px; font-size: 11px; font-weight: 700; pointer-events: none; }
+.handles-bar [data-axis='x'] .axis-tag { color: var(--axis-x); }
+.handles-bar [data-axis='y'] .axis-tag { color: var(--axis-y); }
+.handles-bar [data-axis='z'] .axis-tag { color: var(--axis-z); }
+.handles-bar .handles-axis input[type='number'] { width: 86px; min-height: 32px; margin: 0; padding: 3px 4px 3px 22px; text-align: right; font-variant-numeric: tabular-nums; }
+.handles-bar .unit { min-width: 18px; }
+.handles-bar #handles-apply, .handles-bar #handles-drop { display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px; gap: 5px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--text); font-size: 12.5px; }
+.handles-bar #handles-drop { padding: 0 10px 0 7px; }
+.handles-bar #handles-apply:hover:not(:disabled), .handles-bar #handles-drop:hover:not(:disabled) { background: var(--hover); border-color: var(--line-strong); }
+.handles-bar #handles-drop .ic { width: 16px; height: 16px; color: var(--text-2); }
+.handles-bar button.icon { display: inline-grid; place-items: center; width: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: 7px; color: var(--text-2); }
+.handles-bar button.icon:hover { background: var(--hover); color: var(--text); }
+.handles-bar #handles-same.active { color: var(--select-ink); }
+.handles-bar .handles-sep { width: 1px; align-self: stretch; margin: 4px 0; background: var(--line); }
+@container stage (max-width: 780px) {
+  .handles-bar .handles-name, .handles-bar .handles-sep { display: none; }
+  .handles-bar .handles-axis input[type='number'] { width: 80px; }
+}
+
 /* Measure: its modes, how many are kept and Clear (what it found is in the status bar and by each line), under the view's buttons while it is up (measure-tool.ts) */
 .view-corner .view-nav #view-measure[aria-pressed='true'] { background: var(--select-soft); color: var(--select-ink); box-shadow: inset 0 0 0 1px var(--select); }
 .view-corner .measure-bar { display: flex; flex-direction: column; gap: 8px; width: 264px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
@@ -128,6 +157,16 @@
 .scene-parts-bar button.icon:hover:not(:disabled) { background: var(--select-soft); color: var(--select-ink, var(--text)); }
 .scene-parts-bar button.icon:disabled { color: var(--faint); opacity: 1; }
 .scene-parts-bar button.icon[aria-disabled='true'] { color: var(--faint); cursor: not-allowed; }
+/* under the bar's buttons: the handles on the parts selected (part-handles.ts) */
+.scene-parts-bar { flex-wrap: wrap; }
+.scene-part-handles { flex: 1 0 100%; display: flex; align-items: center; gap: 2px; margin: 0 0 3px -6px; padding-top: 3px; border-top: 1px solid var(--line); }
+.scene-part-handles button:not(.icon) { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: 12.5px; font-weight: 500; }
+.scene-part-handles button:not(.icon) .ic { flex: none; width: 16px; height: 16px; color: var(--text-2); }
+.scene-part-handles button:not(.icon):hover:not(:disabled) { background: var(--select-soft); color: var(--select-ink, var(--text)); }
+.scene-part-handles button:not(.icon):disabled, .scene-part-handles button[aria-disabled='true'] { color: var(--faint); }
+.scene-part-handles button:disabled .ic { color: var(--faint); }
+.scene-part-handles button[aria-pressed='true'] { background: var(--select-soft); color: var(--select-ink); box-shadow: inset 0 0 0 1px var(--select); font-weight: 600; }
+.scene-part-handles button[aria-pressed='true'] .ic { color: var(--select-ink); }
 .scene-parts { list-style: none; margin: 0; padding: 0 8px; display: flex; flex-direction: column; gap: 1px; border-radius: 8px; }
 .scene-parts:empty { display: none; }
 .scene-parts:focus { outline: none; }

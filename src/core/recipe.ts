@@ -14,7 +14,11 @@
 // numbers), and done again where the model open has parts that match
 // (`planPartStep`); where it has not, they are listed as found nothing, with
 // why. A recipe with those is of version 3, so a Model Workshop before them
-// says it is from a newer one; one without them stays version 2. Pure (the
+// says it is from a newer one; one without them stays version 2. Parts moved,
+// turned or sized by the handles are kept the same way, the change about the
+// parts' middle with how far the middle went as a share of the model's box
+// (part-move.ts), so it does the same on a model of another size; a recipe
+// with one is of version 4. Pure (the
 // page records the steps from PaintModel.observe and plays them back with
 // `replay`).
 
@@ -23,14 +27,15 @@ import type { FillRule, FillMode } from './paint-fill.ts';
 import type { PaintModel, PaintOp, StampView } from './paint-model.ts';
 import type { RepairOp } from './finish.ts';
 import { legacyRepairs, repairToDo, validRepair } from './repairs.ts';
-import { cleanName, listed } from './clean/steps.ts';
+import { cleanName, listed, MOVE_HOWS, type MoveHow } from './clean/steps.ts';
+import type { RelativeMove } from './part-move.ts';
 
 export type Vec3 = [number, number, number];
 export interface Box { min: Vec3; max: Vec3 }
 
 export const RECIPE_FORMAT = 'model-painter-recipe';
-/** 3: parts renamed or merged (only a recipe with those is 3); 2: repairs are steps of their own; in 1, Make watertight made those ticked in its settings */
-export const RECIPE_VERSION = 3;
+/** 4: parts moved, turned or sized; 3: parts renamed or merged (a recipe is only as new as its steps need); 2: repairs are steps of their own; in 1, Make watertight made those ticked in its settings */
+export const RECIPE_VERSION = 4;
 
 /** Where a stamp was seen from: eye and target from the box's middle, in box diagonals; `fov` vertical, degrees. */
 export interface RecipeView { eye: Vec3; target: Vec3; up: Vec3; fov: number }
@@ -53,6 +58,7 @@ export type RecipeStep =
   | { kind: 'brush'; strokes: number }
   | { kind: 'part-rename'; part: RecipePart; to: string }
   | { kind: 'part-merge'; parts: RecipePart[] }
+  | { kind: 'part-move'; parts: RecipePart[]; how: MoveHow; by?: string; move: RelativeMove }
   | { kind: 'other'; label: string };
 
 /** A part as a recipe names it: what it was called, and its number when it was one of the model's own parts (not one made under Select). */
@@ -69,7 +75,7 @@ export interface Recipe {
 
 /** Which steps are done again on another model; the others are listed only. */
 export const REPLAYABLE: Record<RecipeStep['kind'], boolean> = {
-  palette: true, remap: true, 'fill-all': true, fill: true, stamp: true, watertight: true, repair: true, brush: false, 'part-rename': true, 'part-merge': true, other: false,
+  palette: true, remap: true, 'fill-all': true, fill: true, stamp: true, watertight: true, repair: true, brush: false, 'part-rename': true, 'part-merge': true, 'part-move': true, other: false,
 };
 
 const FILL_WORDS: Record<FillMode, string> = { colour: 'the colour there', crease: 'up to sharp edges', flat: 'the flat area', part: 'the part' };
@@ -87,6 +93,10 @@ export function describeStep(s: RecipeStep): string {
     case 'brush': return `Brush: ${s.strokes} stroke${s.strokes === 1 ? '' : 's'} (not done again)`;
     case 'part-rename': return `Rename the part ${s.part.name} to ${s.to}`;
     case 'part-merge': return `Merge the parts ${listed(s.parts.map((p) => p.name))}`;
+    case 'part-move': {
+      const verb = { move: 'Move', turn: 'Turn', size: 'Size', drop: 'Drop' }[s.how];
+      return `${verb} the part${s.parts.length === 1 ? '' : 's'} ${listed(s.parts.map((p) => p.name))}${s.how === 'drop' ? ' to the bed' : ''}${s.by ? `, ${s.by}` : ''}`;
+    }
     case 'other': return `${s.label} (not done again)`;
   }
 }
@@ -295,8 +305,8 @@ export class RecipeRecorder {
 }
 
 export function makeRecipe(name: string, steps: RecipeStep[], settings: RecipeSettings | null, created = Date.now()): Recipe {
-  // version 3 only when it needs to be, so older versions still read the others
-  const version = steps.some((s) => s.kind === 'part-rename' || s.kind === 'part-merge') ? 3 : 2;
+  // as new a version as its steps need, so older versions still read the others
+  const version = steps.some((s) => s.kind === 'part-move') ? 4 : steps.some((s) => s.kind === 'part-rename' || s.kind === 'part-merge') ? 3 : 2;
   return { format: RECIPE_FORMAT, version, name: name.trim() || 'Recipe', created, settings, steps };
 }
 
@@ -333,10 +343,13 @@ export function matchPart(parts: readonly OpenPart[], want: RecipePart): number 
 }
 
 /** A part step to make on the model open (its clean-up step's fields), or why it can't be. */
-export type PartPlan = { op: 'rename'; group: number; name: string; from: string } | { op: 'merge'; groups: number[]; names: string[] } | { why: string };
+export type PartPlan = { op: 'rename'; group: number; name: string; from: string } | { op: 'merge'; groups: number[]; names: string[] } | { op: 'move'; groups: number[]; names: string[] } | { why: string };
 
-/** What a recipe's rename or merge is on the model open, its parts matched by `matchPart`. */
-export function planPartStep(s: RecipeStep & { kind: 'part-rename' | 'part-merge' }, parts: readonly OpenPart[]): PartPlan {
+/** A recipe's step on parts. */
+export type PartStep = RecipeStep & { kind: 'part-rename' | 'part-merge' | 'part-move' };
+
+/** What a recipe's rename, merge or move is on the model open, its parts matched by `matchPart` (where to, for a move, is the page's to work out). */
+export function planPartStep(s: PartStep, parts: readonly OpenPart[]): PartPlan {
   const nameOf = (g: number) => parts.find((p) => p.group === g)?.name ?? `Part ${g + 1}`;
   if (s.kind === 'part-rename') {
     const g = matchPart(parts, s.part);
@@ -352,6 +365,7 @@ export function planPartStep(s: RecipeStep & { kind: 'part-rename' | 'part-merge
     else if (!groups.includes(g)) groups.push(g);
   }
   if (missing.length) return { why: `no part called ${listed(missing)} here` };
+  if (s.kind === 'part-move') return { op: 'move', groups, names: groups.map(nameOf) };
   if (groups.length < 2) return { why: 'they are one part here already' };
   return { op: 'merge', groups, names: groups.map(nameOf) };
 }
@@ -364,6 +378,11 @@ const isColour = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((
 const isIndex = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 64;
 const isInputs = (v: unknown): v is Record<string, string | boolean> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string' || typeof x === 'boolean');
+
+const isMove = (v: unknown): v is RelativeMove => {
+  const m = v as Record<string, unknown> | null;
+  return !!m && typeof m === 'object' && Array.isArray(m.linear) && m.linear.length === 9 && m.linear.every(isNum) && isVec(m.shift);
+};
 
 const isPart = (v: unknown): v is RecipePart => {
   const p = v as Record<string, unknown> | null;
@@ -392,6 +411,7 @@ function validStep(s: unknown): s is RecipeStep {
     case 'brush': return Number.isInteger(o.strokes);
     case 'part-rename': return isPart(o.part) && typeof o.to === 'string' && cleanName(o.to) !== '';
     case 'part-merge': return Array.isArray(o.parts) && o.parts.length >= 2 && o.parts.every(isPart);
+    case 'part-move': return Array.isArray(o.parts) && o.parts.length >= 1 && o.parts.every(isPart) && MOVE_HOWS.includes(o.how as MoveHow) && (o.by === undefined || typeof o.by === 'string') && isMove(o.move);
     case 'other': return typeof o.label === 'string';
     default: return false;
   }
@@ -429,8 +449,8 @@ export interface ReplayHost {
   watertight(): Promise<boolean>;
   /** makes a repair on the edited model (making it first when there is none); false when it found nothing to do or failed */
   repair?(op: RepairOp): Promise<boolean>;
-  /** renames or merges parts of the model open as the step says (matched with `planPartStep`); true when done, else why not */
-  parts?(step: RecipeStep & { kind: 'part-rename' | 'part-merge' }): Promise<true | string>;
+  /** renames, merges or moves parts of the model open as the step says (matched with `planPartStep`); true when done, else why not */
+  parts?(step: PartStep): Promise<true | string>;
 }
 
 export interface ReplayResult { done: number; skipped: string[]; missed: string[] }
@@ -462,7 +482,7 @@ export async function replay(recipe: Recipe, host: ReplayHost, progress?: (done:
       continue;
     }
     if (s.kind === 'repair') { await repair(s.repair); continue; }
-    if (s.kind === 'part-rename' || s.kind === 'part-merge') {
+    if (s.kind === 'part-rename' || s.kind === 'part-merge' || s.kind === 'part-move') {
       if (!host.parts) { out.skipped.push(describeStep(s)); continue; }
       const done = await host.parts(s);
       if (done === true) out.done++;

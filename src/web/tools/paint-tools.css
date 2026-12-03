@@ -1,6 +1,8 @@
 /* the Paint tab's extra tools (paint-tools.ts) */
-.pt-more { margin-top: 6px; flex-wrap: wrap; }
-.pt-more button { flex: 1 0 auto; }
+.pt-more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 6px; }
+/* each tool its icon and name, in two even columns */
+.pt-more button { justify-content: flex-start; gap: 8px; min-height: 32px; padding: 0 10px; }
+.pt-more button > .ic { flex: none; }
 .pt-field { margin-top: 8px; }
 .pt-field .field-label { display: block; margin-bottom: 4px; }
 .pt-brush { margin: 8px 0; }

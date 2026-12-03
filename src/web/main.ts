@@ -46,16 +46,21 @@ import { parseSvg } from '../vendor/svg.ts';
 import { bounds as contourBounds, type Contour } from '../vendor/contour.ts';
 import { downscale, type Raster } from '../vendor/trace.ts';
 import { isProjectName, readProject, writeProject, PROJECT_EXTENSION, PROJECT_VERSION, type Project, type ProjectModel } from '../core/project.ts';
+import { projectFiles, projectFromFiles } from '../core/project.ts';
+import { VariantsPanel } from './variants-view.ts';
+import { stepLabel } from '../core/clean/steps.ts';
 import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
 import { Library } from './library-view.ts';
 import { StampTool, type StampDraft } from './stamp-tool.ts';
 import { renderStampsPanel } from './stamps-panel.ts';
 import { MeasureTool, type MeasureMode } from './measure-tool.ts';
+import { LayFlatTool } from './lay-flat-tool.ts';
 import { Section } from './section.ts';
 import { TriangleIndex } from '../core/bvh.ts';
 import { faceAdjacency } from '../core/paint-fill.ts';
 import { carryStamps, mirrorStamps, readStamp, type StampKind, type StampLayer as RecordLayer, type StampRecord } from '../core/stamps.ts';
-import { freshSession, projectOf, sessionFromProject, SourceControl, type SourceSession } from './source.ts';
+import { PartHandles, HANDLE_HINTS } from './part-handles.ts';
+import { freshSession, homePositions, projectOf, sessionFromProject, SourceControl, type SourceSession } from './source.ts';
 import { PoseTab } from './pose-tab.ts';
 import { CleanTab } from './clean-tab.ts';
 import { SelectTool } from './select-tool.ts';
@@ -281,12 +286,18 @@ let sideBySide: SideBySide | null = null;
 /** Section under the view and Measure by the view's buttons (section.ts, measure-tool.ts), once the page is set up */
 let section: Section | null = null;
 let measurer: MeasureTool | null = null;
+/** Lay flat on Model's rail (lay-flat-tool.ts), once the page is set up */
+let layFlat: LayFlatTool | null = null;
+/** handles on the parts selected in Scene (part-handles.ts), once the page is set up */
+let handles: PartHandles | null = null;
 /** counts every time the model shown is placed again (moved, resized, posed): what was worked out on its vertices is stale */
 let placed = 0;
 /** Measure's triangle index and neighbours of the model shown, when the paint has none of its own */
 let measureIndex: { mesh: IndexedMesh; index: TriangleIndex; placed: number } | null = null;
 let measureAdjacency: { mesh: IndexedMesh; adjacency: Int32Array } | null = null;
 let scenePanel: ScenePanel | null = null;
+/** Variants in the Scene tab: named states of the work kept with the project (variants-view.ts), once the page is set up */
+let variants: VariantsPanel | null = null;
 /** the model (id and version) the last Thin walls check on Print Review was run on */
 let wallsAt = '';
 
@@ -436,6 +447,7 @@ async function openModel(model: ImportedModel, fileName: string) {
   // the old model goes, and the one made watertight from it
   closeModel();
   project = { id: null, name: '', description: '', tags: [], named: false, keepLast: false };
+  variants?.load(null);
   const use: Use[] = model.materials.map(() => 'none');
   const pictures = await readPictures(model, 0.1, 0.6);
   const l: Loaded = { id: ++models, version: 0, model, original: model.mesh.positions.slice(), turn: IDENTITY.slice(), scale: 1, pictures, use, textured: null as unknown as TexturedView };
@@ -536,6 +548,7 @@ function applyTransform(changed = true) {
   poseTab.moved();
   cleanTab.moved();
   selectTool.moved();
+  handles?.refresh();
   const w = hi[0] - lo[0], d = hi[1] - lo[1], ht = hi[2] - lo[2];
   stage.setPlate(Math.max(w, d));
   $<HTMLInputElement>('size-height').value = ht.toFixed(1);
@@ -554,7 +567,20 @@ function applyTransform(changed = true) {
   stage.render();
 }
 
-/** Sets a model's vertices from those it came with, its turn and its size: standing on the plate, centred. */
+/** Where each model's vertices would be had no part been moved by the handles, worked out once a model (part-handles.ts). */
+const homes = new WeakMap<Loaded, Float32Array | null>();
+function homeOf(l: Loaded): Float32Array | null {
+  if (!l.source) return null;
+  if (!homes.has(l)) homes.set(l, homePositions(l.source, l.original));
+  return homes.get(l) ?? null;
+}
+
+/**
+ * Sets a model's vertices from those it came with, its turn and its size:
+ * standing on the plate, centred. A model with parts moved by the handles is
+ * centred as it was before they moved, so moving one part leaves the others
+ * where they are; it still stands on the plate.
+ */
 function place(l: Loaded): { lo: number[]; hi: number[] } {
   const { model, original: O, turn: R, scale: k } = l;
   const P = model.mesh.positions;
@@ -568,7 +594,17 @@ function place(l: Loaded): { lo: number[]; hi: number[] } {
       if (v > hi[d]) hi[d] = v;
     }
   }
-  const shift = [-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]];
+  const home = homeOf(l), mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
+  if (home) {
+    const hl = [Infinity, Infinity], hh = [-Infinity, -Infinity];
+    for (let i = 0; i < home.length; i += 3) for (let d = 0; d < 2; d++) {
+      const v = (R[d * 3] * home[i] + R[d * 3 + 1] * home[i + 1] + R[d * 3 + 2] * home[i + 2]) * k;
+      if (v < hl[d]) hl[d] = v;
+      if (v > hh[d]) hh[d] = v;
+    }
+    if (hl[0] <= hh[0]) { mid[0] = (hl[0] + hh[0]) / 2; mid[1] = (hl[1] + hh[1]) / 2; }
+  }
+  const shift = [-mid[0], -mid[1], -lo[2]];
   for (let i = 0; i < P.length; i += 3) { P[i] += shift[0]; P[i + 1] += shift[1]; P[i + 2] += shift[2]; }
   return { lo, hi };
 }
@@ -1308,7 +1344,8 @@ interface WorkState {
   /** where the paint was in its own history */
   head: object | null;
 }
-interface ShapeStep { what: string; before: WorkState; after: WorkState }
+/** `turn`: a step that only turned the model (Lay flat), its turn before and after */
+interface ShapeStep { what: string; before: WorkState; after: WorkState; turn?: { model: Loaded; from: M3; to: M3 } }
 /** A step made on the model as opened or the edited one that put a new model in its place: a remesh step, or (`repair`) a repair on Repair; `before`: the model it replaced, while kept. */
 interface ModelStep { what: string; on: 'original' | 'finished'; before: Slot | null; repair?: boolean }
 const SHAPE_KEEP = 5;
@@ -1401,7 +1438,7 @@ function undoAny() {
   const top = shapeUndo.at(-1);
   if (top && (atWork(top.after) || !paint?.canUndo)) {
     shapeUndo.pop();
-    restoreWork(top.before);
+    if (top.turn) setTurnOf(top.turn.model, top.turn.from); else restoreWork(top.before);
     shapeRedo.push(top);
     // (restoreWork set the buttons before the step was kept for Redo)
     updateHistory();
@@ -1415,7 +1452,7 @@ function redoAny() {
   const top = shapeRedo.at(-1);
   if (top && (atWork(top.before) || !paint?.canRedo)) {
     shapeRedo.pop();
-    restoreWork(top.after);
+    if (top.turn) setTurnOf(top.turn.model, top.turn.to); else restoreWork(top.after);
     shapeUndo.push(top);
     updateHistory();
     status(`Redone: ${top.what}.`);
@@ -2047,6 +2084,21 @@ const selectTool = new SelectTool(sources, {
 cleanTab.parts.faceSelecting = () => selectTool.selecting();
 cleanTab.parts.onSelectFaces = async (faces, what) => { setTab('model'); await selectTool.selectFaces(faces, what); };
 cleanTab.parts.onRecipe = (step) => recipePanel?.partStep(step);
+// handles on the parts selected in Scene: move, turn, size, drop to the bed, each a step on the original (part-handles.ts)
+handles = new PartHandles({
+  stage, parts: cleanTab.parts,
+  model: () => (loaded && shown === 'original' ? loaded : null),
+  status,
+  changed: () => renderHint(),
+  takeOver: () => {
+    if (measurer?.active) setMeasuring(false);
+    if (layFlat?.active) void layFlat.setActive(false);
+    variants?.endCompare();
+    if (document.getElementById('turn-free')?.getAttribute('aria-pressed') === 'true') $('turn-free').click();
+  },
+});
+// the Model tab's rings in the view put the handles down (one set of rings at a time)
+document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest?.('#turn-free') && $('turn-free').getAttribute('aria-pressed') === 'true') handles?.setMode(null); });
 
 /** the work before the Pose or Clean tab makes the model again, for Undo */
 let poseCleanBefore: { what: string; work: WorkState | null } | null = null;
@@ -2308,7 +2360,8 @@ function updateButtons() {
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateMixExport();
   // the tools over the view need a model
-  for (const id of ['tool-resize', 'tool-rotate', 'tool-flip', 'tool-mirror', 'rail-turn-auto']) $<HTMLButtonElement>(id).disabled = !has;
+  for (const id of ['tool-resize', 'tool-rotate', 'tool-flip', 'tool-mirror', 'rail-turn-auto', 'rail-lay-flat']) $<HTMLButtonElement>(id).disabled = !has;
+  if (!has) void layFlat?.setActive(false);
   if (!has) viewTools?.close();
   renderTabs();
   renderStats();
@@ -2415,7 +2468,7 @@ function setMouse() {
   // Face under Select on Model: a left drag selects the faces it passes, as a brush paints
   const selecting = tab === 'model' && selectTool.dragSelects();
   // Measure (in any workspace): a left click measures, so the view turns with the right button as in Paint
-  stage.controls.mouseButtons = tab === 'paint' || selecting || measurer?.active
+  stage.controls.mouseButtons = tab === 'paint' || selecting || measurer?.active || layFlat?.active
     ? { LEFT: (slide ? THREE.MOUSE.PAN : null) as THREE.MOUSE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }
     : { LEFT: slide ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
   view.classList.toggle('moving', slide);
@@ -2459,12 +2512,15 @@ function renderHint() {
   const text = !loaded ? 'Ctrl+O: open a model · Or drop a model, its folder or a project on the view'
     : moving() ? 'Drag: move the view · Scroll: zoom · Esc or H: stop moving'.replace(moveOn ? '' : ' · Esc or H: stop moving', '')
     : measurer?.active ? `${MEASURE_HINTS[measurer.mode]} · Esc or M: put Measure down · ${turnRight}`
+    : layFlat?.active ? `Click a face: turn the model so it lies on the bed · Esc: put Lay flat down · ${turnRight}`
+    : handles?.mode ? `${HANDLE_HINTS[handles.mode]} · Enter a number under the view · Esc: put the handles down · ${tab === 'paint' ? turnRight : turnLeft}`
     : tab === 'cut' ? 'Drag a plane: slide it · Drag its round handle: tilt it · Left drag elsewhere: turn the view · Right drag: move it · Scroll: zoom'
-    : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`
+    : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.hint() ?? ''}`
     : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
     : tab === 'model' && selectTool.selecting() ? 'Click: select · Shift: add · Alt: take away · Left drag: turn the view · Right drag: move it · Scroll: zoom'
     : document.activeElement?.id === 'clean-parts' ? 'Up and Down: move · Space: select · Shift: a range · F2: rename · Delete: leave out or put back · Esc: clear'
-    : `${cut}${turnLeft} · F: fit${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`;
+    : document.activeElement?.closest?.('#variants') ? 'Enter: open the variant · F2: rename it · Delete: delete it · Tab: its buttons'
+    : `${cut}${turnLeft} · F: fit${sideBySide?.hint() ?? ''}`;
   $('view-hint').replaceChildren(...(marker ? [marker] : []), text);
 }
 for (const t of ['focusin', 'focusout']) $('clean-parts').addEventListener(t, () => setTimeout(renderHint, 0));
@@ -2523,6 +2579,7 @@ function setTab(want: string) {
   // the Repair tab picks faces on the model; the parts are listed in Scene, on the right
   cleanTab.setActive(name === 'repair');
   selectTool.setActive(name === 'model');
+  if (name !== 'model') void layFlat?.setActive(false);
   if (name === 'model') cleanTab.renderLists();
   if (name === 'paint' && loaded) { ensurePaint(); setLook('painted'); renderPalette(); updatePaintInfo(); }
   // Measure is one tool in every workspace: on Paint it is the Paint tool in use while it is up
@@ -2798,6 +2855,7 @@ window.addEventListener('keydown', (e) => {
   // Measure, in every workspace: M takes it up or puts it down, Escape puts it down
   if ((e.key === 'm' || e.key === 'M') && !e.altKey) { e.preventDefault(); setMeasuring(!measurer?.active); return; }
   if (e.key === 'Escape' && measurer?.active) { setMeasuring(false); return; }
+  if (e.key === 'Escape' && layFlat?.active) { void layFlat.setActive(false); return; }
   if (tab !== 'paint') return;
   if (stamps.key(e)) { e.preventDefault(); return; }
   const tools: Record<string, Tool> = { b: 'brush', g: 'bucket', l: 'corners', t: 'text', i: 'image', k: 'pick' };
@@ -3621,11 +3679,11 @@ function projectNow(thumbnail: Uint8Array | null): Project {
 async function projectThumbnail(): Promise<Uint8Array | null> {
   return unCompared(projectPicture);
 }
-async function projectPicture(): Promise<Uint8Array | null> {
+async function projectPicture(size = 384): Promise<Uint8Array | null> {
   const flip = !!paint && !!loaded && look !== 'painted';
   if (flip) { paint!.object.visible = true; loaded!.textured.object.visible = false; }
   // the picture is drawn before the first wait in it, so the view is as it was before it is shown again
-  const pending = stage.thumbnail(384);
+  const pending = stage.thumbnail(size);
   if (flip) { paint!.object.visible = false; loaded!.textured.object.visible = true; stage.render(); }
   try { return await pending; } catch { return null; }
 }
@@ -3641,7 +3699,8 @@ function summary() {
 
 /** The project's file, as bytes. */
 async function projectBytes(thumbnail: Uint8Array | null): Promise<Uint8Array> {
-  return join(await writeProject(projectNow(thumbnail)));
+  // with the variants kept (variants-view.ts)
+  return join(await writeProject({ ...projectNow(thumbnail), variants: variants?.forProject() }));
 }
 
 /** Saves the work to the library: over the project open, or (Save as, or never named) as one named in the dialog. */
@@ -3793,6 +3852,7 @@ async function openProjectBytes(bytes: Uint8Array, name: string, from?: { meta: 
   project = from
     ? { id: from.meta.id, name: from.meta.name, description: from.meta.description, tags: from.meta.tags, named: from.meta.named, keepLast: !!from.version }
     : { id: null, name: p.name, description: '', tags: [], named: false, keepLast: false };
+  variants?.load(p.variants ?? null);
   savedEdits = edits;
   lastSave = performance.now();
   renderProject();
@@ -3902,7 +3962,7 @@ $('project-file').onclick = () => void saveProjectFile();
 for (const id of ['library-open', 'library']) $(id).onclick = () => void library.show();
 $('formats').onclick = () => showFormats();
 // every setting changed is a change to the work (the Cut tab says when its cuts change)
-$('app').addEventListener('change', (e) => { if (e.target !== $('autosave')) edited(); });
+$('app').addEventListener('change', (e) => { if (e.target !== $('autosave') && !(e.target as Element).closest?.('#scene-variants')) edited(); });
 window.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -3947,6 +4007,28 @@ function turnBy(R: M3, what: string) {
   applyTransform();
   stage.frame(new THREE.Box3().setFromObject(stage.content), true);
   if (what) status(what);
+}
+
+/** Turns the model by R as a step Undo takes back (Lay flat). */
+function turnStep(R: M3, what: string, step: string) {
+  if (!loaded) return;
+  const model = loaded, from = loaded.turn.slice(), before = workNow();
+  turnBy(R, what);
+  const after = workNow();
+  if (!before || !after) return;
+  for (const w of [before, after]) { retired.add(w.cur); if (w.other) retired.add(w.other); }
+  shapeUndo.push({ what: step, before, after, turn: { model, from, to: model.turn.slice() } });
+  shapeRedo = [];
+  if (shapeUndo.length > SHAPE_KEEP) shapeUndo.splice(0, shapeUndo.length - SHAPE_KEEP);
+  sweep();
+  updateHistory();
+}
+/** A turn step undone or redone: that model's turn as it was. */
+function setTurnOf(l: Loaded, turn: M3) {
+  l.turn = turn.slice();
+  if (l !== loaded) return;
+  applyTransform();
+  stage.frame(new THREE.Box3().setFromObject(stage.content), true);
 }
 
 /** Mirrors the model shown across a plane of the view (its paint, UVs and colours mirrored with it). */
@@ -4115,6 +4197,7 @@ measurer = new MeasureTool({
 /** Measure's button, its strip and the Paint tool, as Measure is now. */
 function renderMeasure() {
   const on = !!measurer?.active;
+  if (on) void layFlat?.setActive(false);
   const b = $<HTMLButtonElement>('view-measure');
   b.classList.toggle('active', on);
   b.setAttribute('aria-pressed', String(on));
@@ -4137,10 +4220,32 @@ function renderMeasure() {
 /** Takes Measure up or puts it down, in whichever workspace is shown (on Paint, as its tool). */
 function setMeasuring(on: boolean) {
   if (on && !loaded) return;
+  if (on) handles?.setMode(null);
   if (tab === 'paint') { setTool(on ? 'measure' : tool === 'measure' ? toolBeforeMeasure : tool); return; }
   measurer?.setActive(on);
 }
 $('view-measure').onclick = () => setMeasuring(!measurer?.active);
+// Lay flat on Model (lay-flat-tool.ts): a click on a face turns the model so that face lies on the bed
+layFlat = new LayFlatTool({
+  stage,
+  mesh: () => (tab === 'model' ? shownMesh() : null),
+  stamp: () => placed,
+  blocked: () => moving(),
+  lay: (R, what) => turnStep(R, what, 'laying a face flat'),
+  status,
+  progress: (t, f) => progress(t, f),
+  changed: () => {
+    const on = !!layFlat?.active;
+    for (const id of ['turn-lay-flat', 'rail-lay-flat']) { const b = $(id); b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); }
+    // one tool on the model at a time: Measure, Select on the model and the part handles put down
+    if (on && measurer?.active) setMeasuring(false);
+    if (on && selectTool.selecting()) $('clean-pick').click();
+    if (on) handles?.setMode(null);
+    setMouse();
+  },
+});
+$('turn-lay-flat').onclick = () => void layFlat?.setActive(!layFlat.active);
+$('clean-pick').addEventListener('click', () => { if (selectTool.selecting()) void layFlat?.setActive(false); });
 for (const m of $('measure-modes').querySelectorAll<HTMLButtonElement>('button[data-measure]')) m.onclick = () => measurer?.setMode(m.dataset.measure as MeasureMode);
 for (const id of ['measure-clear', 'measure-bar-clear']) $(id).onclick = () => measurer?.clear();
 renderMeasure();
@@ -4152,6 +4257,63 @@ cleanTab.renderLists();
 scenePanel.render();
 // another printer: whether it fits its bed
 onPrinter(() => scenePanel?.render());
+// Variants in the Scene tab: the work kept under names, opened again and compared side by side (variants-view.ts)
+variants = new VariantsPanel({
+  stage,
+  // one thing in the view at a time: the part handles and Lay flat are put down when two variants are compared
+  comparing: () => { handles?.setMode(null); void layFlat?.setActive(false); },
+  sideBySide: () => sideBySide,
+  facts: sceneFacts,
+  mesh: () => loaded?.model.mesh ?? null,
+  pieces: () => cut.pieces?.length ?? 0,
+  key: () => (loaded ? `${loaded.id}:${loaded.version}:${placed}:${wallsAt}:${shown}:${cut.pieces?.length ?? 0}` : ''),
+  busy: () => (jobs.busy ? 'a job is running' : stroke ? 'a stroke is being painted' : ''),
+  files: async () => projectFiles(projectNow(await unCompared(() => projectPicture(128)))),
+  open: async (files, name) => {
+    if (jobs.busy) jobs.cancel();
+    let p: Project;
+    try { p = projectFromFiles(files); } catch (e) { status(`${name} couldn't be opened: ${errorText(e)}`); return false; }
+    // the view stays where it is, to see what changed
+    const eye = stage.camera.position.clone(), target = stage.controls.target.clone();
+    progress(`Opening ${name}…`, 0.05);
+    await frame();
+    try { await openProject(p); } catch (e) { progress(null); status(`${name} couldn't be opened: ${errorText(e)}`); return false; }
+    stage.camera.position.copy(eye);
+    stage.controls.target.copy(target);
+    stage.controls.update();
+    renderProject();
+    return true;
+  },
+  build: async (files) => {
+    const p = projectFromFiles(files);
+    // the model it shows: the edited one when there is one, as opening it shows
+    const s = await slotOf(p.finished ?? p.original, 0.2, 0.6);
+    s.picker?.dispose();
+    if (s.paint) s.paint.onChange = null;
+    const object = s.paint && s.look === 'painted' ? s.paint.object : s.loaded.textured.object;
+    return { object, mesh: s.loaded.model.mesh, dispose: () => { s.loaded.textured.dispose(); s.paint?.dispose(); } };
+  },
+  edits: () => edits,
+  // the project changed, not the model: saved with it, and no work on the edited model
+  edited: () => { edits++; lastEdit = performance.now(); },
+  lastStep: () => {
+    if (cut.pieces?.length) return `Cut into ${cut.pieces.length} pieces`;
+    const r = reliefSteps.at(-1);
+    if (r) return r.what;
+    if (shown === 'finished') return 'Made watertight';
+    const op = loaded?.source?.state.clean.steps.at(-1);
+    return op ? stepLabel(op) : '';
+  },
+  aids: () => ({ wireframe: !!aids?.wireframe, overhangs: !!aids?.overhangs }),
+  status,
+  progress: (t, f) => progress(t, f),
+});
+{
+  const framed = stage.onFrame;
+  stage.onFrame = () => { framed?.(); variants?.refresh(); };
+  for (const t of ['focusin', 'focusout']) $('variants').addEventListener(t, () => setTimeout(renderHint, 0));
+  (window as unknown as { modelVariants: VariantsPanel }).modelVariants = variants;
+}
 // the top bar's menus, the tool rail, the status bar (workbench.ts)
 rail = setupWorkbench();
 // a tool under More tools taken up or put down: the status bar says what it does
@@ -4179,6 +4341,10 @@ renderProject();
   photoTool,
   /** the stamps kept as stamps, the Measure tool and the Section view */
   stamps, measurer, section,
+  /** Lay flat on Model */
+  get layFlat() { return layFlat; },
+  /** the handles on the parts selected in Scene */
+  handles,
   /** Side by side under the view */
   get sideBySide() { return sideBySide; },
   open: (src: FileSource) => openSource(src),

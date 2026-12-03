@@ -18,6 +18,13 @@
 //   <model>/relief-before/…  the model before its first relief step, so Back
 //                       to it still works (when relief was made on it)
 //   <model>/inlays/<n>/… the inlays its raised and sunk colours made
+//   variants/<n>-name   the variants kept (variants.ts): each a set of the
+//                       files above as they were, listed in project.json
+//                       under `variants`; a file the same as one of the
+//                       project's own is not written again, the list points
+//                       at that one, and a file two variants share is
+//                       written once. An app from before variants reads the
+//                       project as ever and leaves these alone.
 //
 // A model is its arrays as they are in memory, little-endian, one file each
 // (positions.f32, triangles.u32, uvs.f32, colours.u8, materials.u16,
@@ -44,6 +51,7 @@ import { ZipWriter } from './zip-write.ts';
 import { unzip } from './zip-read.ts';
 import type { FaceState } from './paint-model.ts';
 import type { StampRecord } from './stamps.ts';
+import { checkNumbers, samePieces, type ProjectVariant, type ProjectVariants, type VariantNumbers } from './variants.ts';
 
 export const PROJECT_FORMAT = 'model-painter-project';
 /** this format's version: a file of a later one is refused rather than half read */
@@ -157,6 +165,8 @@ export interface Project {
   images: Record<string, ProjectImage>;
   /** a PNG */
   thumbnail: Uint8Array | null;
+  /** named states of the work kept with it (variants.ts); absent in older files */
+  variants?: ProjectVariants;
 }
 
 // ---------- project.json ----------
@@ -211,6 +221,13 @@ export interface ProjectFile {
   cut: (Omit<ProjectCut, 'result'> & { result: (Omit<NonNullable<ProjectCut['result']>, 'pieces'> & { pieces: PieceEntry[] }) | null }) | null;
   images: Record<string, { width: number; height: number }>;
   page: Record<string, unknown>;
+  /** the variants kept, each file by where it is in the zip (absent in older files, and with none kept) */
+  variants?: VariantsEntry;
+}
+interface VariantsEntry {
+  current: string | null;
+  changed?: boolean;
+  list: { id: string; name: string; kept: number; numbers: VariantNumbers; files: Record<string, string> }[];
 }
 
 // ---------- typed arrays ----------
@@ -372,9 +389,85 @@ const MAP_KINDS = ['normal', 'height', 'detailNormal'] as const;
 /** A name safe as a file name in the zip. */
 const plainName = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+/, '').slice(0, 80) || 'file';
 
-/** The project as zip pieces, to save or join. */
+/** Where a project's files go: a zip, or a list of them (`projectFiles`). */
+interface FileSink { add(name: string, pieces: Iterable<Uint8Array | string> | AsyncIterable<Uint8Array | string>, store?: boolean): Promise<void> }
+
+/** The project as zip pieces, to save or join (with its variants, when it has any). */
 export async function writeProject(p: Project): Promise<Uint8Array[]> {
   const zip = new ZipWriter();
+  // with variants, each file's pieces are held (most are views of the arrays, not copies) to find the variants' files among them
+  const own = p.variants?.list.length ? new Map<string, Uint8Array[]>() : null;
+  const sink: FileSink = !own ? zip : {
+    async add(name, pieces, store) {
+      const list: Uint8Array[] = [];
+      for await (const x of pieces) list.push(typeof x === 'string' ? enc.encode(x) : x);
+      own.set(name, list);
+      await zip.add(name, list, store);
+    },
+  };
+  const head = await writeFiles(p, sink);
+  if (own && p.variants) head.variants = await addVariants(p.variants, zip, own);
+  await zip.add('project.json', [enc.encode(JSON.stringify(head))]);
+  return zip.finish();
+}
+
+/**
+ * The project as its files (path → bytes, copies of their own), as a variant
+ * keeps it: what `writeProject` zips, without the variants.
+ */
+export async function projectFiles(p: Project): Promise<Map<string, Uint8Array>> {
+  const files = new Map<string, Uint8Array>();
+  const sink: FileSink = {
+    async add(name, pieces) {
+      const list: Uint8Array[] = [];
+      let n = 0;
+      for await (const x of pieces) { const b = typeof x === 'string' ? enc.encode(x) : x; list.push(b); n += b.length; }
+      const out = new Uint8Array(n);
+      let at = 0;
+      for (const b of list) { out.set(b, at); at += b.length; }
+      files.set(name, out);
+    },
+  };
+  const head = await writeFiles({ ...p, variants: undefined }, sink);
+  files.set('project.json', enc.encode(JSON.stringify(head)));
+  return files;
+}
+
+/**
+ * The variants' files into the zip: each distinct buffer once, and not at
+ * all when one of the project's own files (`own`, by name) has its bytes.
+ */
+async function addVariants(v: ProjectVariants, zip: ZipWriter, own: Map<string, Uint8Array[]>): Promise<VariantsEntry> {
+  const byLength = new Map<number, string[]>();
+  for (const [name, pieces] of own) {
+    const n = pieces.reduce((s, b) => s + b.length, 0);
+    const list = byLength.get(n);
+    if (list) list.push(name); else byLength.set(n, [name]);
+  }
+  const placed = new Map<Uint8Array, string>();
+  let count = 0;
+  const list: VariantsEntry['list'] = [];
+  for (const variant of v.list) {
+    const files: Record<string, string> = {};
+    for (const [path, bytes] of variant.files) {
+      let at = placed.get(bytes);
+      if (!at) {
+        at = byLength.get(bytes.length)?.find((name) => samePieces(bytes, own.get(name)!));
+        if (!at) {
+          at = `variants/${count++}-${plainName(path.replace(/\//g, '-'))}`;
+          await zip.add(at, [bytes], STORED.test(path));
+        }
+        placed.set(bytes, at);
+      }
+      files[path] = at;
+    }
+    list.push({ id: variant.id, name: variant.name, kept: variant.kept, numbers: variant.numbers, files });
+  }
+  return { current: v.current, ...(v.changed ? { changed: true } : {}), list };
+}
+
+/** Every file of the project but project.json into `zip`; what project.json says of them. */
+async function writeFiles(p: Project, zip: FileSink): Promise<ProjectFile> {
   const textures = new Map<Uint8Array, string>();
   let textureCount = 0;
 
@@ -547,12 +640,10 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
     await zip.add(`images/${file}.rgba`, bytesOf(img.data));
   }
   if (p.thumbnail) await zip.add('thumbnail.png', [p.thumbnail], true);
-  const head: ProjectFile = {
+  return {
     format: PROJECT_FORMAT, version: PROJECT_VERSION, app: p.app, name: p.name, saved: p.saved, shown: p.finished ? p.shown : 'original',
     models: { original, finished }, cut, images, page: p.page,
   };
-  await zip.add('project.json', [enc.encode(JSON.stringify(head))]);
-  return zip.finish();
 }
 
 // ---------- reading ----------
@@ -562,13 +653,53 @@ export function isProjectName(name: string): boolean {
   return name.toLowerCase().endsWith(PROJECT_EXTENSION);
 }
 
-/** A project from its file. */
+/** A project from its file, with the variants kept in it. */
 export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Project> {
   let files: Map<string, Uint8Array>;
   try { files = await unzip(data); } catch { throw new Error('it is not a Model Workshop project (not a zip)'); }
+  const p = projectFromFiles(files);
+  const variants = variantsOf(files);
+  if (variants) p.variants = variants;
+  return p;
+}
+
+/**
+ * The variants a project's files list, each with its files (null when there
+ * are none). One whose files are missing is left out; a list that can't be
+ * read is no list: the project itself still opens.
+ */
+export function variantsOf(files: Map<string, Uint8Array>): ProjectVariants | null {
+  try {
+    const json = files.get('project.json');
+    if (!json) return null;
+    const head = JSON.parse(new TextDecoder().decode(json)) as ProjectFile;
+    const v = head.variants;
+    if (!v || typeof v !== 'object' || !Array.isArray(v.list)) return null;
+    const list: ProjectVariant[] = [];
+    for (const e of v.list) {
+      if (!e || typeof e !== 'object' || typeof e.id !== 'string' || !e.files || typeof e.files !== 'object') continue;
+      const mine = new Map<string, Uint8Array>();
+      let whole = true;
+      for (const [path, at] of Object.entries(e.files)) {
+        const bytes = typeof at === 'string' ? files.get(at) : undefined;
+        if (!bytes) { whole = false; break; }
+        mine.set(path, bytes);
+      }
+      if (!whole || !mine.has('project.json')) continue;
+      list.push({ id: e.id, name: typeof e.name === 'string' && e.name ? e.name : 'Variant', kept: typeof e.kept === 'number' ? e.kept : 0, numbers: checkNumbers(e.numbers), files: mine });
+    }
+    if (!list.length) return null;
+    const current = typeof v.current === 'string' && list.some((x) => x.id === v.current) ? v.current : null;
+    return { current, ...(v.changed === true ? { changed: true } : {}), list };
+  } catch { return null; }
+}
+
+/** A project from its files (path → bytes): a project file unzipped, or a variant's files. Its variants are not read. */
+export function projectFromFiles(files: Map<string, Uint8Array>): Project {
   const json = files.get('project.json');
   if (!json) throw new Error('it is not a Model Workshop project (no project.json in it)');
-  const head = JSON.parse(new TextDecoder().decode(json)) as ProjectFile;
+  let head: ProjectFile;
+  try { head = JSON.parse(new TextDecoder().decode(json)) as ProjectFile; } catch { throw new Error('its project.json can\'t be read'); }
   if (head.format !== PROJECT_FORMAT) throw new Error('it is not a Model Workshop project');
   if (!(head.version >= 1)) throw new Error('its version is missing');
   if (head.version > PROJECT_VERSION) throw new Error(`it was saved by a newer Model Workshop (project version ${head.version}; this one reads up to ${PROJECT_VERSION})`);

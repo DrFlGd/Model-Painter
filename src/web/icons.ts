@@ -84,6 +84,8 @@ const ICONS = {
   keepOnly: R(7, 7, 10, 10, 0, TINT) + P('M7 3v12a2 2 0 0 0 2 2h12') + P('M3 7h12a2 2 0 0 1 2 2v12'),
   merge: P('M6 4v2.5a5.5 5.5 0 0 0 5.5 5.5h1A5.5 5.5 0 0 0 18 6.5V4') + P('M12 12v8.5M8.5 17l3.5 3.5 3.5-3.5'),
   selectFaces: P('M10 3l6.5 3.5v7.5L10 17.5 3.5 14V6.5z', SOFT) + P('M3.5 6.5l6.5 3.5 6.5-3.5M10 10v7.5') + P('M14 14l2.5 7 1.5-3 3-1.5z'),
+  // a part selected put down on the bed: its lowest point onto Z = 0 (the handles, part-handles.ts)
+  dropToBed: R(7.5, 3, 9, 6, 1.5, SOFT) + P('M12 11.5v6M9 14.5l3 3 3-3') + P('M4 21h16'),
 
   // inspect and view
   measure: P('M3 17L17 3l4 4L7 21z') + P('M6.5 13.5L8 15M10 10l2 2M13.5 6.5L15 8'),
@@ -121,6 +123,14 @@ const ICONS = {
   spool: RING + C(12, 12, 6, TINT) + C(12, 12, 2.5),
   wand: P('M3.5 20l10-10') + P('M17 3.5v4M15 5.5h4M19 11.5v2M18 12.5h2M8 4.5v2M7 5.5h2'),
   photo: P('M3 8.5a2 2 0 0 1 2-2h2.5L9 4.5h6l1.5 2H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z') + C(12, 12.5, 3.5),
+  // the rarer paint tools (under More)
+  pathLine: C(5, 18.5, 2) + C(10.5, 9, 2) + C(19, 6, 2) + P('M6.3 16.3l3-5.1M12.9 8.2l3.7-1.4'),
+  shapes: R(10, 10, 10, 10, 1.5, SOFT) + C(9, 9, 5.5),
+  band: P('M8 5v14a4 1.75 0 0 0 8 0V5') + '<ellipse cx="12" cy="5" rx="4" ry="1.75"/>' + P('M3 12a9 3 0 0 0 18 0M3 12a9 3 0 0 1 5-2.7M16 9.3a9 3 0 0 1 5 2.7'),
+  height: P('M9.5 7l2.6 4H7.4zM5.6 14.5h12.8l2.6 5H3z', TINT) + P('M3 19.5L9.5 7l3.5 5.5L15.5 9 21 19.5z') + P('M5.6 14.5h12.8'),
+  pattern: R(4, 4, 16, 16, 2) + P('M4 11l7-7M4 18L18 4M11 20l9-9'),
+  splitParts: P('M3 12c3-2 6 2 9 0s6-2 9 0a9 9 0 0 1-18 0z', TINT) + P('M12 3a9 9 0 0 1 9 9c-3-2-6-2-9 0z', SOLID) + RING + P('M3 12c3-2 6 2 9 0s6-2 9 0M12 3v9'),
+  cleanUp: P('M20.5 3.5L14 10') + P('M11.5 8.5l4 4-1 1.5c-1 2-2.5 4-4.5 5.5-2-1-4.5-3.5-5.5-5.5 1.5-2 3.5-3.5 5.5-4.5z') + P('M9 15l-2-2') + DOT(4, 19.5) + DOT(7.5, 21) + DOT(3, 16),
 
   // repair, remesh, cut, print
   watertight: P(HEX) + P('M12 8c2 2.5 3.5 4 3.5 6a3.5 3.5 0 0 1-7 0c0-2 1.5-3.5 3.5-6z', SOFT),
@@ -144,6 +154,7 @@ const ICONS = {
   plate: P('M3 13l3.5-5h11l3.5 5z') + P('M3 13v2.5a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V13'),
   layers: P('M12 4l9 4.5-9 4.5-9-4.5z', SOFT) + P('M3 12.5l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5'),
   look: RING + P('M4.5 7.5h15M3 12h18M4.5 16.5h15'),
+  notWatertight: P('M13.5 20.2L12 21l-8-4.5v-9L12 3l8 4.5v7') + P('M12 8c2 2.5 3.5 4 3.5 6a3.5 3.5 0 0 1-7 0c0-2 1.5-3.5 3.5-6z', SOFT) + DOT(18, 19.5, 1.5),
 
   // history steps and status
   opened: P('M3 17V7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2v1.5') + P('M3 17l2.5-6.5H21L18.5 19H5a2 2 0 0 1-2-2z'),
@@ -212,6 +223,10 @@ const ICONS = {
   duplicates: P('M9.5 3.5l6.5 11.5H3z') + P('M14.5 8.5L21 20H8z', SOFT),
 
   weld: P('M4 6.5l6 5.5-6 5.5M20 6.5L14 12l6 5.5') + C(12, 12, 2, SOLID),
+
+  // variants: named states of the work, kept with the project (Scene, 0.17.4)
+  variants: R(3, 11, 10, 10, 2) + P('M6.5 11V9.5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H13') + P('M10 7.5V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1.5'),
+  variantAdd: R(3, 9, 12, 12, 2) + P('M7 9V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4') + P('M9 12v6M6 15h6'),
 
   // the view's inspecting tools
   angle: P('M20 19H4l11-14') + P('M11 19a7 7 0 0 0-2.7-5.5'),
