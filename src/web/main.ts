@@ -268,14 +268,17 @@ const anyPaintSource = () => !!loaded && loaded.use.some((u, i) => u !== 'none' 
 /** Puts away the model open and the one made watertight from it, before another opens. */
 function closeModel() {
   compare(false);
+  // its steps of undo go with it
+  shapeUndo = [];
+  shapeRedo = [];
   dropOther();
-  if (loaded) { stage.content.remove(loaded.textured.object); loaded.textured.dispose(); }
-  if (paint) { stage.content.remove(paint.object); paint.dispose(); paint = null; }
-  picker?.dispose(); picker = null;
+  if (loaded) dropSlot({ loaded, paint, picker, look, palette, names });
+  paint = null; picker = null;
   loaded = null;
   shown = 'original'; finishInfo = null; changes = 0; finishedWork = 0;
   plan = null; lastPaint = null;
   dropRelief();
+  sweep();
   reliefTab?.reset();
 }
 
@@ -765,7 +768,8 @@ let shown: 'original' | 'finished' = 'original';
 /** the model not shown just now */
 let other: Slot | null = null;
 /** what the last finishing did, and from which state of the original */
-let finishInfo: { request: string; from: number; out: Omit<FinishOutput, 'model'>; triangles: number; before: number } | null = null;
+type FinishInfo = { request: string; from: number; out: Omit<FinishOutput, 'model'>; triangles: number; before: number };
+let finishInfo: FinishInfo | null = null;
 /** changes to the original's shape or paint so far, so a watertight model made before them shows as out of date */
 let changes = 0;
 /** while one model is swapped for the other (its paint shown again is no change) */
@@ -774,12 +778,141 @@ let switching = false;
 let finishedWork = 0;
 const FINISH_KEY = 'model-painter-finish';
 
+/** A slot no longer shown or held: out of the view, and let go once no step of undo keeps it either. */
 function dropSlot(s: Slot | null) {
   if (!s) return;
   stage.content.remove(s.loaded.textured.object);
-  s.loaded.textured.dispose();
-  if (s.paint) { stage.content.remove(s.paint.object); s.paint.dispose(); }
-  s.picker?.dispose();
+  if (s.paint) stage.content.remove(s.paint.object);
+  retired.add(s);
+  sweep();
+}
+
+// ---------- one Undo: shape steps among the paint's own ----------
+// A shape step (Pose, Clean, Mirror, Make watertight, Work from the
+// original, relief) puts new models in place of the ones shown; the ones
+// before are kept, with their paint and its history, so Undo puts them back
+// and goes on undoing the paint made before the step. Only the last few
+// steps are kept.
+interface WorkState {
+  shown: 'original' | 'finished';
+  cur: Slot;
+  other: Slot | null;
+  finishInfo: FinishInfo | null;
+  finishedWork: number;
+  changes: number;
+  relief: { what: string; on: 'original' | 'finished'; before: Slot | null }[];
+  /** the Pose and Clean session of the original, as it was */
+  source: { session: SourceSession; state: SourceSession['state']; faces: SourceSession['faces']; vsrc: Int32Array; stash: SourceSession['stash'] } | null;
+  /** where the paint was in its own history */
+  head: object | null;
+}
+interface ShapeStep { what: string; before: WorkState; after: WorkState }
+const SHAPE_KEEP = 5;
+let shapeUndo: ShapeStep[] = [];
+let shapeRedo: ShapeStep[] = [];
+/** slots that left the view or the work: disposed once nothing keeps them */
+const retired = new Set<Slot>();
+const disposed = new WeakSet<object>();
+
+function workNow(): WorkState | null {
+  if (!loaded) return null;
+  const s = (shown === 'original' ? loaded : other?.loaded)?.source;
+  return {
+    shown, cur: { loaded, paint, picker, look, palette, names }, other, finishInfo, finishedWork, changes,
+    relief: reliefSteps.map((x) => ({ ...x })),
+    source: s ? { session: s, state: s.state, faces: s.faces, vsrc: s.vsrc, stash: new Map(s.stash) } : null,
+    head: paint?.position ?? null,
+  };
+}
+
+/** Keeps a shape step that changed the work since `before`, for Undo. */
+function recordStep(what: string, before: WorkState | null) {
+  const after = workNow();
+  if (!before || !after) return;
+  if (before.cur.loaded === after.cur.loaded && before.other?.loaded === after.other?.loaded && before.shown === after.shown && before.relief.length === after.relief.length) return;
+  for (const w of [before, after]) { retired.add(w.cur); if (w.other) retired.add(w.other); }
+  shapeUndo.push({ what, before, after });
+  shapeRedo = [];
+  if (shapeUndo.length > SHAPE_KEEP) shapeUndo.splice(0, shapeUndo.length - SHAPE_KEEP);
+  sweep();
+  updateHistory();
+}
+
+/** Disposes the retired slots nothing holds now: not the work, its relief steps, nor a step of undo or redo. */
+function sweep() {
+  const used = new Set<object>();
+  const use = (s: Slot | null) => { if (s) { used.add(s.loaded); if (s.paint) used.add(s.paint); } };
+  if (loaded) { used.add(loaded); if (paint) used.add(paint); }
+  use(other);
+  for (const r of reliefSteps) use(r.before);
+  for (const st of [...shapeUndo, ...shapeRedo]) for (const w of [st.before, st.after]) { use(w.cur); use(w.other); for (const r of w.relief) use(r.before); }
+  for (const s of [...retired]) {
+    const l = s.loaded, p = s.paint;
+    if (!used.has(l) && !disposed.has(l)) { disposed.add(l); stage.content.remove(l.textured.object); l.textured.dispose(); }
+    if (p && !used.has(p) && !disposed.has(p)) { disposed.add(p); stage.content.remove(p.object); p.dispose(); s.picker?.dispose(); }
+    if (!used.has(l) && !(p && used.has(p))) retired.delete(s);
+  }
+}
+
+/** Puts the work back as `w` keeps it (for Undo and Redo of a shape step). */
+function restoreWork(w: WorkState) {
+  compare(false);
+  const was = loaded, wasShown = shown;
+  if (loaded) { stage.content.remove(loaded.textured.object); retired.add({ loaded, paint, picker, look, palette, names }); }
+  if (paint) stage.content.remove(paint.object);
+  if (other) retired.add(other);
+  other = w.other; shown = w.shown; finishInfo = w.finishInfo; finishedWork = w.finishedWork; changes = w.changes;
+  reliefSteps = w.relief.map((x) => ({ ...x }));
+  if (w.source) Object.assign(w.source.session, { state: w.source.state, faces: w.source.faces, vsrc: w.source.vsrc, stash: new Map(w.source.stash) });
+  // the turn and size made since stay: they are the Open step's
+  if (was && w.shown === wasShown && w.cur.loaded !== was) { w.cur.loaded.turn = was.turn.slice(); w.cur.loaded.scale = was.scale; }
+  loaded = w.cur.loaded; paint = w.cur.paint; picker = w.cur.picker; palette = w.cur.palette; names = w.cur.names;
+  active = Math.min(active, palette.length - 1);
+  stage.content.add(loaded.textured.object);
+  if (paint) { stage.content.add(paint.object); paint.setPalette(palette, names); }
+  loaded.textured.setLooks(looks(loaded));
+  faceMapCache = null;
+  lastPaint = null;
+  switching = true;
+  try { applyTransform(false); setLook(paint ? w.cur.look : 'original'); edited(); } finally { switching = false; }
+  takePalette();
+  sources.reset();
+  poseTab.reset();
+  reliefTab.render();
+  renderMaterials();
+  renderPalette();
+  updatePaintInfo();
+  renderFinish();
+  cut.render();
+  updateButtons();
+  setMouse();
+  sweep();
+}
+
+/** Whether the work is where `w` left it: the same paint, at the same place in its history. */
+const atWork = (w: WorkState) => (paint ?? null) === w.cur.paint && (paint?.position ?? null) === w.head;
+
+function undoAny() {
+  const top = shapeUndo.at(-1);
+  if (top && (atWork(top.after) || !paint?.canUndo)) {
+    shapeUndo.pop();
+    restoreWork(top.before);
+    shapeRedo.push(top);
+    status(`Undone: ${top.what}. Redo puts it back.`);
+    return;
+  }
+  if (paint?.undo()) { takePalette(); updatePaintInfo(); } else status('Nothing to undo.');
+}
+function redoAny() {
+  const top = shapeRedo.at(-1);
+  if (top && (atWork(top.before) || !paint?.canRedo)) {
+    shapeRedo.pop();
+    restoreWork(top.after);
+    shapeUndo.push(top);
+    status(`Redone: ${top.what}.`);
+    return;
+  }
+  if (paint?.redo()) { takePalette(); updatePaintInfo(); } else status('Nothing to redo.');
 }
 function dropOther() { dropSlot(other); other = null; }
 
@@ -915,9 +1048,10 @@ for (const ev of ['pointerup', 'pointercancel', 'blur'] as const) window.addEven
 async function workFromOriginal() {
   if (!loaded || !other || shown !== 'finished' || jobs.busy) return;
   const lost = finishedWorkLost();
-  const text = `The watertight model is put away${lost ? `, and what you did on it is lost: ${lost}` : ''}. You can then pose, clean or change the original, and Make watertight makes it again.`;
+  const text = `The watertight model is put away${lost ? ` with what you did on it (${lost})` : ''}. You can then pose, clean or change the original, and Make watertight makes it again. Undo brings the watertight model back.`;
   if (!(await ask('Work from the original?', text, 'Work from the original', 'work-original'))) return;
   if (!loaded || !other || shown !== 'finished') return;
+  const before = workNow();
   compare(false);
   show('original');
   dropOther();
@@ -928,7 +1062,8 @@ async function workFromOriginal() {
   edited();
   renderFinish();
   updateButtons();
-  status('Working on the original again: the watertight model is put away. Shape → Watertight makes it again.');
+  recordStep('working from the original', before);
+  status('Working on the original again: the watertight model is put away. Shape → Watertight makes it again, or Undo brings it back.');
 }
 
 /** The original: the one shown, or the one put aside while the watertight one is. */
@@ -1009,8 +1144,9 @@ async function runFinish() {
   if (!loaded || jobs.busy) return;
   // it is made again from the original: what was done on the watertight model goes
   const lost = finishedWorkLost();
-  if (lost && !(await ask('Make it watertight again?', `The watertight model is made again from the original, so what you did on the watertight model is lost: ${lost}. Undo can't bring it back.`, 'Make it again', 'finish-again'))) return;
+  if (lost && !(await ask('Make it watertight again?', `The watertight model is made again from the original, so what you did on the watertight model is replaced: ${lost}. Undo brings it back.`, 'Make it again', 'finish-again'))) return;
   if (!loaded || jobs.busy) return;
+  const before = workNow();
   // it is always made from the original
   if (shown === 'finished') show('original');
   const l = loaded;
@@ -1043,6 +1179,7 @@ async function runFinish() {
     edited();
     finishedWork = 0;
     recipePanel?.watertight();
+    recordStep('making it watertight', before);
     const secs = (performance.now() - t0) / 1000;
     status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This is the model you paint and save now; hold Opened above the view to compare with the original.`);
   } catch (e) {
@@ -1132,6 +1269,7 @@ const reliefTab: ReliefTab = new ReliefTab({
   nameOf,
   replace: (m, what) => {
     const on: ReliefOn = shown;
+    const work = workNow();
     const cur: Slot = on === 'finished' ? finishedSlot()! : { loaded: loaded!, paint, picker, look, palette, names };
     const l = cur.loaded;
     const next = makeSlot(m, { name: l.model.name, format: l.model.format.includes('relief') ? l.model.format : `${l.model.format}, with relief`, materials: l.model.materials, pictures: l.pictures, use: l.use, palette: cur.palette, names: cur.names, look: cur.paint ? 'painted' : cur.look });
@@ -1146,6 +1284,7 @@ const reliefTab: ReliefTab = new ReliefTab({
     for (let i = 1; i < mine.length - RELIEF_KEEP; i++) if (mine[i].before) { dropSlot(mine[i].before); mine[i].before = null; }
     edited();
     updateButtons();
+    recordStep(what, work);
     return next.loaded.id;
   },
   history: () => stepsOn(shown).map((s) => s.what),
@@ -1154,23 +1293,27 @@ const reliefTab: ReliefTab = new ReliefTab({
     const last = stepsOn(on).pop();
     if (!last) return false;
     if (!last.before) { status(`That step is too far back to undo; Back to the ${on === 'finished' ? 'watertight model' : 'model as opened'} still works.`); return false; }
+    const work = workNow();
     reliefSteps.splice(reliefSteps.indexOf(last), 1);
     hideModel(false);
     dropSlot(on === 'finished' ? putFinished(last.before) : putOriginal(last.before));
     edited();
     updateButtons();
+    recordStep(`undoing ${last.what}`, work);
     return true;
   },
   restart: () => {
     const on: ReliefOn = shown;
     const first = stepsOn(on)[0];
     if (!first?.before) return false;
+    const work = workNow();
     hideModel(false);
     dropSlot(on === 'finished' ? putFinished(first.before) : putOriginal(first.before));
     first.before = null;
     dropRelief(on);
     edited();
     updateButtons();
+    recordStep('going back before the relief', work);
     return true;
   },
   openModel: async (model, name) => { await openModel(model, name); },
@@ -1215,9 +1358,13 @@ const sources = new SourceControl({
   paint: () => (paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null),
   apply: (model, p, faceMap) => replaceModel(model, p, faceMap),
   preview: (positions) => previewModel(positions),
+  before: (what) => { poseCleanBefore = { what, work: workNow() }; },
 });
 const poseTab = new PoseTab(sources);
 const cleanTab = new CleanTab(sources);
+
+/** the work before the Pose or Clean tab makes the model again, for Undo */
+let poseCleanBefore: { what: string; work: WorkState | null } | null = null;
 
 /** The original model made again by the Pose or Clean tab, shown in place of the one open with `p` (its paint carried) on it. */
 async function replaceModel(model: ImportedModel, p: FacePaint | null, faceMap?: Int32Array) {
@@ -1242,18 +1389,17 @@ async function replaceModel(model: ImportedModel, p: FacePaint | null, faceMap?:
   }
   if (loaded !== l) return;
   const use = model.materials.map((m, i): Use => useOf.get(m.name) ?? (pictures[i] ? 'texture' : m.colour ? 'colour' : 'none'));
-  stage.content.remove(l.textured.object);
-  l.textured.dispose();
   const painted = !!paint;
-  if (paint) { stage.content.remove(paint.object); paint.dispose(); paint = null; }
-  picker?.dispose(); picker = null;
-  l.model = model;
-  l.original = model.mesh.positions.slice();
-  l.pictures = pictures;
-  l.use = use;
-  place(l);
-  l.textured = new TexturedView(model, looks(l));
-  stage.content.add(l.textured.object);
+  // the model before is kept as it was, for Undo
+  const step = poseCleanBefore;
+  poseCleanBefore = null;
+  dropSlot({ loaded: l, paint, picker, look, palette, names });
+  paint = null; picker = null;
+  const nl: Loaded = { ...l, id: ++models, version: 0, model, original: model.mesh.positions.slice(), turn: l.turn.slice(), pictures, use, check: undefined, textured: null as unknown as TexturedView };
+  loaded = nl;
+  place(nl);
+  nl.textured = new TexturedView(model, looks(nl));
+  stage.content.add(nl.textured.object);
   let baked = 0;
   if (painted && p) {
     ensurePaint();
@@ -1278,6 +1424,7 @@ async function replaceModel(model: ImportedModel, p: FacePaint | null, faceMap?:
   renderFinish();
   cut.render();
   updateButtons();
+  if (step) recordStep(step.what.replace(/…$/, ''), step.work);
 }
 
 /** The original model's vertices moved for a moment (a bone being turned, an animation playing). */
@@ -1417,8 +1564,8 @@ function updatePaintInfo() {
 }
 
 function updateHistory() {
-  $<HTMLButtonElement>('undo').disabled = !paint?.canUndo;
-  $<HTMLButtonElement>('redo').disabled = !paint?.canRedo;
+  $<HTMLButtonElement>('undo').disabled = !paint?.canUndo && !shapeUndo.length;
+  $<HTMLButtonElement>('redo').disabled = !paint?.canRedo && !shapeRedo.length;
 }
 
 function updateButtons() {
@@ -1852,8 +1999,8 @@ function takePalette() {
   active = Math.min(active, palette.length - 1);
   renderPalette();
 }
-$('undo').onclick = () => { if (paint?.undo()) { takePalette(); updatePaintInfo(); } else status('Nothing to undo.'); };
-$('redo').onclick = () => { if (paint?.redo()) { takePalette(); updatePaintInfo(); } else status('Nothing to redo.'); };
+$('undo').onclick = () => undoAny();
+$('redo').onclick = () => redoAny();
 
 window.addEventListener('keydown', (e) => {
   if (typing(e.target) || document.querySelector('dialog[open]')) return;
@@ -3001,10 +3148,11 @@ async function mirrorShown(axis: Axis) {
   // the Pose and Clean tabs make the model again from it as imported, unmirrored: mirroring keeps their work as it is now
   const src = loaded.source, rigged = !!(src?.base.rig ?? loaded.model.rig);
   if ((src && !untouched(src.state)) || rigged) {
-    if (!(await ask('Mirror the model?', 'Mirroring keeps the model as it is posed and cleaned now. Afterwards its pose and Clean steps can no longer be changed or taken away.', 'Mirror', 'mirror-keep'))) return;
+    if (!(await ask('Mirror the model?', 'Mirroring keeps the model as it is posed and cleaned now. Afterwards its pose and Clean steps can no longer be changed or taken away, unless you undo the mirror.', 'Mirror', 'mirror-keep'))) return;
     if (!loaded || jobs.busy) return;
   }
   const l = loaded, R = l.turn;
+  const before = workNow();
   // the stamps, to lay on the mirrored model where they were
   const st = stamps.stackOf(paint);
   const keptStamps = st?.records.length ? { records: st.records.slice(), mesh: { positions: l.model.mesh.positions, triangles: l.model.mesh.triangles } } : null;
@@ -3014,21 +3162,21 @@ async function mirrorShown(axis: Axis) {
     original: l.original, triangles: l.model.mesh.triangles, uvs: l.model.uvs, vertexColours: l.model.vertexColours,
     faceMaterial: l.model.faceMaterial, faceGroup: l.model.faceGroup, paint: paint ? (st && keptStamps ? unstamped(paint, st.under) : { colour: paint.faceMaterial.slice(), codes: new Map(paint.codes) }) : null,
   }, multiply(Rt, multiply(mirrorOf(axis), R)));
-  l.original = m.original;
-  // its skeleton (unmirrored) and the Pose and Clean work stay behind: what they made is the model now
-  l.model = { ...l.model, mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours, faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, paint: undefined, rig: undefined };
-  l.source = undefined;
-  stage.content.remove(l.textured.object);
-  l.textured.dispose();
-  l.textured = new TexturedView(l.model, looks(l));
-  stage.content.add(l.textured.object);
-  if (paint) {
-    stage.content.remove(paint.object); paint.dispose(); paint = null;
-    picker?.dispose(); picker = null;
+  // a new model in its place (the one before kept for Undo); its skeleton (unmirrored) and the Pose and Clean work
+  // stay behind: what they made is the model now
+  const painted = !!paint;
+  dropSlot({ loaded: l, paint, picker, look, palette, names });
+  paint = null; picker = null;
+  const model: ImportedModel = { ...l.model, mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours, faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, paint: undefined, rig: undefined };
+  const nl: Loaded = { ...l, id: ++models, version: 0, model, original: m.original, turn: l.turn.slice(), source: undefined, check: undefined, textured: null as unknown as TexturedView };
+  loaded = nl;
+  place(nl);
+  nl.textured = new TexturedView(model, looks(nl));
+  stage.content.add(nl.textured.object);
+  if (painted) {
     ensurePaint();
     if (m.paint) paint!.restore(m.paint.colour, m.paint.codes);
   }
-  l.check = undefined;
   setLook(look);
   applyTransform();
   // in the view's frame the mirror is M itself (the model's turn and size cancel)
@@ -3038,7 +3186,8 @@ async function mirrorShown(axis: Axis) {
   updateHistory();
   sources.reset();
   poseTab.reset();
-  status(`Mirrored ${axis === 'x' ? 'left to right' : axis === 'y' ? 'front to back' : 'top to bottom'}, its paint${keptStamps ? ' and stamps (still reading the right way round)' : ''} with it. Mirror again to undo it (the paint's undo starts afresh).`);
+  recordStep('the mirror', before);
+  status(`Mirrored ${axis === 'x' ? 'left to right' : axis === 'y' ? 'front to back' : 'top to bottom'}, its paint${keptStamps ? ' and stamps (still reading the right way round)' : ''} with it. Undo takes it back.`);
 }
 
 /** A new palette, and the paint's colours moved by `map` (null: as they are), undone in one step. */

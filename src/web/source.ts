@@ -123,6 +123,8 @@ export interface SourceHost {
   apply(model: ImportedModel, paint: FacePaint | null, faceMap?: Int32Array): void | Promise<void>;
   /** the working model's vertices moved, for a moment (a preview) */
   preview(positions: Float32Array): void;
+  /** the model is about to be made again (`what`), so the step can be undone */
+  before?(what: string): void;
 }
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -145,6 +147,7 @@ export class SourceControl {
     const s = this.host.session(), m = this.host.model();
     if (!s || !m || this.busy) return false;
     this.busy = true;
+    this.host.before?.(what);
     this.host.progress(`${what}…`, 0.2);
     await nextFrame();
     try {
