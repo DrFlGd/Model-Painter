@@ -301,9 +301,9 @@ versions; hand models between apps as `.glb` or `.3mf`.
 | §1 and §3: geometry, materials | writes (Export for Model Workshop) | reads |
 | §3.1 parts | writes (0.63.2) | reads, to leave parts out (0.15.8) |
 | §1 marker, §2 `printSize` | writes (Dark-STL#98) | reads (0.9.0) |
-| §4.1 colour | writes | reads (Textures tab) |
-| §4.2 normal map | writes (Dark-STL#98) | reads for Displace (Relief tab) |
-| §4.3 height, §4.4 detail normal | writes (Dark-STL#98) | reads for Displace (Relief tab) |
+| §4.1 colour | writes | reads (Texture tab) |
+| §4.2 normal map | writes (Dark-STL#98) | reads for Displace (Remesh tab) |
+| §4.3 height, §4.4 detail normal | writes (Dark-STL#98) | reads for Displace (Remesh tab) |
 | §4.5 every texture, with its role | writes (0.63.2) | reads; colour ones for any material (0.15.8) |
 | §5 skin and animations | writes | reads for Pose (0.11.0) |
 | §6 outputs | | writes |

@@ -22,14 +22,24 @@ dialog).
 
 ## Using it
 
-The header has five steps in the order you work: **Open** (Model), **Shape**
-(Pose, only for a model with a skeleton; Clean; Watertight, once called
-Finish), **Colour** (From textures; Paint), **Detail** (Relief, optional) and
-**Print** (Checks and plan; Cut). A step with more than one part shows them
-at the top of the settings. The rarer settings sit under **More…** folds. **Quick clean** (Shape → Clean) does the usual clean-up in one click; lithophanes are made from the Open step and the printer is set on the Print step.
-The bar under the view shows the model **Textured**, **Untextured** (plain
-grey), in its **Vertex colours**, or **Painted**, on every step. The parts
-are described below in their old order.
+The tabs down the left are in the order you work: **Model** (open it, its
+elements, size and orientation), **Pose** (only for a model with a
+skeleton), **Repair** (Quick repair and the other surface repairs, then
+**Make watertight**, which makes the edited model, with gaps, loose bits,
+hollowing, a flat bottom and a base), **Texture** (Basic: paint it from its
+textures; Advanced: a material's texture, Paint custom texture, a photo or a
+generated picture), **Paint**, **Remesh** (optional), **Cut** and **Print
+Review** (the printer, colour changes, checks, wall thickness, plates and
+how the print will look). Each section folds away under its heading, and
+both side panels shut to a thin rail. The right panel's **History** has the
+compare with the original, **Start from original**, the model's steps and the
+paint history; **Export** has the project, Save and the filaments. Over the
+view: **Resize**, **Rotate**, **Flip** and **Mirror** (the Model tab's
+controls), the sides to look from, and the X, Y and Z axes in the corner.
+Under it: **Original** or **Edited** (the original only to compare, once
+there is an edited model) and the model **Textured**, **Untextured** (plain
+grey), in its **Vertex colours**, or **Painted**. The parts are described
+below in their old order.
 
 1. **Model**: open a model, with its textures. Drop the model's whole folder
    on the window (or, in a browser, choose the model and its textures
@@ -284,14 +294,15 @@ are described below in their old order.
    **Measure** (key M): click two points on the model for the distance
    between them, straight across (with how far apart they are along X, Y and
    Z) and over the surface. A third click starts again.
-8. **Relief** (optional): real relief, each step shown first as a preview
+8. **Remesh** (optional): real relief, each step shown first as a preview
    and then **Applied** in place of the model shown (**Undo last** and
-   **Back to the model as opened** or **Back to the watertight model** take
-   it back; the settings stay in the tab and the project, so a step can be
-   made again). Mesh and Displace, Simplify and Show thickness work on the
-   model as you opened it, or on the watertight model when that is shown;
-   raising colours and texture need the watertight model (Finish tab).
-   - **Raise and sink colours**: each colour raised (+) or sunk (−) by its
+   **Back to the model as opened** or **Back to the edited model**, under
+   Model steps on History, take it back; the settings stay in the tab and
+   the project, so a step can be made again). Refine mesh and Displace, and
+   Simplify, work on the model as you opened it, or on the edited model when
+   that is shown; Colour-based texture and Bump mesh need the edited model
+   (Make watertight on Repair).
+   - **Colour-based texture**: each colour raised (+) or sunk (−) by its
      height in mm, its walls square to the surface in its own colour; the
      colour borders can be straightened first. A stamp's layers and its
      sticker border can have heights of their own (in the stamp's panel on
@@ -299,7 +310,7 @@ are described below in their old order.
      win over the colours'. A sunk colour can be an **inlay**: its pocket
      made as a part of its own, the clearance smaller, which **3MF split by
      colour** saves with the other parts.
-   - **Texture**: a pattern made real over the model, or on one colour,
+   - **Bump mesh**: a pattern made real over the model, or on one colour,
      material or part of it, fading in at the edge: knurling, diamond plate,
      hexagons, bricks, dots, ribs, basket weave, sand, hammered, stone,
      leather and wood grain (drawn by the app, repeating without a seam), or
@@ -307,20 +318,17 @@ are described below in their old order.
      axis, round an axis (fitted a whole number of times round, so no seam),
      round the middle or by the model's UVs, at a tile size, depth and angle,
      raised or cut in.
-   - **Mesh and Displace**: as Dark STL's Enhance does, for a model whose materials
+   - **Refine mesh and Displace**: as Dark STL's Enhance does, for a model whose materials
      have normal, height or detail normal maps (a glTF from Dark STL brings
      them, see `docs/INTERCHANGE.md`): the surface evened out to the number
      of vertices you set, bent onto the curve its shading describes, and
      moved by the heights the maps give (a normal map's slopes worked out on
      the mesh itself, so UV seams don't tear), thin parts kept from being
-     pushed through themselves. **Mesh only** evens out the spacing of the
+     pushed through themselves. **Refine mesh only** evens out the spacing of the
      vertices of any model, maps or not, as Dark STL's Mesh does.
    - **Simplify** to a number of triangles, keeping paint borders, UV seams
-     and sharp edges; **Show thickness** colours walls thinner than you set.
-   - **Lithophane**: a picture made into a plate (flat or curved, with a
-     frame) whose thickness follows its darkness, opened as a model of its
-     own; with **Picture on it** the Textures tab can paint it in your
-     filaments.
+     and sharp edges. **Show thickness** (Wall thickness, on Print Review)
+     colours walls thinner than you set.
 9. **Print** (optional): what printing the paint will take, and checks.
    **Plan the colour changes** slices the paint into layers as a slicer
    prints it (at the layer height you set) and counts the filament changes,

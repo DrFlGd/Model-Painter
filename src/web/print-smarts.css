@@ -36,7 +36,7 @@
 .pal-swatches { display: flex; gap: 3px; }
 .pal-swatches i { flex: 1; height: 18px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%); }
 
-/* ---- Model tab: turning and the printer ---- */
+/* ---- Model tab: rotating and the printer ---- */
 .turn-any { align-items: center; }
 .turn-any > .val { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 .turn-any input { width: 64px; }
@@ -45,7 +45,7 @@
 #bed-fit.ok { color: var(--ok); }
 #bed-fit.warn { color: var(--warn); }
 
-/* ---- Print tab ---- */
+/* ---- Print Review tab ---- */
 .plan-strip { display: block; width: 100%; height: 72px; margin-top: 10px; border-radius: 6px; background: var(--panel-2); image-rendering: pixelated; }
 .plan-merges, .bands { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
 .plan-merges li, .bands li { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -81,4 +81,3 @@
 .slicer-list { display: flex; flex-direction: column; gap: 8px; }
 .slicer-row { display: flex; align-items: center; gap: 8px; }
 .slicer-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.top .tabs { width: min(620px, 100%); }

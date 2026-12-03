@@ -1,4 +1,4 @@
-// The Print tab: the colour-change planner (layers.ts: changes per layer and
+// The Print Review tab: the colour-change planner (layers.ts: changes per layer and
 // in all, purge and time, merges that save most; "by layer" bands with the
 // heights to pause at), the checks (walls thinner than the nozzle, painted
 // details too narrow for it, overhangs as a heatmap; print-checks.ts and
@@ -108,7 +108,7 @@ export class PrintTab {
     const overhang = num('check-overhang', p.overhang, 10, 89, 1, (v) => { setPrinter({ overhang: v }); if (this.heatOn) this.showOverhangs(); });
     this.element = h('div', null,
       h('div', { class: 'step' },
-        h('h2', null, h('span', { class: 'n' }, '1'), 'Colour changes'),
+        h('h2', null, 'Colour changes'),
         h('p', { class: 'small muted' }, 'The paint sliced into layers as a slicer prints it: how many filament changes that takes, the filament purged and the time, and which colours merged would save the most.'),
         field('Layer height', num('plan-layer', p.layer, 0.04, 1, 0.02, (v) => setPrinter({ layer: v })), 'mm'),
         field('Purged at each change', num('plan-purge', p.purge, 0, 2000, 10, (v) => setPrinter({ purge: v })), 'mm³', 'Bambu Studio flushes 100 to 800 mm³ at a change, more from dark to light'),
@@ -117,13 +117,13 @@ export class PrintTab {
         h('div', { class: 'actions' }, h('button', { type: 'button', id: 'plan-run', class: 'primary', onclick: () => void this.runPlan() }, 'Plan the colour changes')),
         this.out.plan),
       h('div', { class: 'step' },
-        h('h2', null, h('span', { class: 'n' }, '2'), 'By layer'),
+        h('h2', null, 'By layer'),
         h('p', { class: 'small muted' }, 'For a printer with one nozzle and no filament changer: each layer one colour, in bands up the model, changed by hand at a pause (or an M600 colour change).'),
         field('Thinnest band', num('bands-min', p.minBand, 0.2, 50, 0.2, (v) => setPrinter({ minBand: v })), 'mm'),
         h('div', { class: 'actions' }, h('button', { type: 'button', id: 'bands-run', onclick: () => void this.runBands() }, 'Plan by layer')),
         this.out.bands),
       h('div', { class: 'step' },
-        h('h2', null, h('span', { class: 'n' }, '3'), 'Checks'),
+        h('h2', null, 'Checks'),
         h('p', { class: 'small muted', id: 'checks-nozzle' }),
         h('div', { class: 'row' },
           h('button', { type: 'button', id: 'check-walls', title: 'Walls thinner than the nozzle (red) or than two lines (amber)', onclick: () => void this.checkWalls() }, 'Thin walls'),
@@ -134,9 +134,9 @@ export class PrintTab {
           h('button', { type: 'button', id: 'check-clear', onclick: () => this.clear() }, 'Clear the marks')),
         this.out.checks,
         h('p', { class: 'small muted' }, 'Hollowing makes the inside empty, with walls of a thickness and drain holes, so it uses less material; the outside and its paint stay as they are.'),
-        h('div', { class: 'row' }, h('button', { type: 'button', id: 'check-hollow', onclick: () => host.hollow() }, 'Hollow it (Shape → Watertight)…'))),
+        h('div', { class: 'row' }, h('button', { type: 'button', id: 'check-hollow', onclick: () => host.hollow() }, 'Hollow it (on Repair)…'))),
       h('div', { class: 'step' },
-        h('h2', null, h('span', { class: 'n' }, '4'), 'Plate'),
+        h('h2', null, 'Plate'),
         h('p', { class: 'small muted' }, 'Several models or cut pieces on one bed, saved as one 3MF: each its own object with its own paint, in one palette.'),
         h('div', { class: 'row' }, h('button', { type: 'button', id: 'plate-open', onclick: () => host.openPlate() }, 'Arrange a plate…'))));
     this.refresh();
@@ -145,7 +145,7 @@ export class PrintTab {
   /** The tab is shown again, or the printer changed. */
   refresh(): void {
     const el = this.element.querySelector('#checks-nozzle');
-    if (el) el.textContent = `For a ${printer().nozzle} mm nozzle (set on Open step).`;
+    if (el) el.textContent = `For a ${printer().nozzle} mm nozzle (set under Printer above).`;
   }
 
   /** The model changed shape, place or paint: marks drawn on it are out of date. */
@@ -313,7 +313,7 @@ export class PrintTab {
     this.overlay.show(painted.mesh, (f) => (angles[f] > 0 ? heat(angles[f], limit) : null));
     this.element.querySelector('#check-overhangs')?.setAttribute('aria-pressed', 'true');
     this.out.checks.replaceChildren(h('p', { class: 'small', id: 'overhang-result' }, area > 0
-      ? `${(area / 100).toFixed(1)} cm² leans out more than ${limit}° (red) and needs support; yellow is close. Least support on Open step turns it to need less.`
+      ? `${(area / 100).toFixed(1)} cm² leans out more than ${limit}° (red) and needs support; yellow is close. Least support on Model rotates it to need less.`
       : `Nothing leans out more than ${limit}°: it needs no support.`));
   }
 }

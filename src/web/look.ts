@@ -105,7 +105,8 @@ export class LookPanel {
     this.finishes = h('div', { class: 'look-finishes', id: 'look-finishes' });
     this.info = h('p', { class: 'small muted', id: 'look-thin-info' });
     panel.replaceChildren(
-      h('h3', null, 'How it will look'),
+      h('div', { class: 'look-head' }, h('h3', null, 'How it will look'),
+        h('button', { type: 'button', class: 'icon', id: 'look-close', title: 'Close', 'aria-label': 'Close how it will look', onclick: () => this.toggle(false) }, '×')),
       check('look-smooth', 'Smooth shading', () => s.smooth, (v) => (s.smooth = v), 'Shade across edges under about 50°, for organic models; edges sharper than that stay sharp'),
       h('span', { class: 'small muted' }, 'Each filament:'),
       this.finishes,

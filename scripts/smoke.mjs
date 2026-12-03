@@ -1,25 +1,28 @@
 // Opens the built app in Chromium and walks it through every way in: a
 // textured OBJ, glTF, Collada, FBX and PLY made here, each painted from its
 // texture (or vertex colours) and saved as a painted 3MF, which is read back.
-// Then a model of overlapping parts made watertight on the Finish tab, cut
-// into pieces with joints on the Cut tab and each piece saved, and the hand
-// tools on a cube (and the extra ones: symmetry, protected colours, tips,
-// line, shape, band, height and slope, pattern, parts, clean-up, replace and
-// sort), with text in a bundled font and an icon stamped on it, stamps kept
-// as stamps (wrapped, with a border, dragged, changed in the Stamps panel,
-// baked), Noto emoji in colour and in one colour, the Measure tool,
-// the views, and the Save choices (baked paint, every piece in one file); the
-// work saved as a project file and to the library, and opened again as it
-// was, after a reload too; then the print tools: filaments, a palette
-// suggested, the colour-change plan and checks, turning and mirroring, the
-// printer's bed, joints placed by hand, a plate, and hollowing. A rigged GLB
-// is posed on the Pose tab (an animation's frame, a bone turned, its paint
-// kept), and a body in a coat with a cape cleaned on the Clean tab. The
-// cube is painted from a photo of itself, and Generate a picture asks a
-// local generator the test answers (smoke-picture.mjs). The cube is painted
-// in colour mixes and saved for the P3C (smoke-mixing.mjs). Last, the Relief
-// tab: colours raised and sunk (an inlay saved by Split by colour), undone,
-// knurling, simplifying, the walls measured, and a lithophane. Run with
+// Then a model of overlapping parts made watertight on the Repair tab (the
+// original shown to compare by Original under the view, nothing painted on
+// it, and Edited back), cut into pieces with joints on the Cut tab and each
+// piece saved, and the hand tools on a cube (and the extra ones: symmetry,
+// protected colours, tips, line, shape, band, height and slope, pattern,
+// parts, clean-up, replace and sort), with text in a bundled font and an icon
+// stamped on it, stamps kept as stamps (wrapped, with a border, dragged,
+// changed in the Stamps panel, baked), Noto emoji in colour and in one
+// colour, the Measure tool, the views and the axes in the corner, and the
+// Save choices (baked paint, every piece in one file); the work saved as a
+// project file and to the library, and opened again as it was, after a
+// reload too; then the print tools: filaments, a palette suggested, the
+// colour-change plan and checks, turning and mirroring (and the same from the
+// tools over the view), the side panels shut and opened, the printer's bed,
+// joints placed by hand, a plate, and hollowing. A rigged GLB is posed on
+// the Pose tab (an animation's frame, a bone turned, its paint kept), and a
+// body in a coat with a cape repaired on the Repair tab. The cube is painted
+// from a photo of itself, and Generate a picture asks a local generator the
+// test answers (smoke-picture.mjs). The cube is painted in colour mixes and
+// saved for the P3C (smoke-mixing.mjs). Last, the Remesh tab: colours raised
+// and sunk (an inlay saved by Split by colour), undone, knurling,
+// simplifying, and the walls measured on Print Review. Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -32,17 +35,17 @@ import { smokeInfra } from './smoke-infra.mjs';
 import { smokePicture } from './smoke-picture.mjs';
 import { smokeMixing } from './smoke-mixing.mjs';
 
-// the steps in the header, then the part of the step (when the step has more than one)
-const STEP_OF = { model: 'open', pose: 'shape', clean: 'shape', finish: 'shape', textures: 'colour', paint: 'colour', relief: 'detail', print: 'print', cut: 'print' };
+// the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
+// tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
+const TAB_OF = { clean: 'repair', finish: 'repair', 'textures-advanced': 'textures' };
 async function goTab(page, t) {
-  await page.click(`#steps button[data-step="${STEP_OF[t]}"]`);
-  const sub = page.locator(`#subtabs button[data-tab="${t}"]`);
-  if (await sub.isVisible()) await sub.click();
+  await page.click(`#tabs button[data-tab="${TAB_OF[t] ?? t}"]`);
+  if (t === 'textures' || t === 'textures-advanced') await page.click(`#tex-subtabs button[data-sub="${t === 'textures' ? 'basic' : 'advanced'}"]`);
   await openFolds(page);
 }
-// the folds (More tools, Other formats…) opened, so the checks reach what is in them
-const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details.more')) d.open = true; });
-
+const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
+// the right panel's History (the compare, the model's steps, the paint history) or Export (the project, Save, filaments)
+const goRight = (page, t) => page.click(`#right-tabs button[data-rtab="${t}"]`);
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -102,7 +105,7 @@ const obj = ['mtllib cube.mtl', ...C.map((p) => `v ${p.map((v) => v * s).join(' 
   ...QUADS.map((q) => `f ${q.map((v, k) => `${v + 1}/${k + 1}`).join(' ')}`)].join('\n');
 writeFileSync(join(out, 'cube.obj'), obj);
 writeFileSync(join(out, 'cube.mtl'), 'newmtl Body\nKd 1 1 1\nmap_Kd quarters.png\n');
-// for the Finish tab: two textured cubes pushed into each other (each its own object) and an open sheet hanging off
+// for the Repair tab: two textured cubes pushed into each other (each its own object) and an open sheet hanging off
 // one (a cape), Y up as OBJ has it: 26 triangles, 4 open edges
 {
   const lines = ['mtllib cube.mtl', ...UV.map((t) => `vt ${t.join(' ')}`), 'usemtl Body'];
@@ -290,7 +293,7 @@ function glbOf(json, arrays) {
     { data: Float32Array.from([0, 0, 0]), type: 'VEC3', count: 1 },
   ]));
 }
-// for the Clean tab: a body inside a coat (each closed) with a cape hanging behind, in millimetres
+// for the Repair tab: a body inside a coat (each closed) with a cape hanging behind, in millimetres
 {
   const lines = [];
   let base = 0;
@@ -342,12 +345,18 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(url);
 
-// five steps in the header, the rarer settings folded away
+// the tabs down the left (Pose only for a rigged model), History and Export on the right, the rarer settings folded away
 {
-  const steps = await page.$$eval('#steps button', (bs) => bs.map((b) => b.textContent.replace(/\d/g, '').trim()).join(', '));
+  const tabs = await page.$$eval('#tabs button[data-tab]', (bs) => bs.filter((b) => !b.classList.contains('hidden')).map((b) => b.textContent.trim()).join(', '));
+  const right = await page.$$eval('#right-tabs button[data-rtab]', (bs) => bs.map((b) => b.textContent.trim()).join(', '));
   const folded = await page.evaluate(() => [...document.querySelectorAll('details.more')].filter((d) => !d.open).map((d) => d.id).join(', '));
-  check(steps === 'Open, Shape, Colour, Detail, Print' && /tools-more/.test(folded) && /save-more/.test(folded), `the steps: ${steps}; folded: ${folded}`);
+  check(tabs === 'Model, Repair, Texture, Paint, Remesh, Cut, Print Review' && right === 'History, Export' && /tools-more/.test(folded) && /save-more/.test(folded), `the tabs: ${tabs}; on the right: ${right}; folded: ${folded}`);
+  check(!(await page.$('#steps')) && !(await page.$('#chain')) && !(await page.$('#subtabs')), 'no steps in the header, chain over the view or second row of tabs');
+  const numbered = await page.$$eval('#panel h2', (hs) => hs.filter((h) => /^\s*\d/.test(h.textContent)).length);
+  const sections = await page.evaluate(() => [...document.querySelectorAll('#tab-model details.section > summary h2')].map((h) => h.textContent).join(', '));
+  check(numbered === 0 && sections === 'Open a model, Elements, Resize, Orientation', `the Model tab's sections fold, unnumbered: ${sections}`);
   check(await page.isVisible('#export-3mf') && await page.isHidden('#export-stl') && await page.isHidden('#export-mixing'), 'one main Save button, the other formats folded, mixing only for a mixing palette');
+  check(await page.isDisabled('#tool-resize') && await page.isDisabled('#tool-flip') && await page.isHidden('#show-which'), 'the tools over the view wait for a model, and so does Original | Edited');
 }
 
 // the file formats (docs/INTERCHANGE.md) under Formats in the header
@@ -402,15 +411,21 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(r.palette.split(';').length === 2, `PLY painted from its vertex colours in 2 colours: ${r.palette}`);
 }
 
-// the Finish tab: a model of parts made watertight with a base, its paint carried over, saved, and the original back
+// the Repair tab: a model of parts made watertight with a base, its paint carried over, saved, and the original back
 {
   const info = await open(['parts.obj', 'cube.mtl', 'quarters.png']);
   check(/26 triangles/.test(info), `the model of parts opens: ${info}`);
   await paintAndSave('parts-painted');
   const before = await page.evaluate(() => { const p = window.modelPainter.paint; return { n: p.count, codes: p.codes.size }; });
   await goTab(page, 'finish');
+  check(await page.isVisible('#show-which') && await page.isDisabled('#show-edited') && (await page.getAttribute('#show-original', 'aria-pressed')) === 'true',
+    'under the view, Original is shown and Edited waits for Make watertight');
+  await goRight(page, 'history');
+  check(await page.isDisabled('#finish-compare') && await page.isDisabled('#finish-back') && await page.isVisible('#ms-opened') && await page.isHidden('#ms-watertight'),
+    'History has nothing to compare yet: the model steps say it was opened');
+  await goRight(page, 'export');
   const check0 = await page.textContent('#finish-check');
-  check(/4 open edges/.test(check0), `the Finish tab says what is wrong with it: ${check0}`);
+  check(/4 open edges/.test(check0), `the Repair tab says what is wrong with it: ${check0}`);
   await page.click('#finish-base button[data-base="round"]');
   await page.fill('#finish-base-height', '2');
   await page.click('#finish-run');
@@ -421,8 +436,8 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const notes = await page.textContent('#finish-notes');
   check(/Separate pieces1/.test(stats) && /2 parts joined|3 parts joined/.test(notes) && /thickened/.test(notes) && /round base/.test(notes), `what finishing did: ${stats} / ${notes}`);
   const after = await page.evaluate(() => { const p = window.modelPainter.paint; const l = window.modelPainter.loaded; return { n: p.count, codes: p.codes.size, used: [...p.materialsUsed()].length, materials: l.model.materials.length, uvs: !!l.model.uvs }; });
-  check(after.n > before.n && after.codes > 0 && after.used >= 3 && after.materials === 2 && after.uvs, `the watertight model keeps its paint and UVs, with a base: ${JSON.stringify(after)}`);
-  // paint on the watertight model itself: making it again asks first, and Cancel keeps it
+  check(after.n > before.n && after.codes > 0 && after.used >= 3 && after.materials === 2 && after.uvs, `the edited model keeps its paint and UVs, with a base: ${JSON.stringify(after)}`);
+  // paint on the edited model itself: making it again asks first, and Cancel keeps it
   const own = await page.evaluate(() => { const p = window.modelPainter.paint; p.paintFaces([0], 1); return Array.from(p.faceMaterial).join(''); });
   await page.click('#finish-run');
   await page.waitForSelector('dialog#finish-again', { timeout: 10000 });
@@ -430,7 +445,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.click('#finish-again-no');
   const kept = await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''));
   check(/is replaced/.test(asked) && kept === own && /Watertight in/.test(await page.textContent('#status')), `making it watertight again asks before losing what was done on it, and Cancel keeps it: ${asked}`);
-  // the original, to compare: shown only while Compare is held; the watertight model stays the one painted and saved
+  // the original, to compare: shown only while Compare is held; the edited model stays the one painted and saved
   const seen = () => page.evaluate(() => {
     const mp = window.modelPainter, o = mp.other;
     return {
@@ -447,18 +462,46 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     await page.mouse.up();
     return { during, after: await seen() };
   };
+  await goRight(page, 'history');
   const held = await hold('#finish-compare');
   check(held.during.comparing && held.during.original && !held.during.watertight && held.during.note && held.during.shown === 'finished'
     && !held.after.comparing && !held.after.original && held.after.watertight && !held.after.note,
-    `Hold to compare shows the original, and letting go the watertight model: ${JSON.stringify(held)}`);
-  // the chain over the view: what was done, in order, the model worked on marked; the original's link compares too
-  const chain = await page.textContent('#chain');
-  check(/Opened→Watertight/.test(chain.replace(/\s/g, '')) && (await page.textContent('#chain .link.on')) === 'Watertight', `the chain shows what was done, the watertight model worked on: ${chain}`);
-  const linkHeld = await hold('#chain .link[data-go="original"]');
-  check(linkHeld.during.comparing && linkHeld.during.original && linkHeld.during.shown === 'finished' && !linkHeld.after.comparing, `holding the original's link compares too: ${JSON.stringify(linkHeld)}`);
-  // Pose and Clean say how to change the original
+    `Hold to compare shows the original, and letting go the edited model: ${JSON.stringify(held)}`);
+  // the model steps on History: what was done, in order, the model worked on marked
+  const msteps = await page.$$eval('#model-steps > li:not(.hidden) .ms-head b', (bs) => bs.map((b) => b.textContent).join(' → '));
+  const current = await page.$$eval('#model-steps > li.current .ms-head b', (bs) => bs.map((b) => b.textContent).join(', '));
+  check(/^Opened → Repairs → Made watertight$/.test(msteps) && current === 'Made watertight' && /the edited model/.test(await page.textContent('#ms-watertight-info')),
+    `the model steps show what was done, the edited model worked on: ${msteps}; current: ${current}`);
+  await goRight(page, 'export');
+  // Original | Edited under the view: Original stays (latched) to compare, nothing painted on it, and Edited goes back
+  check(!(await page.isDisabled('#show-edited')) && (await page.getAttribute('#show-edited', 'aria-pressed')) === 'true', 'once made watertight, Edited is shown and can be chosen');
+  await goTab(page, 'paint');
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await page.check('#fill-modes input[value="part"]');
+  await page.keyboard.press('3');
+  await page.click('#show-original');
+  await page.mouse.move(10, 10);
+  const latched = await seen();
+  check(latched.comparing && latched.original && !latched.watertight && latched.note && (await page.evaluate(() => window.modelPainter.latched)) && (await page.getAttribute('#show-original', 'aria-pressed')) === 'true',
+    `Original shows the original and stays when let go: ${JSON.stringify(latched)}`);
+  {
+    // (the tool is picked first: a button pressed in the panels goes back to the edited model too)
+    const both = () => page.evaluate(() => { const mp = window.modelPainter; return [Array.from(mp.paint.faceMaterial).join(''), Array.from(mp.other.paint.faceMaterial).join('')]; });
+    const was = await both();
+    const box = await page.locator('#stage > canvas').first().boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(200);
+    const now = await both();
+    check(now[1] === was[1] && now[0] === was[0] && !(await page.evaluate(() => window.modelPainter.comparing)) && /Back to the edited model/.test(await page.textContent('#status')),
+      `a stroke while the original shows lands on neither model, and goes back to the edited model: ${await page.textContent('#status')}`);
+    await page.click('#show-original');
+    await page.click('#show-edited');
+    const edited = await seen();
+    check(!edited.comparing && !edited.original && edited.watertight && !edited.note && (await page.getAttribute('#show-edited', 'aria-pressed')) === 'true', `Edited shows the edited model again: ${JSON.stringify(edited)}`);
+  }
+  // Pose and Repair say how to change the original
   await goTab(page, 'clean');
-  check(/Work from the original/.test(await page.textContent('#tab-clean')), 'Clean says to work from the original first');
+  check(/Start from original/.test(await page.textContent('#tab-clean')), 'Repair says to start from the original first');
   await goTab(page, 'finish');
   const size = await page.textContent('#size-info');
   check(/× 37\.0 mm/.test(size) || /mm/.test(size), `its size: ${size}`);
@@ -482,10 +525,10 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await download.saveAs(file);
   const xml = unzip(readFileSync(file)).get('3D/3dmodel.model').toString();
   const triangles = (xml.match(/<triangle /g) ?? []).length;
-  check(triangles === after.n && (xml.match(/paint_color="/g) ?? []).length > 0, `the saved 3MF is the watertight model with its paint: ${triangles} triangles`);
+  check(triangles === after.n && (xml.match(/paint_color="/g) ?? []).length > 0, `the saved 3MF is the edited model with its paint: ${triangles} triangles`);
   const back = await page.evaluate(() => { const p = window.modelPainter.other.paint; return { n: p.count, codes: p.codes.size }; });
   check(JSON.stringify(back) === JSON.stringify(before), `the original is kept as it was, with its own paint: ${JSON.stringify(back)}`);
-  check((await page.evaluate(() => window.modelPainter.paint.count)) === after.n, 'and the watertight model is the one worked on');
+  check((await page.evaluate(() => window.modelPainter.paint.count)) === after.n, 'and the edited model is the one worked on');
   // its paint can be changed like any model's
   await goTab(page, 'paint');
   await page.click('#paint-tools button[data-tool="bucket"]');
@@ -494,9 +537,9 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const view = await page.locator('#stage > canvas').first().boundingBox();
   await page.mouse.click(view.x + view.width / 2, view.y + view.height / 2);
   await page.waitForTimeout(200);
-  check(/is colour 4 now/.test(await page.textContent('#status')), `the watertight model paints: ${await page.textContent('#status')}`);
+  check(/is colour 4 now/.test(await page.textContent('#status')), `the edited model paints: ${await page.textContent('#status')}`);
   await goTab(page, 'finish');
-  check(await page.isHidden('#finish-stale'), 'painting the watertight model does not make it out of date');
+  check(await page.isHidden('#finish-stale'), 'painting the edited model does not make it out of date');
   await page.click('#finish-base button[data-base="none"]');
   check(await page.isVisible('#finish-stale'), `other settings say it was made with others: ${await page.textContent('#finish-stale')}`);
   await page.click('#finish-base button[data-base="round"]');
@@ -514,7 +557,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
   });
   await goTab(page, 'cut');
-  check(/watertight model/.test(await page.textContent('#cut-what')), `the Cut tab cuts the watertight model shown: ${await page.textContent('#cut-what')}`);
+  check(/edited model/.test(await page.textContent('#cut-what')), `the Cut tab cuts the edited model shown: ${await page.textContent('#cut-what')}`);
   await page.click('#cut-add button[data-axis="z"]');
   check((await page.locator('#cut-list li').count()) === 1 && /across Z · 0\.0 mm from the middle · Pegs, 0\.20 mm clearance/.test(await page.textContent('#cut-list')), `a cut across Z through the middle, with pegs: ${await page.textContent('#cut-list')}`);
   // its round handle tilts it, and Z puts it level again
@@ -593,7 +636,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.click('#export-what button[data-what="model"]');
 }
 
-// a project: the work saved as a .mpaint and opened again, with the watertight model, both paints, the cuts and the pieces
+// a project: the work saved as a .mpaint and opened again, with the edited model, both paints, the cuts and the pieces
 {
   const state = () => page.evaluate(() => {
     const m = window.modelPainter, p = m.paint;
@@ -629,10 +672,10 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.waitForFunction(() => /as it was saved|couldn't|:/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   check(/is open as it was saved, with its pieces/.test(await page.textContent('#status')), `the project opens: ${await page.textContent('#status')}`);
   const after = await state();
-  check(JSON.stringify(after) === JSON.stringify(before), `the watertight model, its paint, the palette, the cuts and the pieces come back as they were${JSON.stringify(after) === JSON.stringify(before) ? '' : `: ${JSON.stringify(before)} / ${JSON.stringify(after)}`}`);
+  check(JSON.stringify(after) === JSON.stringify(before), `the edited model, its paint, the palette, the cuts and the pieces come back as they were${JSON.stringify(after) === JSON.stringify(before) ? '' : `: ${JSON.stringify(before)} / ${JSON.stringify(after)}`}`);
   check((await page.isVisible('#cut-stale')) === cutStale && cutStale, `a cut moved since cutting still says so: ${await page.textContent('#cut-stale')}`);
   await goTab(page, 'finish');
-  check(await page.isHidden('#finish-stale'), 'the watertight model is not out of date after opening');
+  check(await page.isHidden('#finish-stale'), 'the edited model is not out of date after opening');
   const original = await page.evaluate(() => ({ n: window.modelPainter.other.paint.count, codes: window.modelPainter.other.paint.codes.size }));
   check(original.n === 26 && original.codes > 0, `and the original, with its own paint: ${JSON.stringify(original)}`);
 }
@@ -736,15 +779,16 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(JSON.stringify(held) !== JSON.stringify(moved) && (await page.evaluate(() => window.modelPainter.paint.faceMaterial.length)) === n0 + 12, `it moves with its bone (${held} → ${moved} mm) and is painted with the rest`);
 }
 
-// the Clean tab: a body inside a coat, with a cape: the hidden body and the open cape removed, the paint kept,
+// the Repair tab: a body inside a coat, with a cape: the hidden body and the open cape removed, the paint kept,
 // and a step taken away brings its faces back with their paint
 {
   const info = await open(['coat.obj']);
   check(/56 triangles/.test(info), `the body in a coat opens: ${info}`);
   await goTab(page, 'paint');
   await page.evaluate(() => { const p = window.modelPainter.paint; p.paintFaces(Array.from({ length: 12 }, (_, i) => i), 1); p.paintFaces(Array.from({ length: 12 }, (_, i) => 12 + i), 3); });
+  await goTab(page, 'model');
+  check((await page.locator('#clean-parts li').count()) === 3 && await page.isVisible('#clean-parts'), `the Model tab lists its 3 parts under Elements: ${await page.textContent('#clean-parts')}`);
   await goTab(page, 'clean');
-  check((await page.locator('#clean-parts li').count()) === 3, `the Clean tab lists its 3 parts: ${await page.textContent('#clean-parts')}`);
   const faces = () => page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
   const colours = () => page.evaluate(() => { const c = {}; for (const m of window.modelPainter.paint.faceMaterial) c[m] = (c[m] ?? 0) + 1; return c; });
   await page.click('#clean-hidden-parts');
@@ -760,9 +804,12 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.click('#clean-remove-sheets');
   await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 2, null, { timeout: 30000 });
   check((await faces()) === 12 && JSON.stringify(await colours()) === '{"3":12}', `the ticked sheet is removed: ${await faces()} faces, ${JSON.stringify(await colours())}`);
-  // the first step taken away: the body is back, painted as it was
+  // the first step taken away (under Model steps on History): the body is back, painted as it was
+  await goRight(page, 'history');
+  check(/removed 1 part, 12 faces/.test(await page.textContent('#ms-clean')) && /2 steps/.test(await page.textContent('#ms-clean-info')), `the repairs are listed under Model steps: ${await page.textContent('#ms-clean')}`);
   await page.locator('#clean-steps li button').first().click();
   await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 1, null, { timeout: 30000 });
+  await goRight(page, 'export');
   check((await faces()) === 24 && JSON.stringify(await colours()) === '{"1":12,"3":12}', `taking the first step away brings the body back with its paint: ${await faces()} faces, ${JSON.stringify(await colours())}`);
   const steps = await page.evaluate(() => JSON.stringify(window.modelPainter.sources.host.session().state.clean.steps.map((s) => [s.op, s.kind])));
   check(steps === '[["remove","sheets"]]', `the list keeps the other step: ${steps}`);
@@ -783,7 +830,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.waitForFunction(() => !document.getElementById('finish-result').classList.contains('hidden') || /couldn't|failed/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   check(await page.isVisible('#finish-result'), `the cleaned model is made watertight: ${await page.textContent('#status')}`);
   await goTab(page, 'clean');
-  check(/Work from the original/.test(await page.textContent('#clean-what')), `the Clean tab works on the original only: ${await page.textContent('#clean-what')}`);
+  check(/Start from original/.test(await page.textContent('#clean-what')), `Repair works on the original only: ${await page.textContent('#clean-what')}`);
 }
 
 // the hand tools on the cube
@@ -904,6 +951,19 @@ await page.screenshot({ path: join(out, 'paint.png') });
   await page.keyboard.press('Control+Numpad3');
   await page.waitForTimeout(100);
   check(near(await looking(), want.left), 'Ctrl + numpad 3 looks from the left');
+  // the X, Y and Z arrows in the corner turn as the camera looks: Z up from the front, towards the viewer from the top
+  const gizmo = () => page.evaluate(() => Object.fromEntries(['x', 'y', 'z'].map((a) => {
+    const g = document.querySelector(`#axes [data-axis="${a}"]`), l = g.querySelector('line');
+    return [a, [Number(l.getAttribute('x2')), Number(l.getAttribute('y2')), g.classList.contains('away')]];
+  })));
+  await page.click('#views button[data-view="front"]');
+  await page.waitForTimeout(200);
+  const front = await gizmo();
+  await page.click('#views button[data-view="top"]');
+  await page.waitForTimeout(200);
+  const top = await gizmo();
+  check(await page.isVisible('#axes') && front.z[1] < -20 && Math.abs(front.z[0]) < 2 && front.x[0] > 20 && Math.abs(top.z[0]) < 2 && Math.abs(top.z[1]) < 2 && top.y[1] < -20 && front.y[2],
+    `the axes in the corner turn with the view: front ${JSON.stringify(front)}, top ${JSON.stringify(top)}`);
   await page.click('#views button[data-view="iso"]');
 }
 
@@ -1362,7 +1422,7 @@ await page.dispatchEvent('#brush-num', 'change');
   await page.waitForFunction(() => /Mirrored left to right/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
   const s1 = await areas();
   check((await records()).length === 1 && s1.every((a, i) => near(a, s0[i] ?? 0, 0.03)) && /stamps/.test(await statusText()), `mirrored, the stamp stays a stamp: ${s0.join(', ')} → ${s1.join(', ')} (${await statusText()})`);
-  // made watertight, the watertight model has it as a stamp too
+  // made watertight, the edited model has it as a stamp too
   await goTab(page, 'finish');
   await page.click('#finish-base button[data-base="none"]');
   await page.click('#finish-run');
@@ -1462,7 +1522,7 @@ await smokeMixing({ page, check, open, out, unzip });
 // printing: My filaments, the palette matched to the catalogue and undone, the shopping list, a palette suggested;
 // the Print tab's colour-change plan, bands by layer, checks and heatmap; turning by any angle, mirroring, least support
 // and the printer's bed; joints placed by hand on a cut; a plate of the model and its pieces saved as one 3MF; Open in
-// slicer explained in a browser; and the model hollowed on the Finish tab
+// slicer explained in a browser; and the model hollowed on the Repair tab
 {
   const say = () => page.textContent('#status');
   const pal = () => page.evaluate(() => JSON.stringify(window.modelPainter.palette));
@@ -1563,6 +1623,50 @@ await smokeMixing({ page, check, open, out, unzip });
   check(/Mirrored left to right/.test(await say()) && areas1 === areas0, `mirrored with its paint: ${areas1}`);
   await page.click('#turn-auto');
   check(/support/.test(await page.textContent('#orient-info')), `least support: ${await page.textContent('#orient-info')}`);
+  // the tools over the view press the Model tab's buttons: Flip X from its popover turns it as Flip X on the tab does
+  const quarterOf = async (flip) => {
+    await page.click('#turn-reset');
+    await page.fill('#turn-angle', '45');
+    await page.click('#turn-any-z');
+    await flip();
+    return page.textContent('#size-info');
+  };
+  const byTab = await quarterOf(() => page.click('#turn-x'));
+  const byPop = await quarterOf(async () => { await page.click('#tool-flip'); await page.click('#pop-flip-x'); });
+  check(/^56\.6 × 40\.0 × 56\.6/.test(byTab) && byPop === byTab && await page.isVisible('#pop-flip'), `Flip X over the view does what Flip X on the Model tab does: ${byTab} / ${byPop}`);
+  // one popover open at a time; Escape shuts it and gives the focus back to its button
+  await page.click('#tool-rotate');
+  check(await page.isVisible('#pop-rotate') && await page.isHidden('#pop-flip') && (await page.getAttribute('#tool-rotate', 'aria-expanded')) === 'true'
+    && (await page.inputValue('#pop-turn-angle')) === (await page.inputValue('#turn-angle')), 'Rotate opens its popover (with the same angle as the Model tab) and shuts Flip');
+  await page.keyboard.press('Escape');
+  check(await page.isHidden('#pop-rotate') && (await page.evaluate(() => document.activeElement?.id)) === 'tool-rotate', 'Escape shuts it, the focus back on its button');
+  await page.click('#turn-reset');
+  // a height typed in Resize sizes the model as the Model tab's box does
+  await page.click('#tool-resize');
+  check(await page.isVisible('#pop-resize') && Number(await page.inputValue('#pop-size-height')) === 40, `Resize shows the height: ${await page.inputValue('#pop-size-height')}`);
+  await page.fill('#pop-size-height', '30');
+  await page.dispatchEvent('#pop-size-height', 'change');
+  const resized = await page.textContent('#size-info');
+  check(Number(await page.inputValue('#size-height')) === 30 && /^30\.0 × 30\.0 × 30\.0/.test(resized) && (await page.textContent('#pop-size-info')) === resized, `Resize over the view sets the Model tab's height: ${await page.inputValue('#size-height')} (${resized})`);
+  await page.fill('#pop-size-height', '40');
+  await page.dispatchEvent('#pop-size-height', 'change');
+  await page.mouse.click(5, 5);
+  check(await page.isHidden('#pop-resize') && Number(await page.inputValue('#size-height')) === 40, 'a click outside shuts it; back to 40 mm');
+  // the side panels shut to a rail and open again, as they were
+  {
+    const width = () => page.evaluate(() => window.modelPainter.stage.renderer.domElement.getBoundingClientRect().width);
+    const w0 = await width();
+    await page.click('#panel-collapse');
+    await page.click('#right-collapse');
+    await page.waitForTimeout(200);
+    const shut = { left: await page.isHidden('#panel-body') && await page.isHidden('#tabs'), right: await page.isHidden('#right-body') && await page.isHidden('#right-tabs'), w: await width() };
+    await page.click('#panel-collapse');
+    await page.click('#right-collapse');
+    await page.waitForTimeout(200);
+    const open = { left: await page.isVisible('#panel-body') && await page.isVisible('#tab-model'), right: await page.isVisible('#right-body') && await page.isVisible('#export-3mf'), w: await width() };
+    check(shut.left && shut.right && shut.w > w0 + 300 && open.left && open.right && Math.abs(open.w - w0) < 2 && (await page.getAttribute('#panel-collapse', 'aria-expanded')) === 'true',
+      `both panels shut to a rail, the view wider, and open again as they were: ${JSON.stringify({ w0, shut, open })}`);
+  }
   // the printer is on the Print step
   await goTab(page, 'print');
   check(await page.isVisible('#printer-step'), 'the printer leads the Print step');
@@ -1624,9 +1728,10 @@ await smokeMixing({ page, check, open, out, unzip });
   check(/can't start another program/.test(await page.textContent('#slicer-dialog')), 'Open in slicer explains itself in a browser');
   await page.keyboard.press('Escape');
 
-  // hollowed on the Finish tab: walls and a drain hole, its paint on the outside
+  // hollowed on the Repair tab (Make watertight): walls and a drain hole, its paint on the outside
   await page.click('#check-hollow');
-  check(await page.isChecked('#finish-hollow') && await page.isVisible('#finish-hollow-rows'), 'Hollow it goes to the Finish tab, hollowing on');
+  check(await page.isChecked('#finish-hollow') && await page.isVisible('#finish-hollow-rows'), 'Hollow it goes to Repair, hollowing on');
+  check((await page.getAttribute('#repair-tab-button', 'aria-selected')) === 'true' && await page.isVisible('#finish-hollow-wall'), 'on the Repair tab, its wall thickness showing');
   await page.fill('#finish-hollow-wall', '3');
   await page.dispatchEvent('#finish-hollow-wall', 'change');
   await page.click('#finish-base button[data-base="none"]');
@@ -1660,12 +1765,12 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.check('#autosave');
 }
 
-// ---------- the Relief tab: raised and sunk colours, texture, simplify, thickness, a lithophane ----------
+// ---------- the Remesh tab: raised and sunk colours, texture, simplify; the walls measured on Print Review ----------
 {
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
   await paintAndSave('relief-cube', 4);
   await goTab(page, 'relief');
-  check(await page.isVisible('#relief-need') && /Shape → Watertight/.test(await page.textContent('#relief-need-text')), `the Relief tab asks for the watertight model first: ${await page.textContent('#relief-need-text')}`);
+  check(await page.isVisible('#relief-need') && /Make watertight on Repair/.test(await page.textContent('#relief-need-text')), `the Remesh tab asks for the edited model first: ${await page.textContent('#relief-need-text')}`);
   // on the model as opened, with no Finish: Mesh only, Simplify and the walls measured; Textures, Paint, Save and Finish on the result; undone
   const relief = () => page.evaluate(() => {
     const mp = window.modelPainter, m = mp.loaded.model;
@@ -1675,12 +1780,12 @@ await smokeMixing({ page, check, open, out, unzip });
   });
   const waitPreview = (timeout = 120000) => page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout });
   check(await page.isDisabled('#relief-colours-run') && await page.isDisabled('#relief-texture-run') && !(await page.isDisabled('#relief-simplify-run')) && !(await page.isDisabled('#relief-thickness-run')),
-    'on the model as opened, Simplify and Show thickness work; raised colours and texture wait for the watertight model');
+    'on the model as opened, Simplify and Show thickness work; raised colours and texture wait for the edited model');
   const why = await page.textContent('#relief-displace-why');
   check(await page.isDisabled('#relief-displace-run') && /no normal or height maps/.test(why) && /Dark STL/.test(why), `Displace says beside its button why it is off: ${why}`);
   const opened = await relief();
   await page.check('#relief-d-mesh-only');
-  check(!(await page.isDisabled('#relief-displace-run')) && (await page.textContent('#relief-displace-run')) === 'Preview mesh', 'Mesh only needs no maps');
+  check(!(await page.isDisabled('#relief-displace-run')) && (await page.textContent('#relief-displace-run')) === 'Preview refined mesh', 'Refine mesh only needs no maps');
   await page.fill('#relief-d-vertices', '10');
   await page.click('#relief-displace-run');
   await waitPreview();
@@ -1696,10 +1801,14 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.click('#relief-apply');
   const simple = await relief();
   check(simple.shown === 'original' && simple.n <= 1000 && simple.n > 12 && simple.painted === simple.n && simple.uvs && Math.abs(simple.height - opened.height) < 0.05, `Simplify works on it too: ${JSON.stringify(simple)}`);
+  // the walls measured, on Print Review
+  check(await page.isHidden('#relief-thickness-run'), 'Show thickness is not on Remesh');
+  await goTab(page, 'print');
   await page.click('#relief-thickness-run');
   await page.waitForFunction(() => /thinnest/.test(document.getElementById('relief-thickness-info').textContent) || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
-  check(/thinnest is [\d.]+ mm/.test(await page.textContent('#relief-thickness-info')), `the walls of the model as opened measured: ${await page.textContent('#relief-thickness-info')}`);
+  check(/thinnest is [\d.]+ mm/.test(await page.textContent('#relief-thickness-info')), `the walls of the model as opened measured on Print Review: ${await page.textContent('#relief-thickness-info')}`);
   await page.click('#relief-thickness-run');
+  await goTab(page, 'relief');
   // the Textures tab paints the result, the Paint tab paints on it, and it saves
   const repainted = await paintAndSave('relief-simplified', 4);
   check(/Painted in 4 colours/.test(repainted.result) && repainted.painted > 0 && repainted.palette.split(';').length === 4, `the result paints from its texture and saves: ${repainted.result}`);
@@ -1717,27 +1826,31 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   check(/Watertight in/.test(await page.textContent('#status')), `and is made watertight: ${await page.textContent('#status')}`);
-  // Work from the original asks, then puts the watertight model away
+  // Start from original (on History) asks, then puts the edited model away
+  await goRight(page, 'history');
+  check((await page.textContent('#finish-back')) === 'Start from original', 'History has Start from original');
   await page.click('#finish-back');
   await page.waitForSelector('dialog#work-original', { timeout: 10000 });
   await page.click('#work-original-yes');
   await page.waitForFunction(() => /Working on the original again/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
-  check(await page.evaluate(() => window.modelPainter.shown === 'original' && !window.modelPainter.other), `Work from the original puts the watertight model away: ${await page.textContent('#status')}`);
-  // undone on the model as opened
+  check(await page.evaluate(() => window.modelPainter.shown === 'original' && !window.modelPainter.other), `Start from original puts the edited model away: ${await page.textContent('#status')}`);
+  // undone on the model as opened, under Model steps on History
   await goTab(page, 'relief');
-  check((await page.textContent('#relief-restart')) === 'Back to the model as opened' && (await page.locator('#relief-history li').count()) === 2, 'the steps on the model as opened are listed, with a way back to it');
+  check(await page.isVisible('#relief-history') && await page.isVisible('#ms-relief-original') && (await page.textContent('#relief-restart')) === 'Back to the model as opened' && (await page.locator('#relief-history li').count()) === 2,
+    'the steps on the model as opened are listed under Model steps, with a way back to it');
   await page.click('#relief-undo');
   check((await relief()).n === meshed.n, 'Undo puts the evened-out model back');
   await page.click('#relief-restart');
   const back = await relief();
   check(back.n === opened.n && back.shown === 'original' && (await page.locator('#relief-history li').count()) === 0, `Back to the model as opened: ${JSON.stringify(back)}`);
+  await goRight(page, 'export');
   await page.uncheck('#relief-d-mesh-only');
   await goTab(page, 'finish');
   await page.click('#finish-base button[data-base="none"]');
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   await goTab(page, 'relief');
-  check(await page.isHidden('#relief-need') && (await page.locator('#relief-colours .relief-colour').count()) >= 4, 'the watertight model shown: a height for each colour');
+  check(await page.isHidden('#relief-need') && (await page.locator('#relief-colours .relief-colour').count()) >= 4, 'the edited model shown: a height for each colour');
   const before = await page.evaluate(() => ({ n: window.modelPainter.loaded.model.mesh.triangles.length / 3, id: window.modelPainter.loaded.id }));
   // the red sunk 1 mm as an inlay, the green raised 1.5 mm
   const colours = await page.evaluate(() => window.modelPainter.palette.map((c) => c.join(',')));
@@ -1760,7 +1873,7 @@ await smokeMixing({ page, check, open, out, unzip });
     for (let i = 2; i < m.positions.length; i += 3) { lo = Math.min(lo, m.positions[i]); hi = Math.max(hi, m.positions[i]); }
     return { n: m.triangles.length / 3, id: mp.loaded.id, painted: mp.paint ? mp.paint.count : 0, height: hi - lo, history: document.getElementById('relief-history').textContent };
   });
-  check(after.n > before.n && after.id !== before.id && after.painted === after.n && Math.abs(after.height - 43) < 0.05 && /Raised and sunk colours/.test(after.history), `applied in place of the watertight model, painted, 1.5 mm higher at the top and the bottom: ${JSON.stringify(after)}`);
+  check(after.n > before.n && after.id !== before.id && after.painted === after.n && Math.abs(after.height - 43) < 0.05 && /Raised and sunk colours/.test(after.history), `applied in place of the edited model, painted, 1.5 mm higher at the top and the bottom: ${JSON.stringify(after)}`);
   // Split by colour has the inlay as a part of its own
   const [split] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#export-split')]);
   await split.saveAs(join(out, 'relief-split.3mf'));
@@ -1771,15 +1884,19 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.evaluate(async (b) => { await window.modelPainter.openProject(Uint8Array.from(b), 'relief.mpaint'); }, rbytes);
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   await goTab(page, 'relief');
-  const kept = await page.evaluate(() => ({ n: window.modelPainter.loaded.model.mesh.triangles.length / 3, history: document.getElementById('relief-history').textContent, chain: document.getElementById('chain').textContent, inlays: window.modelPainter.inlays() }));
+  const kept = await page.evaluate(() => ({
+    n: window.modelPainter.loaded.model.mesh.triangles.length / 3, history: document.getElementById('relief-history').textContent, inlays: window.modelPainter.inlays(),
+    steps: [...document.querySelectorAll('#model-steps > li:not(.hidden)')].map((li) => li.querySelector('.ms-head b').textContent + (li.classList.contains('current') ? '*' : '')).join(' → '),
+  }));
   const [split2] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#export-split')]);
   await split2.saveAs(join(out, 'relief-split-2.3mf'));
   const split2Xml = unzip(readFileSync(join(out, 'relief-split-2.3mf'))).get('3D/3dmodel.model').toString();
-  check(kept.n === after.n && /Raised and sunk colours/.test(kept.history) && /Relief \(1\)/.test(kept.chain) && kept.inlays === 1 && /Inlay 1/.test(split2Xml), `a project keeps the relief step and its inlay: ${JSON.stringify(kept)}`);
-  // undone: the watertight model as it was
+  check(kept.n === after.n && /Raised and sunk colours/.test(kept.history) && kept.steps === 'Opened → Repairs → Made watertight* → Remesh*' && kept.inlays === 1 && /Inlay 1/.test(split2Xml), `a project keeps the relief step and its inlay: ${JSON.stringify(kept)}`);
+  // undone (on History): the edited model as it was
   await goTab(page, 'relief');
+  await goRight(page, 'history');
   await page.click('#relief-undo');
-  check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n, 'Undo puts the watertight model back');
+  check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n, 'Undo puts the edited model back');
   // knurling all over, simplified
   await page.selectOption('#relief-pattern', 'knurl');
   await page.fill('#relief-scale', '4');
@@ -1789,7 +1906,7 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.click('#relief-texture-run');
   await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout: 180000 });
   const knurl = await page.textContent('#relief-preview-text');
-  check(/Texture relief: knurling, 4 mm, 0\.6 mm deep: [\d,]+ triangles/.test(knurl), `knurling previewed: ${knurl}`);
+  check(/Bump mesh: knurling, 4 mm, 0\.6 mm deep: [\d,]+ triangles/.test(knurl), `knurling previewed: ${knurl}`);
   await page.screenshot({ path: join(out, 'relief-knurl.png') });
   await page.click('#relief-apply');
   const knurled = await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
@@ -1800,14 +1917,17 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   check(/Simplified to [\d,]+ triangles/.test(await page.textContent('#relief-preview-text')), `simplified: ${await page.textContent('#relief-preview-text')}`);
   await page.click('#relief-discard');
+  await goTab(page, 'print');
   await page.click('#relief-thickness-run');
   await page.waitForFunction(() => /thinnest/.test(document.getElementById('relief-thickness-info').textContent) || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   const thick = await page.textContent('#relief-thickness-info');
   const least = Number(/thinnest is ([\d.]+) mm/.exec(thick)?.[1]);
   check(least > 30 && least < 45, `the walls measured: ${thick}`);
   await page.click('#relief-thickness-run');
+  await goTab(page, 'relief');
   await page.click('#relief-restart');
-  check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n && (await page.locator('#relief-history li').count()) === 0, 'Back to the watertight model undoes every step');
+  check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n && (await page.locator('#relief-history li').count()) === 0, 'Back to the edited model undoes every step');
+  await goRight(page, 'export');
   // Displace on a model as opened with a height map: no Finish needed
   const plate = await open(['plate-height.glb']);
   await goTab(page, 'relief');
@@ -1827,18 +1947,8 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   const reopened = await relief();
   check(reopened.n === displaced.n && Math.abs(reopened.height - displaced.height) < 1e-3 && reopened.uvs, `a project keeps the displaced model: ${JSON.stringify(reopened)}`);
-  // a lithophane of the quarters, opened as a model of its own (from the Open step)
-  await goTab(page, 'model');
-  check(await page.isHidden('#tab-relief #relief-litho-run') && await page.isVisible('#litho-more'), 'the lithophane is made from the Open step, not Relief');
-  await page.setInputFiles('#relief-litho-file', join(out, 'quarters.png'));
-  await page.fill('#relief-litho-width', '40');
-  await page.fill('#relief-litho-step', '0.5');
-  await page.check('#relief-litho-colour');
-  await page.click('#relief-litho-run');
-  await page.waitForFunction(() => /lithophane/.test(document.getElementById('model-info').textContent) || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
-  const litho = await page.textContent('#model-info');
-  check(/quarters lithophane, lithophane: [\d,]+ triangles, 2 materials, 1 of 1 texture found/.test(litho), `a lithophane opens as a model: ${litho}`);
-  check(/46\.0 × 46\.0 × 3\.0/.test(await page.textContent('#size-info')), `at its size: ${await page.textContent('#size-info')}`);
+  // no lithophane maker in the app any more (core/lithophane.ts and its worker job stay, with their unit test)
+  check(!(await page.$('#relief-litho-run')) && !(await page.$('#litho-more')), 'no lithophane maker on any tab');
 }
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);

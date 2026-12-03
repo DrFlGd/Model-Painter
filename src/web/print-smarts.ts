@@ -1,5 +1,5 @@
-// What helps the model print, put into the page: the Model tab's turning,
-// mirrors and printer (orient-tools.ts), the Print tab (print-tab.ts), the
+// What helps the model print, put into the page: the Model tab's rotating,
+// mirrors and printer (orient-tools.ts), the Print Review tab (print-tab.ts), the
 // Filaments buttons (filaments-view.ts, palette-view.ts), plates
 // (plate-view.ts) and Open in slicer (slicer.ts). main.ts hands it the model
 // and paint as closures and calls the hooks it returns.
@@ -52,6 +52,8 @@ export interface SmartsHost {
   model3mf(name: string): Promise<Uint8Array[]>;
   save(file: string, parts: Uint8Array[]): Promise<boolean>;
   setTab(name: string): void;
+  /** opens the fold a control is in */
+  openSection(el: Element | null): void;
   status(text: string): void;
   progress(text: string | null, fraction?: number): void;
 }
@@ -113,9 +115,8 @@ export function installPrintSmarts(host: SmartsHost) {
       });
     },
   });
-  $('turn-reset').closest('.row')!.after(orient.element);
-  // the printer leads the Print step (its bed and nozzle matter for the checks, cuts and plates)
-  $('tab-print').append(orient.printerElement);
+  // Rotate the model, Least support and Mirror, between Flip and As it came
+  $('orient-slot').replaceWith(orient.element);
 
   // ---------- plates and the slicer ----------
   const plate = () => openPlate({
@@ -192,17 +193,18 @@ export function installPrintSmarts(host: SmartsHost) {
     status: host.status,
     progress: host.progress,
     hollow: () => {
-      host.setTab('finish');
+      host.setTab('repair');
       const box = $<HTMLInputElement>('finish-hollow');
       if (!box.checked) { box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); }
-      $<HTMLDetailsElement>('finish-more').open = true;
+      host.openSection(box);
       $('finish-hollow-rows').scrollIntoView({ block: 'nearest' });
       host.status('Set the walls and drain holes, then Make watertight: the inside comes out hollow.');
     },
     openPlate: plate,
     copy: (text, what) => void copy(text, what),
   });
-  $('tab-print').append(print.element);
+  // the printer leads Print Review (its bed and nozzle matter for the checks, cuts and plates), the wall thickness and the look after
+  $('tab-print').prepend(orient.printerElement, print.element);
 
   // ---------- the Filaments panel ----------
   const filamentsHost = {
@@ -241,7 +243,7 @@ export function installPrintSmarts(host: SmartsHost) {
     moved(): void { orient.moved(); print.changed(); },
     /** a tab is shown */
     setTab(name: string): void {
-      orient.setActive(name === 'model' || name === 'print'); // the bed shows where the model is turned and where the printer is set
+      orient.setActive(name === 'model' || name === 'print'); // the bed shows where the model is rotated and where the printer is set
       if (name === 'print') print.refresh(); else print.clear();
     },
     openPlate: plate,
