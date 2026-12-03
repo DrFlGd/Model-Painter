@@ -214,6 +214,14 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
     ],
   },
   {
+    title: 'Variants in Scene',
+    keys: [
+      ['Enter', 'Open the variant in place of the work'],
+      ['F2', 'Rename it'],
+      ['Delete', 'Delete it (asks first)'],
+    ],
+  },
+  {
     title: 'A placed stamp',
     keys: [
       ['Shift+scroll', 'Size it, the pointer over it'],

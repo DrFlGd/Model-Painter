@@ -468,6 +468,18 @@ per project, in a `Model Workshop Library` folder beside the app (in the
 app's data folder when it can't write there); in a browser the library is
 kept in the browser, and clearing the site's data clears it.
 
+**Variants** (Scene, on the right) keep named states of the same work in
+one project, such as "Full detail", "Simplified to 200,000 triangles" and
+"Hollowed, cut in two": Keep as a variant (also under File) keeps the work as
+it is now; a click on one opens it in place of the work (asking first what
+to do with changes made since), and Undo starts again from there. Compare
+shows two of them, or one and the work now, either side of a divider in the
+view, turning together, with their triangles, size, parts, whether they are
+watertight, thin walls, the area needing support and the material in a table
+under the list, the better one ticked. They are saved in the project file;
+what they share with each other and with the work (the model as imported,
+its textures, a model a step left unchanged) is kept once.
+
 ### Recipes
 
 A recipe does again to another model what you did to one. Press **Record**

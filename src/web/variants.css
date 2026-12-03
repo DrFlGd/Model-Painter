@@ -1,0 +1,65 @@
+/* Variants in the Scene panel (variants-view.ts): Keep as a variant and Compare over the list, a row per variant kept
+   (its picture, name, numbers and when, the one open marked, Rename, Replace and Delete on the right), and while
+   comparing, the two sides chosen and their numbers in a table, the better one marked. */
+
+.variants-bar { display: flex; align-items: center; gap: 6px; margin: 0 14px 8px; }
+.variants-bar #variant-keep { flex: 1; min-width: 0; min-height: 32px; justify-content: flex-start; padding: 0 10px; gap: 7px; }
+.variants-bar #variant-keep .ic { flex: none; }
+.variants-bar #variant-compare { flex: none; width: 34px; min-width: 34px; min-height: 32px; padding: 0; }
+.variants-bar #variant-compare[aria-pressed='true'] { background: var(--select-soft); color: var(--select-ink, var(--text)); box-shadow: inset 0 0 0 1px var(--select); border-color: transparent; }
+
+.variants { list-style: none; margin: 0; padding: 0 8px; display: flex; flex-direction: column; gap: 1px; }
+.variants:empty { display: none; }
+.variants li { position: relative; display: flex; align-items: center; gap: 2px; border-radius: 8px; }
+.variants li:hover { background: var(--panel-2); }
+.variants li.current { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.variants .variant-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 52px; margin: 0; padding: 6px 4px 6px 8px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--text); text-align: left; font: inherit; box-shadow: none;
+}
+.variants .variant-open:hover:not(:disabled) { background: transparent; }
+.variants .variant-open:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.variants .variant-thumb { flex: none; width: 40px; height: 40px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line); object-fit: contain; }
+.variants li.current .variant-thumb { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.variants .variant-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.3; }
+.variants .variant-name { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.variants .variant-meta { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.variants .variant-tag { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; }
+.variants .variant-tag.changed { background: var(--warn-soft); color: color-mix(in srgb, var(--warn) 70%, var(--text)); }
+.variants .variant-acts { flex: none; display: flex; gap: 0; padding-right: 2px; }
+/* with a mouse, the row's buttons float over its right end while it is pointed at or has the focus, so the words have the row's width */
+@media (hover: hover) {
+  .variants .variant-acts { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); }
+  .variants li:not(:hover):not(:focus-within) .variant-acts { visibility: hidden; }
+}
+.variants .variant-acts button.icon { width: 28px; min-width: 28px; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); box-shadow: none; }
+.variants .variant-acts button.icon:hover { background: var(--hover); color: var(--text); }
+.variants .variant-acts button.icon.danger:hover { color: var(--err); }
+#scene-variants > p { margin: 8px 14px 0; }
+#scene-variants > #variants-info:empty { display: none; }
+
+/* compare: the two sides, the table, End */
+.variant-compare { margin: 10px 14px 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.variant-compare.hidden { display: none; }
+.variant-picks { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+#variant-compare-panel .variant-picks .field { display: flex; align-items: center; gap: 8px; margin: 0; min-width: 0; }
+#variant-compare-panel .variant-picks .field > span { flex: none; width: 40px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+#variant-compare-panel .variant-picks .field > select { flex: 1; width: auto; min-width: 0; max-width: none; min-height: 32px; }
+.variant-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; font-variant-numeric: tabular-nums; }
+.variant-table th, .variant-table td { padding: 5px 4px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; line-height: 1.3; overflow-wrap: anywhere; }
+.variant-table thead th { border-top: 0; padding-top: 0; font-size: 11px; font-weight: 600; color: var(--text); vertical-align: bottom; display: table-cell; }
+.variant-table thead th span.variant-side { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.variant-table thead th:first-child { width: 31%; }
+.variant-table tbody th { font-weight: 500; color: var(--muted); }
+.variant-table td.differs { font-weight: 600; color: var(--text); }
+.variant-table td.better { color: color-mix(in srgb, var(--ok) 75%, var(--text)); }
+.variant-table td.better .ic { display: inline-block; vertical-align: -2px; margin-right: 3px; color: var(--ok); }
+.variant-compare #variant-compare-note { margin: 8px 0 8px; }
+.variant-compare #variant-compare-end { width: 100%; min-height: 32px; gap: 6px; justify-content: center; }
+.variant-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* the name box */
+#variant-name-dialog .variant-name-field { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
+#variant-name-dialog .variant-name-field > span { font-size: 12px; color: var(--muted); }
+#variant-name-dialog input { width: 100%; min-height: 34px; }
+#variant-unsaved .variant-unsaved-foot { flex-wrap: wrap; }

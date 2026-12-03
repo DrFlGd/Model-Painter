@@ -222,6 +222,10 @@ const ICONS = {
 
   weld: P('M4 6.5l6 5.5-6 5.5M20 6.5L14 12l6 5.5') + C(12, 12, 2, SOLID),
 
+  // variants: named states of the work, kept with the project (Scene, 0.17.4)
+  variants: R(3, 11, 10, 10, 2) + P('M6.5 11V9.5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H13') + P('M10 7.5V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1.5'),
+  variantAdd: R(3, 9, 12, 12, 2) + P('M7 9V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4') + P('M9 12v6M6 15h6'),
+
   // the view's inspecting tools
   angle: P('M20 19H4l11-14') + P('M11 19a7 7 0 0 0-2.7-5.5'),
 

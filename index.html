@@ -25,6 +25,9 @@
             <button type="button" role="menuitem" data-press="project-save-as" data-key="Ctrl+Shift+S">Save as…</button>
             <button type="button" role="menuitem" data-press="project-file">Save file…</button>
             <div class="menu-sep" role="separator"></div>
+            <button type="button" role="menuitem" data-press="variant-keep">Keep as a variant…</button>
+            <button type="button" role="menuitemcheckbox" data-press="variant-compare" data-check="pressed" aria-checked="false">Compare variants</button>
+            <div class="menu-sep" role="separator"></div>
             <button type="button" role="menuitem" data-press="recipes">Recipes…</button>
             <button type="button" role="menuitem" data-press="top-export">Export…</button>
           </div>
@@ -957,6 +960,25 @@
             <dl id="scene-numbers" class="scene-numbers"></dl>
             <div id="scene-badges" class="scene-badges" aria-label="Checks"></div>
             <p id="scene-model-none" class="small muted">Open a model first.</p>
+          </details>
+          <details class="scene-fold" id="scene-variants" data-fold="scene-variants" open>
+            <summary><h2 data-icon="variants">Variants</h2><span class="fold-count" id="variants-count"></span></summary>
+            <div class="variants-bar">
+              <button type="button" id="variant-keep" data-icon="variantAdd" data-icon-size="18" title="Keep the work as it is now under a name, to open again or compare with" disabled>Keep as a variant</button>
+              <button type="button" id="variant-compare" class="icon" data-icon="compare" data-icon-size="18" aria-label="Compare variants" aria-pressed="false" title="Compare two variants side by side, with their numbers" disabled></button>
+            </div>
+            <ul id="variants" class="variants" aria-label="Variants kept"></ul>
+            <p id="variants-none" class="small muted">Open a model first.</p>
+            <div id="variant-compare-panel" class="variant-compare hidden" role="group" aria-label="Compare variants">
+              <div class="variant-picks">
+                <label class="field"><span>Left</span><select id="variant-left"></select></label>
+                <label class="field"><span>Right</span><select id="variant-right"></select></label>
+              </div>
+              <table id="variant-table" class="variant-table"></table>
+              <p id="variant-compare-note" class="small muted"></p>
+              <button type="button" id="variant-compare-end" data-icon="close" data-icon-size="16">End compare</button>
+            </div>
+            <p id="variants-info" class="small muted"></p>
           </details>
           <details class="scene-fold" id="scene-history" data-fold="scene-history" open>
             <summary><h2 data-icon="history">History</h2></summary>

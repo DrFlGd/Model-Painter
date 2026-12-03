@@ -46,6 +46,9 @@ import { parseSvg } from '../vendor/svg.ts';
 import { bounds as contourBounds, type Contour } from '../vendor/contour.ts';
 import { downscale, type Raster } from '../vendor/trace.ts';
 import { isProjectName, readProject, writeProject, PROJECT_EXTENSION, PROJECT_VERSION, type Project, type ProjectModel } from '../core/project.ts';
+import { projectFiles, projectFromFiles } from '../core/project.ts';
+import { VariantsPanel } from './variants-view.ts';
+import { stepLabel } from '../core/clean/steps.ts';
 import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
 import { Library } from './library-view.ts';
 import { StampTool, type StampDraft } from './stamp-tool.ts';
@@ -290,6 +293,8 @@ let placed = 0;
 let measureIndex: { mesh: IndexedMesh; index: TriangleIndex; placed: number } | null = null;
 let measureAdjacency: { mesh: IndexedMesh; adjacency: Int32Array } | null = null;
 let scenePanel: ScenePanel | null = null;
+/** Variants in the Scene tab: named states of the work kept with the project (variants-view.ts), once the page is set up */
+let variants: VariantsPanel | null = null;
 /** the model (id and version) the last Thin walls check on Print Review was run on */
 let wallsAt = '';
 
@@ -439,6 +444,7 @@ async function openModel(model: ImportedModel, fileName: string) {
   // the old model goes, and the one made watertight from it
   closeModel();
   project = { id: null, name: '', description: '', tags: [], named: false, keepLast: false };
+  variants?.load(null);
   const use: Use[] = model.materials.map(() => 'none');
   const pictures = await readPictures(model, 0.1, 0.6);
   const l: Loaded = { id: ++models, version: 0, model, original: model.mesh.positions.slice(), turn: IDENTITY.slice(), scale: 1, pictures, use, textured: null as unknown as TexturedView };
@@ -2466,11 +2472,12 @@ function renderHint() {
     : measurer?.active ? `${MEASURE_HINTS[measurer.mode]} · Esc or M: put Measure down · ${turnRight}`
     : layFlat?.active ? `Click a face: turn the model so it lies on the bed · Esc: put Lay flat down · ${turnRight}`
     : tab === 'cut' ? 'Drag a plane: slide it · Drag its round handle: tilt it · Left drag elsewhere: turn the view · Right drag: move it · Scroll: zoom'
-    : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`
+    : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.hint() ?? ''}`
     : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
     : tab === 'model' && selectTool.selecting() ? 'Click: select · Shift: add · Alt: take away · Left drag: turn the view · Right drag: move it · Scroll: zoom'
     : document.activeElement?.id === 'clean-parts' ? 'Up and Down: move · Space: select · Shift: a range · F2: rename · Delete: leave out or put back · Esc: clear'
-    : `${cut}${turnLeft} · F: fit${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`;
+    : document.activeElement?.closest?.('#variants') ? 'Enter: open the variant · F2: rename it · Delete: delete it · Tab: its buttons'
+    : `${cut}${turnLeft} · F: fit${sideBySide?.hint() ?? ''}`;
   $('view-hint').replaceChildren(...(marker ? [marker] : []), text);
 }
 for (const t of ['focusin', 'focusout']) $('clean-parts').addEventListener(t, () => setTimeout(renderHint, 0));
@@ -3629,11 +3636,11 @@ function projectNow(thumbnail: Uint8Array | null): Project {
 async function projectThumbnail(): Promise<Uint8Array | null> {
   return unCompared(projectPicture);
 }
-async function projectPicture(): Promise<Uint8Array | null> {
+async function projectPicture(size = 384): Promise<Uint8Array | null> {
   const flip = !!paint && !!loaded && look !== 'painted';
   if (flip) { paint!.object.visible = true; loaded!.textured.object.visible = false; }
   // the picture is drawn before the first wait in it, so the view is as it was before it is shown again
-  const pending = stage.thumbnail(384);
+  const pending = stage.thumbnail(size);
   if (flip) { paint!.object.visible = false; loaded!.textured.object.visible = true; stage.render(); }
   try { return await pending; } catch { return null; }
 }
@@ -3649,7 +3656,8 @@ function summary() {
 
 /** The project's file, as bytes. */
 async function projectBytes(thumbnail: Uint8Array | null): Promise<Uint8Array> {
-  return join(await writeProject(projectNow(thumbnail)));
+  // with the variants kept (variants-view.ts)
+  return join(await writeProject({ ...projectNow(thumbnail), variants: variants?.forProject() }));
 }
 
 /** Saves the work to the library: over the project open, or (Save as, or never named) as one named in the dialog. */
@@ -3801,6 +3809,7 @@ async function openProjectBytes(bytes: Uint8Array, name: string, from?: { meta: 
   project = from
     ? { id: from.meta.id, name: from.meta.name, description: from.meta.description, tags: from.meta.tags, named: from.meta.named, keepLast: !!from.version }
     : { id: null, name: p.name, description: '', tags: [], named: false, keepLast: false };
+  variants?.load(p.variants ?? null);
   savedEdits = edits;
   lastSave = performance.now();
   renderProject();
@@ -3910,7 +3919,7 @@ $('project-file').onclick = () => void saveProjectFile();
 for (const id of ['library-open', 'library']) $(id).onclick = () => void library.show();
 $('formats').onclick = () => showFormats();
 // every setting changed is a change to the work (the Cut tab says when its cuts change)
-$('app').addEventListener('change', (e) => { if (e.target !== $('autosave')) edited(); });
+$('app').addEventListener('change', (e) => { if (e.target !== $('autosave') && !(e.target as Element).closest?.('#scene-variants')) edited(); });
 window.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -4203,6 +4212,61 @@ cleanTab.renderLists();
 scenePanel.render();
 // another printer: whether it fits its bed
 onPrinter(() => scenePanel?.render());
+// Variants in the Scene tab: the work kept under names, opened again and compared side by side (variants-view.ts)
+variants = new VariantsPanel({
+  stage,
+  sideBySide: () => sideBySide,
+  facts: sceneFacts,
+  mesh: () => loaded?.model.mesh ?? null,
+  pieces: () => cut.pieces?.length ?? 0,
+  key: () => (loaded ? `${loaded.id}:${loaded.version}:${placed}:${wallsAt}:${shown}:${cut.pieces?.length ?? 0}` : ''),
+  busy: () => (jobs.busy ? 'a job is running' : stroke ? 'a stroke is being painted' : ''),
+  files: async () => projectFiles(projectNow(await unCompared(() => projectPicture(128)))),
+  open: async (files, name) => {
+    if (jobs.busy) jobs.cancel();
+    let p: Project;
+    try { p = projectFromFiles(files); } catch (e) { status(`${name} couldn't be opened: ${errorText(e)}`); return false; }
+    // the view stays where it is, to see what changed
+    const eye = stage.camera.position.clone(), target = stage.controls.target.clone();
+    progress(`Opening ${name}…`, 0.05);
+    await frame();
+    try { await openProject(p); } catch (e) { progress(null); status(`${name} couldn't be opened: ${errorText(e)}`); return false; }
+    stage.camera.position.copy(eye);
+    stage.controls.target.copy(target);
+    stage.controls.update();
+    renderProject();
+    return true;
+  },
+  build: async (files) => {
+    const p = projectFromFiles(files);
+    // the model it shows: the edited one when there is one, as opening it shows
+    const s = await slotOf(p.finished ?? p.original, 0.2, 0.6);
+    s.picker?.dispose();
+    if (s.paint) s.paint.onChange = null;
+    const object = s.paint && s.look === 'painted' ? s.paint.object : s.loaded.textured.object;
+    return { object, mesh: s.loaded.model.mesh, dispose: () => { s.loaded.textured.dispose(); s.paint?.dispose(); } };
+  },
+  edits: () => edits,
+  // the project changed, not the model: saved with it, and no work on the edited model
+  edited: () => { edits++; lastEdit = performance.now(); },
+  lastStep: () => {
+    if (cut.pieces?.length) return `Cut into ${cut.pieces.length} pieces`;
+    const r = reliefSteps.at(-1);
+    if (r) return r.what;
+    if (shown === 'finished') return 'Made watertight';
+    const op = loaded?.source?.state.clean.steps.at(-1);
+    return op ? stepLabel(op) : '';
+  },
+  aids: () => ({ wireframe: !!aids?.wireframe, overhangs: !!aids?.overhangs }),
+  status,
+  progress: (t, f) => progress(t, f),
+});
+{
+  const framed = stage.onFrame;
+  stage.onFrame = () => { framed?.(); variants?.refresh(); };
+  for (const t of ['focusin', 'focusout']) $('variants').addEventListener(t, () => setTimeout(renderHint, 0));
+  (window as unknown as { modelVariants: VariantsPanel }).modelVariants = variants;
+}
 // the top bar's menus, the tool rail, the status bar (workbench.ts)
 rail = setupWorkbench();
 // a tool under More tools taken up or put down: the status bar says what it does

@@ -25,7 +25,7 @@ export interface AidsHost {
 }
 
 /** Lines along every triangle's edges, drawn a hair in front of the surface so they win over it. */
-const WIRE_MATERIAL = () => new THREE.ShaderMaterial({
+export const WIRE_MATERIAL = () => new THREE.ShaderMaterial({
   uniforms: { colour: { value: new THREE.Color(0x14171c) }, opacity: { value: 0.55 } },
   // pulled towards the camera by a fraction of its distance: the same place on the screen, nearer in depth
   vertexShader: 'void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); mv.xyz *= 0.998; gl_Position = projectionMatrix * mv; }',
