@@ -429,7 +429,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const asked = await page.textContent('dialog#finish-again');
   await page.click('#finish-again-no');
   const kept = await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''));
-  check(/is lost/.test(asked) && kept === own && /Watertight in/.test(await page.textContent('#status')), `making it watertight again asks before losing what was done on it, and Cancel keeps it: ${asked}`);
+  check(/is replaced/.test(asked) && kept === own && /Watertight in/.test(await page.textContent('#status')), `making it watertight again asks before losing what was done on it, and Cancel keeps it: ${asked}`);
   // the original, to compare: shown only while Compare is held; the watertight model stays the one painted and saved
   const seen = () => page.evaluate(() => {
     const mp = window.modelPainter, o = mp.other;
@@ -662,7 +662,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const what = await page.textContent('#pose-what');
   check(/2 bones, 1 animation/.test(what), `the Pose tab reads its skeleton and animation: ${what}`);
   check(await page.isVisible('#pose-bones'), 'and lists its bones');
-  const before = await page.evaluate(() => window.modelPainter.loaded.version);
+  const before = await page.evaluate(() => `${window.modelPainter.loaded.id}:${window.modelPainter.loaded.version}`);
   // the animation's last frame: the spine bent a quarter turn
   await page.selectOption('#pose-animation', 'Bend');
   await page.waitForFunction(() => !document.getElementById('pose-frame-row').classList.contains('hidden'));
@@ -672,7 +672,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(bent[2] < 70 && bent[0] > 50, `frame 30 of Bend bends it over: ${bent} mm`);
   const paint1 = await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''));
   check(paint1 === paint0, 'its paint stays on the same faces');
-  check((await page.evaluate(() => window.modelPainter.loaded.version)) > before, 'and what was made from it before is out of date');
+  check((await page.evaluate(() => `${window.modelPainter.loaded.id}:${window.modelPainter.loaded.version}`)) !== before, 'and what was made from it before is out of date');
   // a bone turned on top, picked from the tree, with the rings on it
   await page.click('#pose-bones li[data-bone="1"]');
   check(await page.evaluate(() => window.modelPainter.poseTab.gizmo.object === window.modelPainter.poseTab.handle), 'the rings sit on the bone picked');
@@ -1369,6 +1369,20 @@ await page.dispatchEvent('#brush-num', 'change');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   const s2 = await areas();
   check((await page.evaluate(() => window.modelPainter.shown)) === 'finished' && (await records()).length === 1 && near(s2[1], s1[1], 0.1), `made watertight, the stamp stays a stamp: ${s1.join(', ')} → ${s2.join(', ')} (${await statusText()})`);
+  // one Undo: back through Make watertight, the mirror and the Clean step, then the stamp itself; Redo all the way back
+  const where = () => page.evaluate(() => {
+    const mp = window.modelPainter;
+    return { shown: mp.shown, watertight: !!mp.other || mp.shown === 'finished', steps: mp.sources.host.session()?.state.clean.steps.length ?? -1, stamps: mp.stamps.stack?.records.length ?? 0 };
+  });
+  const trail = [JSON.stringify(await where())];
+  for (let i = 0; i < 4; i++) { await page.click('#undo'); await page.waitForTimeout(150); trail.push(JSON.stringify(await where())); }
+  const undone = await where(), u3 = JSON.parse(trail[3]);
+  const sx = await areas();
+  check(u3.shown === 'original' && !u3.watertight && u3.steps === 0 && u3.stamps === 1 && undone.stamps === 0 && sx[1] < s0[1],
+    `Undo goes back through Make watertight, the mirror and the Clean step, then takes the stamp off: ${trail.join(' → ')}`);
+  for (let i = 0; i < 4; i++) { await page.click('#redo'); await page.waitForTimeout(150); }
+  const redone = await where(), s3 = await areas();
+  check(redone.shown === 'finished' && redone.stamps === 1 && JSON.stringify(s3) === JSON.stringify(s2), `and Redo comes all the way back: ${JSON.stringify(redone)} ${await statusText()}`);
   await goTab(page, 'paint');
 }
 

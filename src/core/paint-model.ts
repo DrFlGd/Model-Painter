@@ -464,6 +464,8 @@ export class PaintModel {
   }
 
   get canUndo(): boolean { return this.head !== this.root; }
+  /** Where the paint is in its history: the same object again after undo and redo come back to it. */
+  get position(): object { return this.head; }
 
   /** Keeps the extra state as it is now in the step under way (once per step), before a change to it. */
   rememberExtra(): void {
