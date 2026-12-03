@@ -39,8 +39,8 @@ export interface PrintHost {
 const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 const time = (s: number) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 
-/** Faces drawn over the model in colours of their own (a check's marks, a heatmap), a hair in front of it. */
-class Overlay {
+/** Faces drawn over the model in colours of their own (a check's marks, a heatmap), a hair in front of it. The view's Overhangs aid (display-aids.ts) draws with it too. */
+export class Overlay {
   private object: THREE.Mesh | null = null;
   constructor(private stage: Stage) {}
   show(mesh: IndexedMesh, colourOf: (f: number) => [number, number, number] | null): number {
@@ -79,7 +79,7 @@ class Overlay {
 const RED: [number, number, number] = [0.86, 0.15, 0.15], AMBER: [number, number, number] = [0.95, 0.62, 0.1], MAGENTA: [number, number, number] = [0.85, 0.1, 0.75];
 
 /** The heatmap's colour for a face facing down (the others keep their own look): green up to the limit's two thirds, through yellow, red past it. */
-function heat(angle: number, limit: number): [number, number, number] {
+export function heat(angle: number, limit: number): [number, number, number] {
   const t = Math.min(1, angle / limit);
   if (angle > limit) return [0.85, 0.12, 0.12];
   if (t < 0.66) return [0.25 + 0.5 * (t / 0.66), 0.7, 0.3];
@@ -93,6 +93,10 @@ export class PrintTab {
   private bands: Band[] = [];
   private out: { plan: HTMLElement; bands: HTMLElement; checks: HTMLElement };
   private heatOn = false;
+  /** the last Thin walls check: triangles under the nozzle, under two lines, for which nozzle and mesh (the Scene panel's badge) */
+  walls: { red: number; amber: number; nozzle: number; mesh: IndexedMesh } | null = null;
+  /** after a check is run */
+  onChecked: (() => void) | null = null;
 
   constructor(private host: PrintHost) {
     this.overlay = new Overlay(host.stage);
@@ -107,8 +111,8 @@ export class PrintTab {
     this.out = { plan: h('div', { id: 'plan-result' }), bands: h('div', { id: 'bands-result' }), checks: h('div', { id: 'checks-result' }) };
     const overhang = num('check-overhang', p.overhang, 10, 89, 1, (v) => { setPrinter({ overhang: v }); if (this.heatOn) this.showOverhangs(); });
     this.element = h('div', null,
-      h('div', { class: 'step' },
-        h('h2', null, 'Colour changes'),
+      h('div', { class: 'step', 'data-fold': 'print-colours' },
+        h('h2', { 'data-icon': 'colourChange' }, 'Colour changes'),
         h('p', { class: 'small muted' }, 'The paint sliced into layers as a slicer prints it: how many filament changes that takes, the filament purged and the time, and which colours merged would save the most.'),
         field('Layer height', num('plan-layer', p.layer, 0.04, 1, 0.02, (v) => setPrinter({ layer: v })), 'mm'),
         field('Purged at each change', num('plan-purge', p.purge, 0, 2000, 10, (v) => setPrinter({ purge: v })), 'mm³', 'Bambu Studio flushes 100 to 800 mm³ at a change, more from dark to light'),
@@ -116,14 +120,14 @@ export class PrintTab {
         h('label', { class: 'check', title: 'Slicers print the inside (infill and inner walls) in the object\'s own filament, colour 1' }, inside, h('span', null, 'The inside prints in colour 1')),
         h('div', { class: 'actions' }, h('button', { type: 'button', id: 'plan-run', class: 'primary', onclick: () => void this.runPlan() }, 'Plan the colour changes')),
         this.out.plan),
-      h('div', { class: 'step' },
-        h('h2', null, 'By layer'),
+      h('div', { class: 'step', 'data-fold': 'print-layers' },
+        h('h2', { 'data-icon': 'layers' }, 'By layer'),
         h('p', { class: 'small muted' }, 'For a printer with one nozzle and no filament changer: each layer one colour, in bands up the model, changed by hand at a pause (or an M600 colour change).'),
         field('Thinnest band', num('bands-min', p.minBand, 0.2, 50, 0.2, (v) => setPrinter({ minBand: v })), 'mm'),
         h('div', { class: 'actions' }, h('button', { type: 'button', id: 'bands-run', onclick: () => void this.runBands() }, 'Plan by layer')),
         this.out.bands),
-      h('div', { class: 'step' },
-        h('h2', null, 'Checks'),
+      h('div', { class: 'step', 'data-fold': 'print-checks' },
+        h('h2', { 'data-icon': 'ok' }, 'Checks'),
         h('p', { class: 'small muted', id: 'checks-nozzle' }),
         h('div', { class: 'row' },
           h('button', { type: 'button', id: 'check-walls', title: 'Walls thinner than the nozzle (red) or than two lines (amber)', onclick: () => void this.checkWalls() }, 'Thin walls'),
@@ -135,8 +139,8 @@ export class PrintTab {
         this.out.checks,
         h('p', { class: 'small muted' }, 'Hollowing makes the inside empty, with walls of a thickness and drain holes, so it uses less material; the outside and its paint stay as they are.'),
         h('div', { class: 'row' }, h('button', { type: 'button', id: 'check-hollow', onclick: () => host.hollow() }, 'Hollow it (on Repair)…'))),
-      h('div', { class: 'step' },
-        h('h2', null, 'Plate'),
+      h('div', { class: 'step', 'data-fold': 'print-plate' },
+        h('h2', { 'data-icon': 'plate' }, 'Plate'),
         h('p', { class: 'small muted' }, 'Several models or cut pieces on one bed, saved as one 3MF: each its own object with its own paint, in one palette.'),
         h('div', { class: 'row' }, h('button', { type: 'button', id: 'plate-open', onclick: () => host.openPlate() }, 'Arrange a plate…'))));
     this.refresh();
@@ -269,6 +273,8 @@ export class PrintTab {
         return null;
       });
       this.heatOn = false;
+      this.walls = { red, amber, nozzle, mesh };
+      this.onChecked?.();
       this.out.checks.replaceChildren(h('p', { class: `small ${red ? 'warn' : 'ok'}`, id: 'walls-result' }, drawn
         ? `${red ? `${red.toLocaleString()} triangle${red === 1 ? '' : 's'} thinner than the ${nozzle} mm nozzle (red, thinnest ${thinnest.toFixed(2)} mm): those walls may not print. ` : ''}${amber ? `${amber.toLocaleString()} under two lines, ${2 * nozzle} mm (amber): weak.` : ''}`
         : `No wall is thinner than two lines of the ${nozzle} mm nozzle.`));

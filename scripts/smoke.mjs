@@ -40,6 +40,7 @@ import { smokeMixing } from './smoke-mixing.mjs';
 import { smokeTexture } from './smoke-texture.mjs';
 import { smokeRemesh } from './smoke-remesh.mjs';
 import { smokeSelect } from './smoke-select.mjs';
+import { smokeScene } from './smoke-scene.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
@@ -50,8 +51,11 @@ async function goTab(page, t) {
   await openFolds(page);
 }
 const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
-// the right panel's History (the compare, the model's steps, the paint history) or Export (the project, Save, filaments)
+// the right panel's Scene (data-rtab "history": the parts, the model's numbers, the compare, the model's steps, the
+// paint history) or Export (the project, Save, filaments)
 const goRight = (page, t) => page.click(`#right-tabs button[data-rtab="${t}"]`);
+// a side to look from: the cube's face buttons, pressed as the View menu presses them (a face turned away can't be clicked)
+const lookFrom = (page, view) => page.$eval(`#views button[data-view="${view}"]`, (b) => b.click());
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -358,22 +362,80 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(url);
 
-// the tabs down the left (Pose only for a rigged model), History and Export on the right, the rarer settings folded away
+// the workspaces across the top bar (Pose only for a rigged model), Scene and Export on the right, the rarer settings folded away
 {
   const tabs = await page.$$eval('#tabs button[data-tab]', (bs) => bs.filter((b) => !b.classList.contains('hidden')).map((b) => b.textContent.trim()).join(', '));
   const right = await page.$$eval('#right-tabs button[data-rtab]', (bs) => bs.map((b) => b.textContent.trim()).join(', '));
   const folded = await page.evaluate(() => [...document.querySelectorAll('details.more')].filter((d) => !d.open).map((d) => d.id).join(', '));
-  check(tabs === 'Model, Repair, Texture, Paint, Remesh, Cut, Print Review' && right === 'History, Export' && /tools-more/.test(folded) && /save-more/.test(folded), `the tabs: ${tabs}; on the right: ${right}; folded: ${folded}`);
+  check(tabs === 'Model, Repair, Texture, Paint, Remesh, Cut, Print Review' && right === 'Scene, Export' && /tools-more/.test(folded) && /save-more/.test(folded), `the tabs: ${tabs}; on the right: ${right}; folded: ${folded}`);
+  // the right panel opens on Scene; the checks below start on Export, as the panel did before 0.17
+  check(await page.isVisible('#rtab-history') && await page.isHidden('#rtab-export') && (await page.getAttribute('#history-tab-button', 'aria-selected')) === 'true', 'the right panel opens on Scene');
+  await goRight(page, 'export');
   check(!(await page.$('#steps')) && !(await page.$('#chain')) && !(await page.$('#subtabs')), 'no steps in the header, chain over the view or second row of tabs');
   const numbered = await page.$$eval('#panel h2', (hs) => hs.filter((h) => /^\s*\d/.test(h.textContent)).length);
   const sections = await page.evaluate(() => [...document.querySelectorAll('#tab-model details.section > summary h2')].map((h) => h.textContent).join(', '));
-  check(numbered === 0 && sections === 'Open a model, Elements, Select, Resize, Orientation', `the Model tab's sections fold, unnumbered: ${sections}`);
+  check(numbered === 0 && sections === 'Open a model, Select, Resize, Orientation', `the Model tab's sections fold, unnumbered: ${sections}`);
   check(await page.isVisible('#export-3mf') && await page.isHidden('#export-stl') && await page.isHidden('#export-mixing'), 'one main Save button, the other formats folded, mixing only for a mixing palette');
   check(await page.isDisabled('#tool-resize') && await page.isDisabled('#tool-flip') && await page.isHidden('#show-which'), 'the tools over the view wait for a model, and so does Original | Edited');
 }
 
-// the file formats (docs/INTERCHANGE.md) under Formats in the header
+// the workbench's frame (workbench.ts, menus.ts, rail.ts, statusbar.ts) before a model: the dark theme by default,
+// a menu item shown disabled while its button is, the workspace switcher, a section map on the rail, Help's shortcuts
 {
+  const look = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, stored: localStorage.getItem('model-painter-theme'), bg: getComputedStyle(document.body).backgroundColor }));
+  check(look.theme === 'dark' && !look.stored && look.bg === 'rgb(22, 24, 29)', `with no theme stored the app is dark: ${JSON.stringify(look)}`);
+  check((await page.textContent('#model-stats')) === '' && /Ctrl\+O/.test(await page.textContent('#view-hint')), `the status bar: no model numbers yet, and how to open one: ${await page.textContent('#view-hint')}`);
+  // a menu: its items checked as it opens, a disabled one doing nothing, Escape shutting it and giving the focus back
+  await page.click('#menu-edit-button');
+  const undoItem = '#menu-edit [data-press="undo"]';
+  check(await page.isVisible('#menu-edit') && await page.isDisabled('#undo') && (await page.getAttribute(undoItem, 'aria-disabled')) === 'true' && (await page.getAttribute('#menu-edit-button', 'aria-expanded')) === 'true',
+    'Edit opens, its Undo shown disabled with nothing to undo');
+  await page.click(undoItem, { force: true }); // forced: it is aria-disabled, which Playwright would wait out
+  check(await page.isVisible('#menu-edit'), 'a disabled item does nothing (the menu stays open)');
+  await page.hover('#menu-view-button');
+  check(await page.isHidden('#menu-edit') && await page.isVisible('#menu-view'), 'with one menu open, pointing at another opens that one instead');
+  await page.keyboard.press('Escape');
+  check(await page.isHidden('#menu-view') && (await page.evaluate(() => document.activeElement?.id)) === 'menu-view-button', 'Escape shuts it, the focus back on its button');
+  await page.keyboard.press('ArrowDown');
+  const first = await page.evaluate(() => document.activeElement?.textContent);
+  await page.keyboard.press('ArrowRight');
+  const next = await page.evaluate(() => ({ open: !document.getElementById('menu-help').classList.contains('hidden'), focus: document.activeElement?.closest('[role="menu"]')?.id }));
+  await page.keyboard.press('Escape');
+  check(/Fit in view/.test(first) && next.open && next.focus === 'menu-help', `the arrow keys: down into View's first item (${first}), right to Help: ${JSON.stringify(next)}`);
+  // the switcher: the workspace chosen lit and named over the panel, its sections mapped on the rail
+  await page.click('#tabs button[data-tab="relief"]');
+  const ws = await page.evaluate(() => ({
+    selected: document.querySelector('#tabs button[aria-selected="true"]')?.dataset.tab,
+    name: document.getElementById('panel-ws-name').textContent,
+    rail: [...document.querySelectorAll('#rail [data-rail]')].filter((g) => !g.classList.contains('hidden')).map((g) => g.dataset.rail).join(),
+    map: [...document.querySelectorAll('#rail-map .rail-btn')].map((b) => b.textContent.trim()).join(', '),
+  }));
+  check(ws.selected === 'relief' && ws.name === 'Remesh' && ws.rail === 'map' && /^Refine, Displace, Simplify, Colour relief, Bump/.test(ws.map) && await page.isVisible('#tab-relief'),
+    `the switcher shows Remesh, its sections down the rail: ${JSON.stringify(ws)}`);
+  await page.click('#rail-map .rail-btn[data-section="remesh-bump"]');
+  await page.waitForTimeout(900);
+  const bump = await page.evaluate(() => {
+    const d = document.querySelector('details[data-fold="remesh-bump"]'), panel = document.getElementById('panel');
+    const r = d.getBoundingClientRect(), p = panel.getBoundingClientRect();
+    return { open: d.open, inSight: r.top >= p.top - 1 && r.top < p.bottom - 40, lit: document.querySelector('#rail-map [aria-current="location"]')?.dataset.section };
+  });
+  check(bump.open && bump.inSight && bump.lit === 'remesh-bump', `a section on the map opens and comes into sight, marked on the rail: ${JSON.stringify(bump)}`);
+  const labels = await page.$$eval('#rail-map .rail-name', (ns) => ns.map((n) => ({ t: n.textContent, lines: Math.round(n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight)), clipped: n.scrollWidth > n.clientWidth + 1 })));
+  check(labels.every((l) => l.lines <= 2 && !l.clipped), `the rail's labels take two lines at most, none cut short: ${JSON.stringify(labels)}`);
+  await page.click('#tabs button[data-tab="model"]');
+  check(await page.isVisible('#rail-select') && (await page.textContent('#panel-ws-name')) === 'Model', 'back on Model, its tools on the rail');
+  // Help: the keyboard shortcuts
+  await page.click('#menu-help-button');
+  await page.click('#shortcuts');
+  const keys = await page.textContent('#shortcuts-dialog');
+  check(/Ctrl\+O/.test(keys) && /Ctrl\+Shift\+S/.test(keys) && /Num 7/.test(keys) && /Brush/.test(keys), 'Help, Keyboard shortcuts lists them');
+  await page.keyboard.press('Escape');
+  check(!(await page.$('#shortcuts-dialog')), 'Escape closes it');
+}
+
+// the file formats (docs/INTERCHANGE.md) under Help, File formats in the top bar
+{
+  await page.click('#menu-help-button');
   await page.click('#formats');
   const spec = await page.textContent('#formats-dialog .spec');
   check(/Model Workshop interchange, version 1/.test(spec) && /normalTexture/.test(spec), 'Formats shows the interchange spec');
@@ -422,6 +484,57 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(/12 triangles/.test(info), `PLY opens: ${info}`);
   const r = await paintAndSave('PLY', 2);
   check(r.palette.split(';').length === 2, `PLY painted from its vertex colours in 2 colours: ${r.palette}`);
+}
+
+// the workbench's frame with a model open: its numbers in the status bar, a menu item pressing its button,
+// the rail's select modes in step with Select, the paint tools on the rail, Export in the top bar
+{
+  const stats = await page.textContent('#model-stats');
+  check(/^12 triangles · \d+ materials? · 1 part · 40\.0 × 40\.0 × 40\.0 mm$/.test(stats), `the status bar has the model's numbers: ${stats}`);
+  await goTab(page, 'model');
+  await page.fill('#size-height', '20');
+  await page.dispatchEvent('#size-height', 'change');
+  await page.waitForTimeout(300);
+  const smaller = await page.textContent('#model-stats');
+  check(/20\.0 × 20\.0 × 20\.0 mm$/.test(smaller), `and keeps up as it is resized: ${smaller}`);
+  await page.fill('#size-height', '40');
+  await page.dispatchEvent('#size-height', 'change');
+  // View, Fit in view presses the Fit button
+  await page.evaluate(() => { let n = 0; document.getElementById('view-fit').addEventListener('click', () => n++); window.__fits = () => n; });
+  await page.click('#menu-view-button');
+  await page.click('#menu-view [data-press="view-fit"]');
+  check((await page.evaluate(() => window.__fits())) === 1 && await page.isHidden('#menu-view'), 'View, Fit in view presses Fit and shuts the menu');
+  // Model's rail: a select mode lit turns Select on in that mode; the Select section's own choice lights the rail
+  await page.click('#rail-select-piece');
+  const lit = await page.evaluate(() => ({ pressed: document.getElementById('rail-select-piece').getAttribute('aria-pressed'), selecting: document.getElementById('clean-pick').getAttribute('aria-pressed'), mode: document.querySelector('input[name="select-mode"]:checked')?.value }));
+  check(lit.pressed === 'true' && lit.selecting === 'true' && lit.mode === 'piece', `the rail's Piece turns selecting on, by pieces: ${JSON.stringify(lit)}`);
+  await page.click('label:has(#select-mode-face)');
+  await page.waitForTimeout(100);
+  const synced = await page.evaluate(() => [...document.querySelectorAll('#rail-select [aria-pressed="true"]')].map((b) => b.dataset.selectMode).join());
+  check(synced === 'face', `Face chosen under Select lights Face on the rail: ${synced}`);
+  await page.click('#rail-select-face');
+  check((await page.getAttribute('#clean-pick', 'aria-pressed')) === 'false' && !(await page.$('#rail-select [aria-pressed="true"]')), 'pressing the lit mode again turns selecting off');
+  // Paint's rail: the tools switch, the Tool section named after the one in use
+  await goTab(page, 'paint');
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  const fill = await page.evaluate(() => ({ bucket: document.querySelector('#paint-tools [data-tool="bucket"]').getAttribute('aria-pressed'), brush: document.querySelector('#paint-tools [data-tool="brush"]').getAttribute('aria-pressed'), name: document.getElementById('paint-tool-name').textContent }));
+  await page.click('#rail-paint-more');
+  await page.click('#paint-tools-more button[data-tool="line"]');
+  const line = await page.evaluate(() => ({ more: document.getElementById('rail-paint-more').getAttribute('aria-pressed'), name: document.getElementById('paint-tool-name').textContent, bucket: document.querySelector('#paint-tools [data-tool="bucket"]').getAttribute('aria-pressed') }));
+  await page.click('#paint-tools button[data-tool="brush"]');
+  const brush = await page.evaluate(() => ({ brush: document.querySelector('#paint-tools [data-tool="brush"]').getAttribute('aria-pressed'), more: document.getElementById('rail-paint-more').getAttribute('aria-pressed'), name: document.getElementById('paint-tool-name').textContent }));
+  check(fill.bucket === 'true' && fill.brush === 'false' && fill.name === 'Fill' && line.more === 'true' && line.name === 'Line' && line.bucket === 'false' && brush.brush === 'true' && brush.more === 'false' && brush.name === 'Brush',
+    `the paint tools switch on the rail, the Tool section named after the one in use: ${JSON.stringify({ fill, line, brush })}`);
+  // Export in the top bar: the right panel opened if shut, on its Export tab
+  await goRight(page, 'history');
+  await page.click('#right-collapse');
+  await page.waitForTimeout(150);
+  const shut = await page.isHidden('#right-body');
+  await page.click('#top-export');
+  await page.waitForTimeout(150);
+  check(shut && await page.isVisible('#right-body') && await page.isVisible('#export-3mf') && (await page.getAttribute('#export-tab-button', 'aria-selected')) === 'true',
+    'Export in the top bar opens the right panel at its Export tab');
+  await goTab(page, 'model');
 }
 
 // the Repair tab: a model of parts made watertight, then a base added on its own, its paint carried over, saved, and the original back
@@ -514,6 +627,9 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     };
   });
   const hold = async (sel) => {
+    // the Scene panel's Model fold draws again on the next frame (above History), so wait for it before measuring
+    await page.locator(sel).first().scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const b = await page.locator(sel).first().boundingBox();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await page.mouse.down();
@@ -864,7 +980,8 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await goTab(page, 'paint');
   await page.evaluate(() => { const p = window.modelPainter.paint; p.paintFaces(Array.from({ length: 12 }, (_, i) => i), 1); p.paintFaces(Array.from({ length: 12 }, (_, i) => 12 + i), 3); });
   await goTab(page, 'model');
-  check((await page.locator('#clean-parts li').count()) === 3 && await page.isVisible('#clean-parts'), `the Model tab lists its 3 parts under Elements: ${await page.textContent('#clean-parts')}`);
+  await goRight(page, 'history');
+  check((await page.locator('#clean-parts li').count()) === 3 && await page.isVisible('#clean-parts'), `Scene, on the right, lists its 3 parts: ${await page.textContent('#clean-parts')}`);
   await goTab(page, 'clean');
   const faces = () => page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
   const colours = () => page.evaluate(() => { const c = {}; for (const m of window.modelPainter.paint.faceMaterial) c[m] = (c[m] ?? 0) + 1; return c; });
@@ -1017,7 +1134,7 @@ await page.screenshot({ path: join(out, 'paint.png') });
   const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.02);
   const want = { front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 0, 1] };
   for (const [view, dir] of Object.entries(want)) {
-    await page.click(`#views button[data-view="${view}"]`);
+    await lookFrom(page, view);
     await page.waitForTimeout(100);
     const got = await looking();
     check(near(got, dir), `${view} looks from ${JSON.stringify(dir)}: ${JSON.stringify(got)}`);
@@ -1033,10 +1150,10 @@ await page.screenshot({ path: join(out, 'paint.png') });
     const g = document.querySelector(`#axes [data-axis="${a}"]`), l = g.querySelector('line');
     return [a, [Number(l.getAttribute('x2')), Number(l.getAttribute('y2')), g.classList.contains('away')]];
   })));
-  await page.click('#views button[data-view="front"]');
+  await lookFrom(page, 'front');
   await page.waitForTimeout(200);
   const front = await gizmo();
-  await page.click('#views button[data-view="top"]');
+  await lookFrom(page, 'top');
   await page.waitForTimeout(200);
   const top = await gizmo();
   check(await page.isVisible('#axes') && front.z[1] < -20 && Math.abs(front.z[0]) < 2 && front.x[0] > 20 && Math.abs(top.z[0]) < 2 && Math.abs(top.z[1]) < 2 && top.y[1] < -20 && front.y[2],
@@ -1567,6 +1684,7 @@ await page.dispatchEvent('#brush-num', 'change');
   const listed = await page.evaluate(async () => (await window.modelPainter.library.list()).filter((m) => m.name === 'Smoke cube').map((m) => ({ name: m.name, auto: m.auto, history: m.history.length })));
   check(listed.length === 1 && listed[0].auto && listed[0].history === 2, `autosave saved it over the project, keeping the save before: ${JSON.stringify(listed)}`);
   await page.reload();
+  await goRight(page, 'export');
   await page.click('#library');
   await page.waitForSelector('#library .lib-card');
   await page.fill('#lib-search', 'smoke');
@@ -1739,7 +1857,7 @@ await smokeTexture({ page, check, open, out, unzip });
     await page.click('#panel-collapse');
     await page.click('#right-collapse');
     await page.waitForTimeout(200);
-    const shut = { left: await page.isHidden('#panel-body') && await page.isHidden('#tabs'), right: await page.isHidden('#right-body') && await page.isHidden('#right-tabs'), w: await width() };
+    const shut = { left: await page.isHidden('#panel-body') && await page.isVisible('#rail-select') && await page.isVisible('#panel-collapse') && await page.isVisible('#tabs'), right: await page.isHidden('#right-body') && await page.isHidden('#right-tabs'), w: await width() };
     await page.click('#panel-collapse');
     await page.click('#right-collapse');
     await page.waitForTimeout(200);
@@ -2149,6 +2267,10 @@ await smokeTexture({ page, check, open, out, unzip });
 
 // Select on the Model tab: each way a click selects, and the selection removed, made a part or kept alone (smoke-select.mjs)
 await smokeSelect({ page, check, open, out, png });
+
+// the view's cube, the display aids, and the Scene tab on the right: the parts' eyes, the model's numbers and badges,
+// the history's timeline, and Export (smoke-scene.mjs)
+await smokeScene({ page, check, open, out });
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

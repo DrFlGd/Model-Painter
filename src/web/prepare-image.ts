@@ -7,6 +7,7 @@
 // what the result shows; Cancel changes nothing.
 
 import type { Contour, RGB } from '../vendor/contour.ts';
+import { icon } from './icons.ts';
 import { adjust, cleanLabels, quantize, removeBackground, traceLabels, type Adjustments, type Quantized, type Raster } from '../vendor/trace.ts';
 
 export interface ImageSettings {
@@ -105,7 +106,7 @@ export function dialog(title: string, wide: boolean, onClose: () => void) {
   const body = h('div', { class: 'dialog-body' });
   const footer = h('div', { class: 'dialog-footer' });
   const el = h('dialog', { class: `dialog ${wide ? 'wide' : ''}` },
-    h('header', { class: 'dialog-head' }, h('h2', null, title), h('button', { type: 'button', class: 'icon', 'aria-label': 'Close', onclick: () => close() }, '✕')),
+    h('header', { class: 'dialog-head' }, h('h2', null, title), h('button', { type: 'button', class: 'icon', 'aria-label': 'Close', title: 'Close', onclick: () => close() }, icon('close', 18))),
     body, footer);
   let closed = false;
   const close = () => {

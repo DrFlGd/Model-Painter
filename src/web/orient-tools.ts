@@ -105,7 +105,7 @@ export class OrientTools {
     select.onchange = () => setPrinter({ bed: select.value });
     this.fit = h('p', { class: 'small', id: 'bed-fit' });
     this.printerElement = h('div', { class: 'step', id: 'printer-step' },
-      h('h2', null, 'Printer'),
+      h('h2', { 'data-icon': 'printer' }, 'Printer'),
       h('div', { class: 'field' }, h('span', null, 'Printer'), select),
       customRow,
       h('div', { class: 'field' }, h('span', null, 'Nozzle'), h('span', { class: 'val' }, nozzle, h('span', { class: 'unit' }, 'mm'))),

@@ -1,9 +1,12 @@
 // The page's frame around the tabs: each section of a tab a fold (its
-// heading the summary, open or shut as it was left), the side panels shut to
-// a thin rail and opened again (both remembered), the right panel's History
-// and Export tabs, the Texture tab's Basic and Advanced, and the tools over
-// the view (Resize, Rotate, Flip, Mirror), each a small popover under its
-// button with the Model tab's controls, kept in step with them.
+// heading the summary, open or shut as it was left), the side panels shut and
+// opened again (both remembered; the settings panel's button is at the foot
+// of the tool rail, which stays), the right panel's History and Export tabs,
+// the Texture tab's Basic and Advanced, and the Model tools on the rail
+// (Resize, Rotate, Flip, Mirror), each a small popover beside its button with
+// the Model tab's controls, kept in step with them.
+
+import { decorateIcons } from './icons.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -24,7 +27,7 @@ export function foldSections(root: ParentNode): void {
     const head = step.firstElementChild;
     if (!head || head.tagName !== 'H2') continue;
     const tab = step.closest('.tab')?.id.replace(/^tab-/, '') ?? 'panel';
-    const key = step.dataset.fold ?? step.id ?? `${tab}-${slug(head.textContent ?? '')}`;
+    const key = step.dataset.fold || step.id || `${tab}-${slug(head.textContent ?? '')}`;
     const d = document.createElement('details');
     for (const a of [...step.attributes]) d.setAttribute(a.name, a.value);
     d.classList.add('section');
@@ -49,14 +52,17 @@ export function openSection(el: Element | null): void {
 
 // ---------- the side panels: shut to a rail and opened again ----------
 const PANELS_KEY = 'model-workshop-panels';
+/** Narrower than this the settings panel lies over the view, and starts shut unless it was left open. */
+export const NARROW = 1100;
 
 export function setupPanels(): void {
   let state: { left?: boolean; right?: boolean } = {};
   try { state = JSON.parse(localStorage.getItem(PANELS_KEY) ?? '{}') ?? {}; } catch { /* both open */ }
+  if (state.left === undefined && innerWidth < NARROW) state.left = true;
   const app = $('app');
   const sides = [
     { key: 'left' as const, button: $<HTMLButtonElement>('panel-collapse'), what: 'the settings panel' },
-    { key: 'right' as const, button: $<HTMLButtonElement>('right-collapse'), what: 'the history and export panel' },
+    { key: 'right' as const, button: $<HTMLButtonElement>('right-collapse'), what: 'the Scene and Export panel' },
   ];
   const show = () => {
     for (const s of sides) {
@@ -67,6 +73,9 @@ export function setupPanels(): void {
       s.button.setAttribute('aria-label', label);
       s.button.title = label;
     }
+    // the settings panel's button, at the foot of the rail: its arrow points the way the panel goes
+    const left = sides[0].button, arrow = state.left ? 'chevronRight' : 'chevronLeft';
+    if (left.dataset.icon !== arrow) { left.dataset.icon = arrow; decorateIcons(left.parentElement!); }
   };
   for (const s of sides) s.button.addEventListener('click', () => {
     state[s.key] = !state[s.key];
@@ -135,16 +144,26 @@ export function setupViewTools(host: ViewToolsHost): { sync(): void; close(): vo
     open = null;
     if (focus) button.focus();
   };
+  /** Beside its button, to the right of the rail, kept inside the window. */
+  const place = (w: HTMLElement) => {
+    const { button, pop } = parts(w);
+    const r = button.getBoundingClientRect();
+    pop.style.left = `${Math.round(r.right + 8)}px`;
+    pop.style.top = `${Math.round(Math.max(8, Math.min(r.top - 4, innerHeight - pop.offsetHeight - 8)))}px`;
+  };
   const openOne = (w: HTMLElement) => {
     close();
     const { button, pop } = parts(w);
     sync();
     pop.classList.remove('hidden');
+    place(w);
     button.setAttribute('aria-expanded', 'true');
     button.classList.add('on');
     open = w;
     pop.querySelector<HTMLElement>('input, button')?.focus();
   };
+  window.addEventListener('resize', () => { if (open) place(open); });
+  $('rail').addEventListener('scroll', () => { if (open) place(open); }, { passive: true });
   for (const w of wraps) {
     const { button, pop } = parts(w);
     button.addEventListener('click', () => (open === w ? close() : openOne(w)));

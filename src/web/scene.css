@@ -1,0 +1,183 @@
+/* The 3D view's controls (the view cube, Fit and Move, the bars under the view, the empty state, progress and the
+   compare note) and the right panel (Scene: the parts, the model's numbers and badges, the history as a timeline;
+   Export), as the workbench mock has them. Loaded after style.css; the shared controls (.segmented, .tool-group,
+   button.icon, .field, .check) keep style.css's look. Tokens new in 0.17 have fallbacks until the frame sets them. */
+
+/* ------------------------------------------------------------------ the view */
+.stage { container: stage / inline-size; background: var(--view, var(--bg)); }
+
+/* top right: the view cube, and Iso, Fit and Move under it */
+.view-corner { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; pointer-events: none; }
+.view-corner > * { pointer-events: auto; }
+.view-corner .cube-faces { position: relative; width: 108px; height: 104px; pointer-events: none; }
+.view-cube .cube-face {
+  position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; min-height: 0; margin: -27px 0 0 -27px; padding: 0;
+  display: grid; place-items: center; border: 1px solid var(--line-strong); border-radius: 5px;
+  background: var(--panel-2); background: color-mix(in srgb, var(--panel-2) calc(40% + var(--lit, 1) * 60%), var(--bg));
+  color: var(--text); font: 600 11.5px/1 var(--font); white-space: nowrap;
+  transform-origin: 50% 50%; backface-visibility: hidden; pointer-events: auto; box-shadow: none; transition: none;
+}
+.view-cube .cube-face.away { visibility: hidden; }
+.view-cube .cube-face:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.view-cube .cube-face:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; z-index: 1; }
+.view-corner .view-nav { gap: 2px; }
+.view-corner .view-nav button.icon { width: 32px; min-width: 32px; min-height: 32px; padding: 0; }
+
+/* the X, Y and Z arrows: bottom left, above the bars */
+.stage .axes { left: 10px; bottom: 58px; }
+
+/* bottom middle: Original | Edited, how the model is drawn, and the display aids */
+.stage .stage-bottom { left: 12px; right: 12px; bottom: 14px; flex-direction: column; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8px; }
+/* the status line is the frame's (it moves to the status bar): only kept from stretching in this column meanwhile */
+.stage .stage-bottom > .status { flex: 0 0 auto; margin: 0; align-self: center; max-width: 100%; }
+.stage .view-bars { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; max-width: 100%; }
+.view-bars > .tool-group { padding: 3px; gap: 2px; border-radius: 11px; }
+.view-bars .segmented button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 11px 0 9px; font-size: 12.5px; font-weight: 500; border-radius: 8px; }
+.view-bars .segmented button .ic { flex: none; }
+.view-bars .segmented button.active { font-weight: 600; }
+.view-bars .segmented button:disabled { opacity: 0.4; }
+.view-aids button[aria-pressed='true'] { background: var(--select-soft, color-mix(in srgb, var(--select, #5aa9ff) 22%, transparent)); color: var(--text); box-shadow: inset 0 0 0 1px var(--select, #5aa9ff); }
+.view-aids button[aria-pressed='true'] .ic { color: var(--select, #5aa9ff); }
+/* a narrow view: the names of the buttons not pressed go (they stay their buttons' names for screen readers and tooltips) */
+@container stage (max-width: 900px) {
+  .view-bars .segmented button:not(.active):not([aria-pressed='true']) { padding: 0 8px; }
+  .view-bars .segmented button:not(.active):not([aria-pressed='true']) .bar-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@container stage (max-width: 560px) {
+  .view-bars .segmented button { padding: 0 8px; }
+  .view-bars .segmented button .bar-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+/* the empty view */
+.stage .empty > div { display: flex; flex-direction: column; align-items: center; max-width: 460px; }
+.empty .empty-icon { display: grid; place-items: center; width: 112px; height: 112px; margin-bottom: 18px; border-radius: 28px; border: 1.5px dashed var(--line-strong); background: var(--panel-2); color: var(--faint); }
+.stage .empty h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+.stage .empty p { max-width: 440px; line-height: 1.55; font-size: 13px; }
+
+/* progress, top middle */
+.stage .progress { top: 64px; width: min(440px, calc(100% - 32px)); padding: 12px 12px 14px 16px; border-radius: 12px; border-color: var(--line-strong); }
+.stage .progress-text { font-size: 13px; font-weight: 500; }
+.stage .progress-text button { min-height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); color: var(--text); }
+.stage .progress-bar { height: 6px; border-radius: 3px; margin-top: 10px; background: var(--panel-2); }
+.stage .progress-bar > div { border-radius: 3px; }
+
+/* the original shown to compare: said at the top middle */
+.stage .compare-note { top: 14px; display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--accent); color: var(--text); font-size: 12.5px; box-shadow: var(--shadow); text-align: left; }
+.stage .compare-note::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.stage .compare-note.hidden { display: none; }
+/* How the print will look: left of the cube */
+.stage .look-panel { top: 12px; right: 120px; }
+
+/* ------------------------------------------------------------------ the right panel */
+.app { --right: 320px; }
+.right-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.right-tabs button .ic { width: 18px; height: 18px; flex: none; }
+#right .panel-body { padding-bottom: 16px; }
+
+/* the folds: Scene, Model, History */
+#right details.scene-fold { margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--line); }
+#right details.scene-fold > summary { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 42px; margin: 0; padding: 4px 14px; color: var(--muted); border-radius: 0; }
+#right details.scene-fold > summary::after { margin-left: auto; }
+#right details.scene-fold > summary:hover h2 { color: var(--text); }
+#right details.scene-fold > summary:focus-visible { outline-offset: -2px; }
+#right details.scene-fold > summary h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 11.5px/1.2 var(--font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+#right details.scene-fold > summary h2 .ic { width: 16px; height: 16px; }
+#right details.scene-fold[open] { padding-bottom: 12px; }
+#right details.scene-fold[open] > summary { margin: 0; }
+.fold-count { padding: 1px 7px; border-radius: 999px; background: var(--panel-2); color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.fold-count:empty { display: none; }
+
+/* Scene: a row per part, its eye to leave it out */
+.scene-parts { list-style: none; margin: 0; padding: 0 8px; display: flex; flex-direction: column; gap: 1px; }
+.scene-parts:empty { display: none; }
+.scene-parts li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 2px 2px 2px 8px; border-radius: 8px; font-size: 13px; }
+.scene-parts li:hover { background: var(--select-soft, color-mix(in srgb, var(--select, #5aa9ff) 16%, transparent)); }
+.scene-parts .part-icon { display: grid; place-items: center; flex: none; color: var(--muted); }
+.scene-parts li:hover .part-icon { color: var(--select, #5aa9ff); }
+.scene-parts .part-name { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+.scene-parts .part-name small { display: block; margin-top: 1px; font-size: 11.5px; color: var(--muted); }
+.scene-parts .part-faces { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.scene-parts .eye { flex: none; width: 32px; min-width: 32px; min-height: 32px; padding: 0; color: var(--muted); }
+.scene-parts .eye[aria-pressed='true'] { color: var(--text); }
+.scene-parts .eye[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
+.scene-parts li.off .part-name, .scene-parts li.off .part-icon { color: var(--faint); }
+.scene-parts li.off .part-name { text-decoration: line-through; text-decoration-color: var(--line-strong); }
+#scene-parts > p { margin: 8px 14px 0; }
+#elements-note.refused { color: var(--warn); animation: scene-refused 0.6s ease-out; }
+@keyframes scene-refused { 0%, 40% { background: var(--warn-soft, color-mix(in srgb, var(--warn) 18%, transparent)); } 100% { background: transparent; } }
+
+/* Model: its numbers and badges */
+.scene-numbers { display: grid; gap: 7px; margin: 0 14px; }
+.scene-numbers:empty { display: none; }
+.scene-number { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; }
+.scene-number dt { color: var(--muted); }
+.scene-number dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.scene-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 14px 0; }
+.scene-badges:empty { display: none; }
+#scene-model > p { margin: 0 14px; }
+.badge { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 999px; font-size: 12.5px; font-weight: 500; line-height: 1.2; white-space: normal; text-align: left; }
+.badge .ic { flex: none; }
+button.badge { min-height: 28px; padding: 0 6px 0 10px; border: 0; cursor: pointer; }
+button.badge .ic:last-child { opacity: 0.7; margin-left: -2px; }
+.badge.ok { background: var(--ok-soft, color-mix(in srgb, var(--ok) 16%, transparent)); color: color-mix(in srgb, var(--ok) 70%, var(--text)); }
+.badge.warn { background: var(--warn-soft, color-mix(in srgb, var(--warn) 18%, transparent)); color: color-mix(in srgb, var(--warn) 70%, var(--text)); }
+.badge.err { background: var(--err-soft, color-mix(in srgb, var(--err) 16%, transparent)); color: color-mix(in srgb, var(--err) 70%, var(--text)); }
+button.badge.ok:hover:not(:disabled) { background: color-mix(in srgb, var(--ok) 26%, transparent); }
+button.badge.warn:hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 28%, transparent); }
+button.badge.err:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 26%, transparent); }
+
+/* History: compare, then the model's steps and the paint's on timelines */
+#scene-history .group-static { padding: 2px 14px 10px; border: 0; }
+#scene-history .panel-title { margin: 6px 0 8px; font-size: 11px; color: var(--faint); }
+#scene-history .compare-actions { gap: 6px; margin: 0; }
+#scene-history .compare-actions button { min-height: 32px; justify-content: flex-start; padding: 0 10px; }
+#scene-history #compare-info { margin: 6px 0 0; }
+
+#model-steps > li { padding: 3px 0 10px 34px; font-size: 12.5px; min-height: 34px; }
+#model-steps > li::before { display: none; }
+#model-steps > li::after { display: none; }
+#model-steps > li:has(~ li:not(.hidden))::after { content: ''; display: block; position: absolute; left: 11px; top: 27px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--line-strong); }
+#model-steps .ms-icon { position: absolute; left: 0; top: 1px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--panel-2); color: var(--muted); }
+#model-steps > li.current > .ms-icon { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+#model-steps > li.current > .ms-head b { color: var(--text); }
+#model-steps > li.current > .ms-head b::after { content: 'now'; margin-left: 6px; font-weight: 400; font-size: 11.5px; color: var(--accent); }
+#model-steps > li.stale > .ms-icon { border-color: var(--warn); color: var(--warn); }
+#model-steps .ms-head { padding-top: 3px; }
+#model-steps .ms-head b { font-weight: 600; }
+/* the repairs under Repairs: each its icon, its words and the × that takes it away */
+#clean-steps { margin: 6px 0 0; gap: 2px; }
+#clean-steps li { display: flex; align-items: flex-start; gap: 8px; padding: 4px 2px 4px 4px; border: 0; border-radius: 6px; font-size: 12px; cursor: default; }
+#clean-steps li:hover { background: var(--panel-2); }
+#clean-steps li .step-icon { order: -1; flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; color: var(--muted); }
+#clean-steps li .step-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#clean-steps li button { flex: none; min-width: 26px; min-height: 24px; padding: 0 6px; border: 0; background: transparent; color: var(--muted); }
+#clean-steps li button:hover:not(:disabled) { color: var(--err); background: var(--err-soft, color-mix(in srgb, var(--err) 14%, transparent)); }
+#scene-history .relief-applied ol { padding-left: 18px; color: var(--muted); }
+#scene-history .relief-applied ol li { padding: 2px 0; }
+
+#history { max-height: 380px; gap: 0; padding: 2px 0; }
+#history li { position: relative; }
+#history li.branch { margin-left: 11px; padding-left: calc(var(--depth, 0) * 12px); border-left: 2px dashed var(--line-strong); }
+#history li:has(+ li)::after { content: ''; position: absolute; left: calc(var(--depth, 0) * 12px + 11px); top: calc(50% + 10px); bottom: calc(-50% + 10px); width: 2px; border-radius: 1px; background: var(--line-strong); pointer-events: none; }
+#history li.branch:has(+ li)::after { left: calc(var(--depth, 0) * 12px + 9px); }
+#history .history-step { grid-template-columns: 24px minmax(0, 1fr) 32px; gap: 10px; min-height: 40px; padding: 3px 4px 3px 0; border: 0; border-radius: 8px; background: transparent; font-size: 12.5px; }
+#history .history-step:hover { background: var(--panel-2); }
+#history .history-icon { position: relative; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--panel-2); color: var(--muted); }
+#history li.current .history-step { background: transparent; border-color: transparent; }
+#history li.current .history-icon { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+#history li.current .history-label { font-weight: 600; }
+#history li.current .history-time { color: var(--accent); }
+#history li.undone .history-icon { border-style: dashed; }
+#history .history-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+#history .history-time { font-size: 11px; }
+#history img, #history .history-blank { width: 32px; height: 32px; border-radius: 6px; border: 1px solid var(--line); }
+
+/* Export: icons on the big buttons and the heads */
+#rtab-export .group-static { padding: 14px; }
+#rtab-export .panel-title { display: flex; align-items: center; gap: 8px; font-size: 11.5px; letter-spacing: 0.06em; }
+#rtab-export .panel-title .ic { color: var(--muted); }
+#rtab-export .export-btn { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; align-items: center; justify-items: start; min-height: 48px; padding: 8px 12px; text-align: left; white-space: normal; font-weight: 600; }
+#rtab-export .export-btn > .ic { grid-row: 1 / span 2; align-self: center; color: var(--muted); }
+#rtab-export .export-btn.primary > .ic { color: inherit; }
+#rtab-export .export-btn small { grid-column: 2; margin: 0; font-weight: 400; }
+#rtab-export .row > button .ic, #rtab-export .filament-tools button .ic { color: var(--muted); }

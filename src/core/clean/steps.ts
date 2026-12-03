@@ -566,7 +566,7 @@ export function applyClean(input: CleanMesh, state: CleanState, options: CleanOp
       if (off) m = keepFaces(m, Uint8Array.from(faceGroup, (g) => (g === group ? 0 : 1)));
       row.faces_made = made;
       row.wanted = idCount(op.faces);
-      row.text = !made ? 'none of its faces are here now (their parts may be left out)' : `${n(made, 'face')}${off ? ', left out under Elements' : ''}`;
+      row.text = !made ? 'none of its faces are here now (their parts may be left out)' : `${n(made, 'face')}${off ? ', left out in Scene' : ''}`;
     } else if (op.op === 'keep') {
       const want = new Set(decodeIds(op.faces));
       const keep = Uint8Array.from(m.ids, (id) => (want.has(id) ? 1 : 0));

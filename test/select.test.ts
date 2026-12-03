@@ -190,7 +190,7 @@ test('a part made is left out right after its step, and put back; a part it was 
   const off = run(m, { partsOff: [2], steps: [make] });
   assert.equal(off.mesh.triangles.length / 3, faceCount(m) - 10);
   assert.ok(!Array.from(off.mesh.faceGroup).includes(2));
-  assert.equal(off.rows[0].text, '10 faces, left out under Elements');
+  assert.equal(off.rows[0].text, '10 faces, left out in Scene');
   // a later step naming its faces finds none of them
   const later = run(m, { partsOff: [2], steps: [make, checkOp({ op: 'remove', kind: 'selection', faces: encodeIds([ids[half[0]], ids[na]]) })] });
   assert.equal(later.rows[1].faces_removed, 1);
