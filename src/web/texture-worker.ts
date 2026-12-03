@@ -77,11 +77,11 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         break;
       case 'suggest':
         if (!input) throw new Error('no model');
-        post({ id: r.id, result: suggestPalette(input, r.settings, progress) });
+        post({ id: r.id, result: suggestPalette(input, r.settings, progress, r.only) });
         break;
       case 'mix-suggest':
         if (!input) throw new Error('no model');
-        post({ id: r.id, result: suggestMixes(input, r.settings, r.recipes, r.options, progress) });
+        post({ id: r.id, result: suggestMixes(input, r.settings, r.recipes, r.options, progress, r.only) });
         break;
       case 'reduce': {
         if (!input) throw new Error('no model');
@@ -101,7 +101,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
       }
       case 'paint': {
         if (!input) throw new Error('no model');
-        post({ id: r.id, result: paintModel(input, r.settings, r.suggestion, progress) });
+        post({ id: r.id, result: paintModel(input, r.settings, r.suggestion, progress, r.only) });
         break;
       }
       case 'finish': {

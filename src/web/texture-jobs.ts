@@ -70,10 +70,10 @@ export interface CutOutput {
 export type Request = { id: number } & (
   | { op: 'decode'; name: string; bytes: Uint8Array }
   | { op: 'setup'; input: PaintInput }
-  | { op: 'suggest'; settings: TextureSettings }
-  | { op: 'mix-suggest'; settings: TextureSettings; recipes: Recipe[]; options: MixOptions }
+  | { op: 'suggest'; settings: TextureSettings; only?: number[] | null }
+  | { op: 'mix-suggest'; settings: TextureSettings; recipes: Recipe[]; options: MixOptions; only?: number[] | null }
   | { op: 'reduce'; material: number; palette: string[]; settings: TextureSettings }
-  | { op: 'paint'; settings: TextureSettings; suggestion: Suggestion | null }
+  | { op: 'paint'; settings: TextureSettings; suggestion: Suggestion | null; only?: number[] | null }
   | { op: 'finish'; groups: Uint32Array; paint: FinishPaint | null; settings: FinishSettings; baseMaterial: number }
   | { op: 'cut'; key: string; groups: Uint32Array; solid: boolean; sheet: number; settings: CutSettings; paint: FinishPaint | null; baseMaterial: number }
   | { op: 'split'; mesh: IndexedMesh; faceMaterial: Uint8Array; count: number; options: SplitOptions }
@@ -147,25 +147,32 @@ export class TextureJobs {
     if (!this.sent) { this.sent = true; await this.ask({ op: 'setup', input: this.input }); }
   }
 
-  async suggest(settings: Partial<TextureSettings>, progress?: Progress): Promise<Suggestion> {
+  /** The colours that best paint the model's textures; with `only`, those materials' alone (their coverage of those materials' faces). */
+  async suggest(settings: Partial<TextureSettings>, progress?: Progress, only?: readonly number[] | null): Promise<Suggestion> {
     await this.ready();
-    return this.ask({ op: 'suggest', settings: { ...DEFAULT_SETTINGS, ...settings } }, progress);
+    return this.ask({ op: 'suggest', settings: { ...DEFAULT_SETTINGS, ...settings }, only: only ? [...only] : null }, progress);
   }
 
-  /** The colour mixes that best paint the model's textures (mixing/palette.ts). */
-  async mixSuggest(settings: Partial<TextureSettings>, recipes: Recipe[], options: MixOptions, progress?: Progress): Promise<MixEntry[]> {
+  /** The colour mixes that best paint the model's textures (mixing/palette.ts); with `only`, those materials' alone. */
+  async mixSuggest(settings: Partial<TextureSettings>, recipes: Recipe[], options: MixOptions, progress?: Progress, only?: readonly number[] | null): Promise<MixEntry[]> {
     await this.ready();
-    return this.ask({ op: 'mix-suggest', settings: { ...DEFAULT_SETTINGS, ...settings }, recipes, options }, progress);
+    return this.ask({ op: 'mix-suggest', settings: { ...DEFAULT_SETTINGS, ...settings }, recipes, options, only: only ? [...only] : null }, progress);
   }
 
+  /** One material's texture reduced to the palette, for a preview (it is one material's already). */
   async reduce(material: number, palette: string[], settings: Partial<TextureSettings>): Promise<{ width: number; height: number; labels: Uint8Array }> {
     await this.ready();
     return this.ask({ op: 'reduce', material, palette, settings: { ...DEFAULT_SETTINGS, ...settings } });
   }
 
-  async paint(settings: Partial<TextureSettings>, suggestion: Suggestion | null, progress?: Progress): Promise<PaintResult> {
+  /**
+   * Paints the model from its textures. With `only`, those materials' faces
+   * alone: the others come back colour 0 with no code, to merge into the
+   * paint on the model (core/paint-merge.ts).
+   */
+  async paint(settings: Partial<TextureSettings>, suggestion: Suggestion | null, progress?: Progress, only?: readonly number[] | null): Promise<PaintResult> {
     await this.ready();
-    return this.ask({ op: 'paint', settings: { ...DEFAULT_SETTINGS, ...settings }, suggestion }, progress);
+    return this.ask({ op: 'paint', settings: { ...DEFAULT_SETTINGS, ...settings }, suggestion, only: only ? [...only] : null }, progress);
   }
 
   /** The model made watertight (finish.ts), its paint, UVs and materials carried over (finish-map.ts). */

@@ -12,7 +12,7 @@
 import { deltaE2000, labOf, labOfRgb, type Lab } from './cielab.ts';
 import { MAX_MIXES, ROLES, spoolId, type Recipe, type Spools } from './recipes.ts';
 import { parseHex, toHex } from '../colour.ts';
-import { surfaceColours, type PaintInput, type Progress, type SurfaceColours, type TextureSettings } from '../texpaint.ts';
+import { surfaceColours, type OnlyMaterials, type PaintInput, type Progress, type SurfaceColours, type TextureSettings } from '../texpaint.ts';
 
 export const MIN_MIXES = 8;
 export const DEFAULT_MIXES = 32;
@@ -187,9 +187,9 @@ export function mixPalette(targets: Target[], area: number[], recipes: Recipe[],
   return entries.map((e, i) => ({ e, i })).sort((a, b) => b.e.coverage - a.e.coverage || a.i - b.i).map((x) => x.e);
 }
 
-/** The mixes that best paint the model's textures (in the worker). */
-export function suggestMixes(input: PaintInput, settings: Partial<TextureSettings>, recipes: Recipe[], o: MixOptions, progress?: Progress): MixEntry[] {
-  const colours = surfaceColours(input, settings, progress);
+/** The mixes that best paint the model's textures (in the worker); with `only`, those materials' textures alone. */
+export function suggestMixes(input: PaintInput, settings: Partial<TextureSettings>, recipes: Recipe[], o: MixOptions, progress?: Progress, only?: OnlyMaterials): MixEntry[] {
+  const colours = surfaceColours(input, settings, progress, only);
   progress?.(0.2, 'Choosing the mixes');
   let got = gatherTargets(colours);
   for (let q = TARGET_LEVELS - 2; got.targets.length > MAX_TARGETS && q >= 6; q -= 2) got = gatherTargets(colours, q);
