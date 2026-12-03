@@ -135,8 +135,8 @@ export class ReliefTab {
     $('relief-thickness-run').onclick = () => void this.showThickness();
     $('relief-apply').onclick = () => this.apply();
     $('relief-discard').onclick = () => { this.discard(); host.status('The preview is gone; the model is as it was.'); };
-    $('relief-undo').onclick = () => { this.discard(); if (host.undo()) host.status('The last relief step is undone.'); this.render(); };
-    $('relief-restart').onclick = () => { this.discard(); const t = host.target(); if (host.restart()) host.status(`Back to the ${t?.watertight ? 'edited model' : 'model as opened'} as it was before any remesh step.`); this.render(); };
+    $('relief-undo').onclick = () => { this.discard(); if (host.undo()) host.status('The last step is undone.'); this.render(); };
+    $('relief-restart').onclick = () => { this.discard(); const t = host.target(); if (host.restart()) host.status(`Back to the ${t?.watertight ? 'edited model' : 'model as opened'} as it was before the steps listed.`); this.render(); };
   }
 
   /** The tab is shown (`on`), or Print Review with the wall thickness (`thickness`). */

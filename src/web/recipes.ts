@@ -1,6 +1,6 @@
 // Recipes in the page: Record under Project keeps what is done to the model
 // open (core/recipe.ts says which steps), Stop names it and keeps it with the
-// Finish tab's and the Save column's settings as they are then. Recipes…
+// Repair tab's and the Save column's settings as they are then. Recipes…
 // lists them: apply one to the model open, or to many models at once (a
 // folder of them in the desktop app, painted 3MFs into a new folder beside
 // them; files chosen in a browser, each painted 3MF downloaded). Recipes
@@ -14,6 +14,7 @@ import {
 } from '../core/recipe.ts';
 import type { RGB } from '../core/colour.ts';
 import type { FileSource } from '../core/model.ts';
+import type { RepairOp } from '../core/finish.ts';
 import { canOpen } from '../core/import/index.ts';
 import { join } from '../core/zip-write.ts';
 import { readInputs, writeInputs } from './inputs.ts';
@@ -34,6 +35,8 @@ export interface RecipeHost {
   palette(colours: RGB[], names: string[]): void;
   /** Finish › Make watertight with the settings as they are; whether it worked */
   watertight(): Promise<boolean>;
+  /** a repair on the edited model, as its button on Repair makes it (making the edited model first when there is none); whether it changed the model */
+  repair(op: RepairOp): Promise<boolean>;
   /** after a recipe was applied: the paint info, the buttons, the view */
   applied(): void;
   /** opens a model as a drop would; whether it opened */
@@ -129,6 +132,8 @@ export class RecipePanel {
 
   /** The model was made watertight (main.ts's Make watertight, after it worked). */
   watertight(): void { if (this.recorder) { this.recorder.watertight(); this.update(); } }
+  /** A repair was made on the edited model (main.ts's repairs on Repair, when it changed the model). */
+  repaired(op: RepairOp): void { if (this.recorder) { this.recorder.repaired(op); this.update(); } }
 
   update(): void {
     this.record.disabled = this.busy || (!this.recorder && !this.host.hasModel());
@@ -136,7 +141,7 @@ export class RecipePanel {
     this.record.classList.toggle('recording', !!this.recorder);
     if (this.recorder) {
       const n = this.recorder.steps.length;
-      this.info.textContent = n ? `Recording: ${plural(n, 'step')}. ${describeStep(this.recorder.steps[n - 1])}.` : 'Recording: paint, fill, stamp or make it watertight.';
+      this.info.textContent = n ? `Recording: ${plural(n, 'step')}. ${describeStep(this.recorder.steps[n - 1])}.` : 'Recording: paint, fill, stamp, make it watertight or repair it.';
     } else if (!this.info.dataset.keep) this.info.textContent = 'Record what you do to this model, then do it again to another.';
   }
 
@@ -174,6 +179,7 @@ export class RecipePanel {
       paint: () => this.host.paint(),
       palette: (c, n) => this.host.palette(c, n),
       watertight: () => this.host.watertight(),
+      repair: (op) => this.host.repair(op),
     }, (done, of) => this.host.progress(`Applying ${recipe.name}…`, of ? done / of : 1));
     this.host.applied();
     return r;
@@ -237,7 +243,7 @@ export class RecipePanel {
     const d = dialog('Recipes', false, () => {});
     d.element.id = 'recipes-dialog';
     const body = h('div', { class: 'recipes' });
-    d.body.append(h('p', { class: 'small muted' }, 'A recipe does again what was recorded: the colours, fills (everything, a part, a region), stamps and making it watertight, with the Make watertight and Save settings. Brush strokes and paint from a model\'s own textures are listed but not done again. Fills and stamps land where they did against the model\'s box, so they suit models of a similar shape.'), body);
+    d.body.append(h('p', { class: 'small muted' }, 'A recipe does again what was recorded: the colours, fills (everything, a part, a region), stamps, making it watertight and the repairs on Repair, with the Repair and Save settings. Brush strokes and paint from a model\'s own textures are listed but not done again. Fills and stamps land where they did against the model\'s box, so they suit models of a similar shape.'), body);
     const fileInput = h('input', { type: 'file', accept: `${RECIPE_EXTENSION},.json`, class: 'hidden', id: 'recipe-file' });
     fileInput.onchange = async () => {
       const f = fileInput.files?.[0];

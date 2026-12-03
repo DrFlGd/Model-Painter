@@ -239,6 +239,47 @@ export class TriangleIndex {
     return face < 0 ? null : { face, d2: best };
   }
 
+  /**
+   * As `closest`, with a squared distance of the caller's own (`dist2`, which
+   * must be no less than the squared distance to the triangle's box, and
+   * Infinity to pass a triangle over): the triangle it gives least, within
+   * `within`; null for none.
+   */
+  nearest(x: number, y: number, z: number, dist2: (f: number) => number, within = Infinity): { face: number; d2: number } | null {
+    const B = this.box, N = this.node, O = this.order;
+    let best = within * within, face = -1;
+    let sp = 0;
+    this.stack[sp++] = 0;
+    while (sp) {
+      const id = this.stack[--sp], o = id * 6;
+      const ex = x < B[o] ? B[o] - x : x > B[o + 3] ? x - B[o + 3] : 0;
+      const ey = y < B[o + 1] ? B[o + 1] - y : y > B[o + 4] ? y - B[o + 4] : 0;
+      const ez = z < B[o + 2] ? B[o + 2] - z : z > B[o + 5] ? z - B[o + 5] : 0;
+      if (ex * ex + ey * ey + ez * ez > best) continue;
+      const count = N[id * 2 + 1];
+      if (count) {
+        for (let i = N[id * 2], e = i + count; i < e; i++) {
+          const f = O[i], d2 = dist2(f);
+          if (d2 < best) { best = d2; face = f; }
+        }
+        continue;
+      }
+      // the nearer child on top, so the best found early prunes the rest
+      const a = id + 1, b = N[id * 2];
+      this.grow(sp);
+      if (this.boxDist2(a, x, y, z) <= this.boxDist2(b, x, y, z)) { this.stack[sp++] = b; this.stack[sp++] = a; } else { this.stack[sp++] = a; this.stack[sp++] = b; }
+    }
+    return face < 0 ? null : { face, d2: best };
+  }
+
+  private boxDist2(id: number, x: number, y: number, z: number): number {
+    const B = this.box, o = id * 6;
+    const ex = x < B[o] ? B[o] - x : x > B[o + 3] ? x - B[o + 3] : 0;
+    const ey = y < B[o + 1] ? B[o + 1] - y : y > B[o + 4] ? y - B[o + 4] : 0;
+    const ez = z < B[o + 2] ? B[o + 2] - z : z > B[o + 5] ? z - B[o + 5] : 0;
+    return ex * ex + ey * ey + ez * ez;
+  }
+
   /** Bytes the index holds. */
   get bytes(): number { return this.order.byteLength + this.nodes * 32; }
 }

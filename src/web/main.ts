@@ -32,7 +32,8 @@ import { DEFAULT_SPOOLS, parseRecipeId } from '../core/mixing/recipes.ts';
 import { filamentName } from '../core/colour-name.ts';
 import { join } from '../core/zip-write.ts';
 import { insidePolygon, type FillMode, type FillRule } from '../core/paint-fill.ts';
-import { FINISH_DEFAULTS, type FinishSettings } from '../core/finish.ts';
+import { FINISH_DEFAULTS, type FinishSettings, type RepairOp } from '../core/finish.ts';
+import { repairDone, repairsInFinish } from '../core/repairs.ts';
 import { openEdges } from '../core/mesh.ts';
 import type { StampView } from '../core/paint-model.ts';
 import { oklab, type RGB } from '../core/colour.ts';
@@ -878,13 +879,15 @@ interface WorkState {
   finishInfo: FinishInfo | null;
   finishedWork: number;
   changes: number;
-  relief: { what: string; on: 'original' | 'finished'; before: Slot | null }[];
+  relief: ModelStep[];
   /** the Pose and Clean session of the original, as it was */
   source: { session: SourceSession; state: SourceSession['state']; faces: SourceSession['faces']; vsrc: Int32Array; stash: SourceSession['stash'] } | null;
   /** where the paint was in its own history */
   head: object | null;
 }
 interface ShapeStep { what: string; before: WorkState; after: WorkState }
+/** A step made on the model as opened or the edited one that put a new model in its place: a remesh step, or (`repair`) a repair on Repair; `before`: the model it replaced, while kept. */
+interface ModelStep { what: string; on: 'original' | 'finished'; before: Slot | null; repair?: boolean }
 const SHAPE_KEEP = 5;
 let shapeUndo: ShapeStep[] = [];
 let shapeRedo: ShapeStep[] = [];
@@ -977,6 +980,8 @@ function undoAny() {
     shapeUndo.pop();
     restoreWork(top.before);
     shapeRedo.push(top);
+    // (restoreWork set the buttons before the step was kept for Redo)
+    updateHistory();
     status(`Undone: ${top.what}. Redo puts it back.`);
     return;
   }
@@ -989,6 +994,7 @@ function redoAny() {
     shapeRedo.pop();
     restoreWork(top.after);
     shapeUndo.push(top);
+    updateHistory();
     status(`Redone: ${top.what}.`);
     return;
   }
@@ -1036,23 +1042,47 @@ function takeIn(s: Slot, which: 'original' | 'finished') {
   setMouse();
 }
 
+/** a number box on the Repair tab, kept in range (`d` when empty or not above 0) */
+function finishNumber(id: string, lo: number, hi: number, d: number) { const v = Number($<HTMLInputElement>(id).value); return Number.isFinite(v) && v > 0 ? Math.max(lo, Math.min(hi, v)) : d; }
+
+/** Make watertight's own settings; the repairs below it (gaps, loose bits, hollow, a flat bottom, a base) are made on the edited model on their own (repairOf). */
 function finishSettings(): FinishSettings {
-  const n = (id: string, lo: number, hi: number, d: number) => { const v = Number($<HTMLInputElement>(id).value); return Number.isFinite(v) && v > 0 ? Math.max(lo, Math.min(hi, v)) : d; };
-  const base = ($('finish-base').querySelector<HTMLButtonElement>('button.active')?.dataset.base ?? 'none') as FinishSettings['base'];
   return {
-    sheet: n('finish-sheet', 0.2, 20, FINISH_DEFAULTS.sheet),
+    ...FINISH_DEFAULTS,
+    sheet: finishNumber('finish-sheet', 0.2, 20, FINISH_DEFAULTS.sheet),
     fillHollows: $<HTMLInputElement>('finish-hollows').checked,
     capBottoms: $<HTMLInputElement>('finish-bottoms').checked,
-    closeGaps: $<HTMLInputElement>('finish-gaps').checked ? n('finish-gap-mm', 0.1, 20, 1) : 0,
-    loose: $<HTMLInputElement>('finish-loose').checked ? n('finish-loose-pct', 0.1, 100, 1) : 0,
-    flatten: $<HTMLInputElement>('finish-flatten').checked ? n('finish-flatten-mm', 0.1, 50, 0.6) : 0,
-    base,
-    baseHeight: n('finish-base-height', 0.4, 30, FINISH_DEFAULTS.baseHeight),
-    baseMargin: Math.max(0, Math.min(50, Number($<HTMLInputElement>('finish-base-margin').value) || 0)),
-    hollow: $<HTMLInputElement>('finish-hollow').checked ? n('finish-hollow-wall', 0.4, 20, 2) : 0,
-    drainHoles: Math.round(Math.max(0, Math.min(8, Number($<HTMLInputElement>('finish-drain-holes').value) || 0))),
-    drainDiameter: n('finish-drain-d', 0.5, 20, FINISH_DEFAULTS.drainDiameter),
   };
+}
+/** Make watertight's own settings in `s` (a FinishSettings, or one kept as JSON), to tell whether the edited model was made with others. */
+function watertightKey(s: Partial<FinishSettings> | string): string {
+  let o: Partial<FinishSettings> = {};
+  try { o = typeof s === 'string' ? JSON.parse(s) : s; } catch { /* none */ }
+  return JSON.stringify([o.sheet, o.fillHollows, o.capBottoms]);
+}
+const madeWithOthers = (info: FinishInfo) => watertightKey(info.request) !== watertightKey(finishSettings());
+
+/** The base chosen under Add a base. */
+const baseShape = (): 'round' | 'square' => ($('finish-base').querySelector<HTMLButtonElement>('button.active')?.dataset.base === 'square' ? 'square' : 'round');
+function setBaseShape(shape: unknown) {
+  if (shape !== 'round' && shape !== 'square') return;
+  for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('active', b.dataset.base === shape);
+}
+
+/** The repair a section of the Repair tab makes, with its values as they are. */
+function repairOf(kind: string | undefined): RepairOp | null {
+  switch (kind) {
+    case 'closeGaps': return { kind, width: finishNumber('finish-gap-mm', 0.1, 20, 1) };
+    case 'removeLoose': return { kind, percent: finishNumber('finish-loose-pct', 0.1, 100, 1) };
+    case 'hollow': return {
+      kind, wall: finishNumber('finish-hollow-wall', 0.4, 20, 2),
+      drainHoles: Math.round(Math.max(0, Math.min(2, Number($<HTMLInputElement>('finish-drain-holes').value) || 0))),
+      drainDiameter: finishNumber('finish-drain-d', 0.5, 20, FINISH_DEFAULTS.drainDiameter),
+    };
+    case 'flatten': return { kind, depth: finishNumber('finish-flatten-mm', 0.1, 50, 0.6) };
+    case 'base': return { kind, shape: baseShape(), height: finishNumber('finish-base-height', 0.4, 30, FINISH_DEFAULTS.baseHeight), margin: Math.max(0, Math.min(50, Number($<HTMLInputElement>('finish-base-margin').value) || 0)) };
+    default: return null;
+  }
 }
 
 /** The Finish tab's settings as they were last time. */
@@ -1064,27 +1094,17 @@ function loadFinishSettings() {
     if (!el || el.tagName !== 'INPUT') continue;
     if (el.type === 'checkbox') el.checked = !!v; else if (typeof v === 'string' || typeof v === 'number') el.value = String(v);
   }
-  if (typeof saved.base === 'string') for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('active', b.dataset.base === saved.base);
-  showFinishRows();
+  setBaseShape(saved.base);
 }
 function saveFinishSettings() {
   const out: Record<string, unknown> = {};
   for (const el of $('tab-finish').querySelectorAll<HTMLInputElement>('input')) out[el.id] = el.type === 'checkbox' ? el.checked : el.value;
-  out.base = finishSettings().base;
+  out.base = baseShape();
   try { localStorage.setItem(FINISH_KEY, JSON.stringify(out)); } catch { /* not kept */ }
 }
-function showFinishRows() {
-  $('finish-gaps-row').classList.toggle('hidden', !$<HTMLInputElement>('finish-gaps').checked);
-  $('finish-loose-row').classList.toggle('hidden', !$<HTMLInputElement>('finish-loose').checked);
-  $('finish-flatten-row').classList.toggle('hidden', !$<HTMLInputElement>('finish-flatten').checked);
-  $('finish-base-rows').classList.toggle('hidden', finishSettings().base === 'none');
-  $('finish-hollow-rows').classList.toggle('hidden', !$<HTMLInputElement>('finish-hollow').checked);
-}
-for (const el of $('tab-finish').querySelectorAll<HTMLInputElement>('input')) el.addEventListener('change', () => { showFinishRows(); saveFinishSettings(); renderFinish(); });
-for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => {
-  for (const x of $('finish-base').querySelectorAll('button')) x.classList.toggle('active', x === b);
-  showFinishRows(); saveFinishSettings(); renderFinish();
-};
+for (const el of $('tab-finish').querySelectorAll<HTMLInputElement>('input')) el.addEventListener('change', () => { saveFinishSettings(); renderFinish(); });
+for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => { setBaseShape(b.dataset.base); saveFinishSettings(); renderFinish(); };
+for (const b of $('tab-finish').querySelectorAll<HTMLButtonElement>('button[data-repair]')) b.onclick = () => { const op = repairOf(b.dataset.repair); if (op) void applyRepair(op); };
 holdToCompare($('finish-compare'));
 $('finish-back').onclick = () => void workFromOriginal();
 // Original | Edited under the view: Original shows the original to compare (until Edited, or any change)
@@ -1158,7 +1178,7 @@ for (const id of ['panel-body', 'view-tools', 'rtab-history']) for (const ev of 
 async function workFromOriginal() {
   if (!loaded || !other || shown !== 'finished' || jobs.busy) return;
   const lost = finishedWorkLost();
-  const text = `The edited model is put away${lost ? ` with what you did on it (${lost})` : ''}. You can then pose, repair or change the original, and Make watertight makes it again. Undo brings the edited model back.`;
+  const text = `The edited model is put away${lost ? `, and with it what you did on it: ${lost}` : ''}. You can then pose, repair or change the original, and Make watertight makes it again. Undo brings the edited model back.`;
   if (!(await ask('Start from original?', text, 'Start from original', 'work-original'))) return;
   if (!loaded || !other || shown !== 'finished') return;
   const before = workNow();
@@ -1181,6 +1201,7 @@ const originalSlot = (): Loaded | null => (shown === 'original' ? loaded : other
 
 function renderFinish() {
   renderChain();
+  renderRepairs();
   const o = originalSlot();
   if (!o) { $('finish-check').textContent = 'Open a model first.'; $('finish-result').classList.add('hidden'); return; }
   // how far the original is from a closed solid (looked at once)
@@ -1193,7 +1214,7 @@ function renderFinish() {
   box.classList.toggle('hidden', !finishInfo);
   if (!finishInfo) return;
   const changed = finishInfo.from !== changes;
-  const stale = changed || finishInfo.request !== JSON.stringify(finishSettings());
+  const stale = changed || madeWithOthers(finishInfo);
   $('finish-stale').classList.toggle('hidden', !stale);
   $('finish-stale').textContent = changed
     ? 'The original changed since this was made (its size, rotation or paint): make it again to take that in.'
@@ -1241,8 +1262,11 @@ function finishedWorkLost(): string {
   const f = finishedSlot();
   if (!f || !finishedWork) return '';
   const stampCount = stamps.stackOf(f.paint)?.records.length ?? 0;
-  const relief = stepsOn('finished').length;
+  const steps = stepsOn('finished');
+  const repairs = steps.filter((x) => x.repair).map((x) => lowerFirst(x.what));
+  const relief = steps.length - repairs.length;
   const parts = [
+    ...(repairs.length ? [`${repairs.length === 1 ? 'the repair' : `${repairs.length} repairs`} (${repairs.join('; ')})`] : []),
     ...(relief ? [plural(relief, 'relief step')] : []),
     ...(stampCount ? [plural(stampCount, 'stamp')] : []),
     'the paint and changes made on it',
@@ -1257,46 +1281,150 @@ async function runFinish() {
   if (lost && !(await ask('Make it watertight again?', `The edited model is made again from the original, so what you did on the edited model is replaced: ${lost}. Undo brings it back.`, 'Make it again', 'finish-again'))) return;
   if (!loaded || jobs.busy) return;
   const before = workNow();
-  // it is always made from the original
-  if (shown === 'finished') show('original');
-  const l = loaded;
-  const settings = finishSettings();
-  const request = JSON.stringify(settings);
-  const from = changes;
   const t0 = performance.now();
   progress('Making it watertight…', 0.01, () => jobs.cancel());
-  status(`Making ${l.model.name} watertight…`);
+  status(`Making ${(originalSlot() ?? loaded).model.name} watertight…`);
   $<HTMLButtonElement>('finish-run').disabled = true;
   try {
-    // the paint under the stamps goes, and the stamps are laid on the watertight model afresh
-    const stamped = stamps.stackOf(paint);
-    const sent = paint ? (stamped?.records.length ? unstamped(paint, stamped.under) : { colour: paint.faceMaterial.slice(), codes: new Map(paint.codes) }) : null;
-    const out = await jobs.finish(l.model.faceGroup, sent, settings, l.model.materials.length, (f, m) => progress(m, f));
-    progress('Showing it…', 0.99);
-    await frame();
-    dropOther();
-    const m = out.model;
-    const materials = l.model.materials.slice(), pictures = l.pictures.slice(), use = l.use.slice();
-    if (settings.base !== 'none' || settings.hollow > 0) { materials.push({ name: settings.base !== 'none' ? 'Base' : 'Inside', colour: [205, 205, 205] }); pictures.push(null); use.push('none'); }
-    dropRelief('finished');
-    other = makeSlot(m, { name: l.model.name, format: `${l.model.format}, made watertight`, materials, pictures, use, palette, names, look, from: l.model });
-    // the original's stamps stay stamps on it
-    if (stamped?.records.length && other.paint) carryStamps(stamped, stamps.stackOf(other.paint)!, { painted: 'under' });
-    const model = other.loaded.model;
-    const { model: _model, ...rest } = out;
-    finishInfo = { request, from, out: rest, triangles: model.mesh.triangles.length / 3, before: l.model.mesh.triangles.length / 3 };
-    show('finished');
-    edited();
-    finishedWork = 0;
-    recipePanel?.watertight();
+    const out = await watertightNow((f, m) => progress(m, f));
     recordStep('making it watertight', before);
     const secs = (performance.now() - t0) / 1000;
-    status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This edited model is the one you paint and save now; Original under the view shows the original to compare.`);
+    status(`Watertight in ${secs.toFixed(1)} s: ${plural(loaded!.model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This edited model is the one you paint and save now; Original under the view shows the original to compare.`);
   } catch (e) {
     status(e instanceof Cancelled ? 'Making it watertight stopped.' : `It couldn't be made watertight: ${errorText(e)}`);
   } finally {
     // the edited model made before stays the one worked on
     if (shown === 'original' && other) show('finished');
+    progress(null);
+    updateButtons();
+  }
+}
+
+/**
+ * Makes the edited model from the original, with Make watertight's settings
+ * as they are (Make watertight, and a repair asked for before there is an
+ * edited model), and shows it; throws when it can't be made. `at`: its
+ * progress. The caller keeps the step for Undo and shows the edited model
+ * again should it fail.
+ */
+async function watertightNow(at: (fraction: number, text: string) => void): Promise<FinishOutput> {
+  // it is always made from the original
+  if (shown === 'finished') show('original');
+  const l = loaded!;
+  const settings = finishSettings();
+  const request = JSON.stringify(settings);
+  const from = changes;
+  // the paint under the stamps goes, and the stamps are laid on the watertight model afresh
+  const stamped = stamps.stackOf(paint);
+  const sent = paint ? (stamped?.records.length ? unstamped(paint, stamped.under) : { colour: paint.faceMaterial.slice(), codes: new Map(paint.codes) }) : null;
+  const out = await jobs.finish(l.model.faceGroup, sent, settings, l.model.materials.length, at);
+  at(0.99, 'Showing it…');
+  await frame();
+  dropOther();
+  const m = out.model;
+  dropRelief('finished');
+  other = makeSlot(m, { name: l.model.name, format: `${l.model.format}, made watertight`, materials: l.model.materials.slice(), pictures: l.pictures.slice(), use: l.use.slice(), palette, names, look, from: l.model });
+  // the original's stamps stay stamps on it
+  if (stamped?.records.length && other.paint) carryStamps(stamped, stamps.stackOf(other.paint)!, { painted: 'under' });
+  const model = other.loaded.model;
+  const { model: _model, ...rest } = out;
+  finishInfo = { request, from, out: rest, triangles: model.mesh.triangles.length / 3, before: l.model.mesh.triangles.length / 3 };
+  show('finished');
+  edited();
+  finishedWork = 0;
+  recipePanel?.watertight();
+  return out;
+}
+
+// ---------- repairs on the edited model, one at a time ----------
+// Close narrow gaps, Remove loose bits, Hollow it out, Cut the bottom flat
+// and Add a base each make their repair on the edited model as it is now
+// (finish.ts repairSolid, in the worker, its paint, stamps, UVs, materials
+// and parts carried over by finish-map.ts) and put the result in its place,
+// as a remesh step does: one step of Undo, listed under Model steps on
+// History (after Made watertight, in order, with the remesh steps made on
+// it), and kept by a project. With no edited model yet, it is made first.
+
+/** what each repair does once the model is made watertight, for its section's text */
+const REPAIR_THEN: Record<string, string> = { closeGaps: 'closes the gaps', removeLoose: 'removes the loose bits', hollow: 'hollows it out', flatten: 'cuts the bottom flat', base: 'adds the base' };
+/** each repair while it is made, for the progress line */
+const REPAIR_DOING: Record<RepairOp['kind'], string> = { closeGaps: 'Closing narrow gaps', removeLoose: 'Removing loose bits', hollow: 'Hollowing it out', flatten: 'Cutting the bottom flat', base: 'Adding a base', fillHollows: 'Filling hollows', closeUnderside: 'Closing the underside' };
+const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+
+/** The repair buttons, and what they do first when there is no edited model yet. */
+function renderRepairs() {
+  const fin = !!finishedSlot();
+  for (const b of $('tab-finish').querySelectorAll<HTMLButtonElement>('button[data-repair]')) {
+    b.disabled = !loaded || jobs.busy;
+    const when = $(b.id.replace(/-run$/, '-when'));
+    when.classList.toggle('hidden', !loaded || fin);
+    when.textContent = `There is no edited model yet: this first makes it watertight, with the settings under Make watertight, then ${REPAIR_THEN[b.dataset.repair ?? ''] ?? 'repairs it'}, in one go.`;
+  }
+}
+
+/**
+ * Makes a repair on the edited model (making it first, when there is none)
+ * and puts the result in its place. Whether it changed the model: false when
+ * the repair found nothing to do (said so, and nothing replaced or kept) or
+ * failed.
+ */
+async function applyRepair(op: RepairOp): Promise<boolean> {
+  if (!loaded || jobs.busy) return false;
+  // the worker repairs the model shown: the edited one, not the original shown to compare
+  backToEdited();
+  if (shown === 'original' && other) show('finished');
+  const before = workNow();
+  const what = repairDone(op);
+  const first = !finishedSlot();
+  const t0 = performance.now();
+  progress(first ? 'Making it watertight…' : `${REPAIR_DOING[op.kind]}…`, 0.01, () => jobs.cancel());
+  status(first ? `Making ${loaded.model.name} watertight, then ${lowerFirst(REPAIR_DOING[op.kind])}…` : `${REPAIR_DOING[op.kind]}…`);
+  for (const b of $('tab-finish').querySelectorAll<HTMLButtonElement>('button[data-repair], #finish-run')) b.disabled = true;
+  let made = false, applied = false;
+  try {
+    if (first) { await watertightNow((f, m) => progress(m, f * 0.5)); made = true; }
+    const lo = made ? 0.5 : 0;
+    const cur = finishedSlot()!;
+    const l = cur.loaded;
+    modelChanged();
+    // a base or a hollow's inside is a material of its own (Base, Inside), painted colour 1
+    const materials = l.model.materials.slice(), pictures = l.pictures.slice(), use = l.use.slice();
+    const newName = op.kind === 'base' ? 'Base' : op.kind === 'hollow' ? 'Inside' : '';
+    let baseMaterial = newName ? materials.findIndex((x) => x.name === newName) : 0;
+    if (baseMaterial < 0) baseMaterial = materials.length;
+    // the paint under the stamps goes, and the stamps are laid on the repaired model afresh
+    const stamped = stamps.stackOf(cur.paint);
+    const sent = cur.paint ? (stamped?.records.length ? unstamped(cur.paint, stamped.under) : { colour: cur.paint.faceMaterial.slice(), codes: new Map(cur.paint.codes) }) : null;
+    const out = await jobs.repair(l.model.faceGroup, op, sent, baseMaterial, (f, m) => progress(m, lo + f * (1 - lo)), finishSettings().sheet);
+    if (!out.changed) {
+      status(`${made ? 'Made watertight. ' : ''}Nothing to change: ${out.notes.join(' ')} The edited model is as it was.`);
+      return false;
+    }
+    progress('Showing it…', 0.99);
+    await frame();
+    if (baseMaterial === materials.length && out.model.faceMaterial.includes(baseMaterial)) { materials.push({ name: newName, colour: [205, 205, 205] }); pictures.push(null); use.push('none'); }
+    const next = makeSlot(out.model, { name: l.model.name, format: l.model.format, materials, pictures, use, palette: cur.palette, names: cur.names, look: cur.look, from: l.model });
+    if (stamped?.records.length && next.paint) carryStamps(stamped, stamps.stackOf(next.paint)!, { painted: 'under' });
+    const replaced = putFinished(next);
+    reliefSteps.push({ what, on: 'finished', before: replaced, repair: true });
+    // keep the model before the first step and the last few
+    const mine = stepsOn('finished');
+    for (let i = 1; i < mine.length - RELIEF_KEEP; i++) if (mine[i].before) { dropSlot(mine[i].before); mine[i].before = null; }
+    edited();
+    applied = true;
+    recipePanel?.repaired(op);
+    const secs = (performance.now() - t0) / 1000;
+    status(`${what}${made ? ', after making it watertight' : ''} (${secs.toFixed(1)} s). ${out.notes.join(' ')} Undo, or Undo last under Model steps on History, takes it back.`);
+    return true;
+  } catch (e) {
+    const why = errorText(e);
+    if (e instanceof Cancelled) status(first && !made ? 'Making it watertight stopped.' : made ? 'Made watertight; the repair stopped.' : 'The repair stopped: the edited model is as it was.');
+    else status(first && !made ? `It couldn't be made watertight: ${why}` : made ? `Made watertight, but the repair couldn't be made: ${why}` : `The repair couldn't be made: ${why}`);
+    return false;
+  } finally {
+    // the edited model stays the one worked on
+    if (shown === 'original' && other) show('finished');
+    if (made || applied) recordStep(applied ? (made ? `making it watertight, then ${lowerFirst(what)}` : lowerFirst(what)) : 'making it watertight', before);
     progress(null);
     updateButtons();
   }
@@ -1328,7 +1456,8 @@ function makeSlot(m: FinishedModel, o: { name: string; format: string; materials
 // tab's Undo puts them back. Each step belongs to the one it was made on.
 const RELIEF_KEEP = 3;
 type ReliefOn = 'original' | 'finished';
-let reliefSteps: { what: string; on: ReliefOn; before: Slot | null }[] = [];
+/** the remesh steps, and the repairs made on the edited model (Repair tab), in the order made */
+let reliefSteps: ModelStep[] = [];
 /** The relief steps made on `on` (both when not given) forgotten. */
 function dropRelief(on?: ReliefOn) {
   for (const s of reliefSteps) if (!on || s.on === on) dropSlot(s.before);
@@ -1603,10 +1732,16 @@ function renderChain() {
   mark('ms-clean', !!loaded, onOrig, steps || off ? [steps ? plural(steps, 'step') : '', off ? `${plural(off, 'part')} left out` : ''].filter(Boolean).join(', ') : '');
   const ro = stepsOn('original').length, rf = stepsOn('finished').length;
   mark('ms-relief-original', ro > 0, onOrig, onOrig ? '' : plural(ro, 'step'));
-  const stale = !!finishInfo && (finishInfo.from !== changes || finishInfo.request !== JSON.stringify(finishSettings()));
-  mark('ms-watertight', !!fin, !onOrig, fin ? `the edited model${stale ? ', out of date: make it again on Repair' : ''}` : '');
+  const stale = !!finishInfo && (finishInfo.from !== changes || madeWithOthers(finishInfo));
+  // a project of 0.16.0 or before: Make watertight made the repairs ticked then itself
+  let also: RepairOp[] = [];
+  try { also = finishInfo ? repairsInFinish(JSON.parse(finishInfo.request)) : []; } catch { /* none */ }
+  mark('ms-watertight', !!fin, !onOrig, fin ? `the edited model${also.length ? `, made with: ${also.map((x) => lowerFirst(repairDone(x))).join('; ')}` : ''}${stale ? ', out of date: make it again on Repair' : ''}` : '');
   $('ms-watertight').classList.toggle('stale', !!fin && stale);
   mark('ms-relief-finished', !!fin && rf > 0, !onOrig, onOrig ? plural(rf, 'step') : '');
+  // the repairs made on the edited model are listed there too, in order with its remesh steps
+  const repairs = stepsOn('finished').filter((x) => x.repair).length;
+  $('ms-relief-finished-title').textContent = !repairs ? 'Remesh' : repairs === rf ? 'Repairs' : 'Repairs and remesh';
   // the Remesh steps of the model shown, under its own Remesh line
   const applied = $('relief-applied');
   const at = $(onOrig ? 'ms-relief-original' : 'ms-relief-finished');
@@ -1704,6 +1839,7 @@ function updateButtons() {
   $<HTMLButtonElement>('photo-paint').disabled = !has;
   for (const id of ['export-3mf', 'export-stl', 'export-glb']) $<HTMLButtonElement>(id).disabled = !has;
   $<HTMLButtonElement>('finish-run').disabled = !has || jobs.busy;
+  renderRepairs();
   const pieces = !!cut.pieces;
   if (!pieces && exportWhat === 'pieces') setExportWhat('model');
   const what = $<HTMLButtonElement>('export-what-pieces');
@@ -2887,7 +3023,7 @@ function pageState(): PageState {
   return {
     tab, tool, active,
     inputs: readInputs(inputRoots(), NOT_KEPT),
-    finishBase: finishSettings().base,
+    finishBase: baseShape(),
     cutWall: $<HTMLInputElement>('cut-wall').value,
     cutSpread: $<HTMLInputElement>('cut-spread').value,
     plan,
@@ -2932,6 +3068,7 @@ function reliefOf(on: ReliefOn, s: Slot): Pick<ProjectModel, 'relief'> {
   return {
     relief: {
       steps: steps.map((x) => x.what),
+      ...(steps.some((x) => x.repair) ? { repairs: steps.flatMap((x, i) => (x.repair ? [i] : [])) } : {}),
       ...(first ? { before: { ...slotProject(first), ...(on === 'original' ? madeFrom(first.loaded) : {}) } } : {}),
       ...(inlays.length ? { inlays } : {}),
     },
@@ -3155,7 +3292,7 @@ async function openProject(p: Project) {
   reliefSteps = [];
   const sides: [ReliefOn, ProjectModel | null, Slot | null, Slot | null][] = [['original', p.original, o, ob], ['finished', p.finished, f, fb]];
   for (const [on, pm, slot, before] of sides) {
-    pm?.relief?.steps.forEach((what, i) => reliefSteps.push({ what, on, before: i === 0 ? before : null }));
+    pm?.relief?.steps.forEach((what, i) => reliefSteps.push({ what, on, before: i === 0 ? before : null, ...(pm.relief!.repairs?.includes(i) ? { repair: true } : {}) }));
     if (slot && pm?.relief?.inlays) reliefTab.setInlays(slot.loaded.id, pm.relief.inlays);
   }
   // what was done on its edited model before it was saved isn't known: making it again asks first
@@ -3166,8 +3303,8 @@ async function openProject(p: Project) {
   // the settings, after the size (which sets how big the brush can be)
   if (page.inputs) writeInputs(inputRoots(), page.inputs, NOT_KEPT);
   for (const root of inputRoots()) for (const r of root.querySelectorAll<HTMLInputElement>('input[type="range"]')) fillSlider(r);
-  if (page.finishBase) for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('active', b.dataset.base === page.finishBase);
-  showFinishRows();
+  // (None, kept by a project of 0.16.0 or before, meant no base made with Make watertight: the choice stays)
+  setBaseShape(page.finishBase);
   showFillMode();
   if (page.cutWall) $<HTMLInputElement>('cut-wall').value = page.cutWall;
   if (page.cutSpread) $<HTMLInputElement>('cut-spread').value = page.cutSpread;
@@ -3268,6 +3405,7 @@ recipePanel = new RecipePanel($<HTMLButtonElement>('recipe-record'), $<HTMLButto
     renderPalette();
   },
   watertight: async () => { await runFinish(); return shown === 'finished' && !!finishInfo; },
+  repair: (op) => applyRepair(op),
   applied: () => { if (paint) setLook('painted'); updatePaintInfo(); updateButtons(); stage.render(); },
   open: async (src) => { const was = loaded; await openSource(src); return !!loaded && loaded !== was; },
   make3mf: async () => { const { name, parts } = await make3mf(); return { name, parts }; },
@@ -3404,6 +3542,8 @@ renderProject();
   get shown() { return shown; }, get project() { return project; }, library,
   /** the model put aside (the original, while the watertight one is worked on), and whether it is shown to compare */
   get other() { return other; }, get comparing() { return comparing; }, get latched() { return latched; },
+  /** how many shape steps (Make watertight, a repair, a remesh step…) Undo can take back */
+  get shapeSteps() { return shapeUndo.length; },
   /** the History or Export tab of the right panel, the Basic or Advanced part of Texture */
   showRight, showTexture,
   /** Paint from photos */

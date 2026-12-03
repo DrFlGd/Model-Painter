@@ -82,6 +82,8 @@ export interface ProjectModel {
 /** The relief steps made on a model: their names, oldest first, the model before the first, and the inlays the last made. */
 export interface ProjectRelief {
   steps: string[];
+  /** which of the steps (by place in `steps`) are repairs made on the Repair tab, not remesh steps (absent in older files: none) */
+  repairs?: number[];
   before?: ProjectModel;
   inlays?: ProjectInlay[];
 }
@@ -174,7 +176,7 @@ interface ModelEntry extends ExtrasEntry {
   /** the stamps' records; the paint under them is in stamps-*.  */
   stamps?: { records: StampRecord[]; under: number };
   source?: SourceEntry;
-  relief?: { steps: string[]; before?: ModelEntry; inlays?: { colour: number; volume: number; triangles: number; vertices: number }[] };
+  relief?: { steps: string[]; repairs?: number[]; before?: ModelEntry; inlays?: { colour: number; volume: number; triangles: number; vertices: number }[] };
 }
 interface ImportedEntry extends ExtrasEntry {
   name: string; format: string; units: ImportedModel['units']; notes: string[];
@@ -454,6 +456,7 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
   }
   async function addRelief(prefix: string, r: ProjectRelief): Promise<NonNullable<ModelEntry['relief']>> {
     const out: NonNullable<ModelEntry['relief']> = { steps: r.steps.map(String) };
+    if (r.repairs?.length) out.repairs = r.repairs.slice();
     if (r.before) out.before = await addModel(`${prefix}/relief-before`, r.before);
     if (r.inlays?.length) {
       out.inlays = [];
@@ -640,6 +643,10 @@ export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Proje
   }
   function relief(prefix: string, e: NonNullable<ModelEntry['relief']>): ProjectRelief {
     const out: ProjectRelief = { steps: e.steps.map(String) };
+    if (Array.isArray(e.repairs)) {
+      const at = e.repairs.filter((i) => Number.isInteger(i) && i >= 0 && i < out.steps.length);
+      if (at.length) out.repairs = at;
+    }
     if (e.before) out.before = model(`${prefix}/relief-before`, e.before);
     if (Array.isArray(e.inlays)) {
       out.inlays = e.inlays.map((p, i) => ({

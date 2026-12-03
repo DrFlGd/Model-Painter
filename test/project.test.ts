@@ -217,6 +217,19 @@ test('relief steps come back with the model before them and the inlays they made
   assert.equal(q.original.relief, undefined);
 });
 
+test('repairs made on the edited model are kept among its steps, told from the remesh steps', async () => {
+  const p = await project();
+  const f = p.finished!;
+  f.relief = { steps: ['Narrow gaps closed, up to 1 mm', 'Simplified', 'Hollowed, 2 mm wall, 1 drain hole 3 mm wide'], repairs: [0, 2] };
+  const q = await readProject(join(await writeProject(p)));
+  assert.deepEqual(q.finished!.relief!.steps, f.relief.steps);
+  assert.deepEqual(q.finished!.relief!.repairs, [0, 2]);
+  // remesh steps only (and a file of before): none are repairs
+  f.relief = { steps: ['Simplified'] };
+  const r = await readProject(join(await writeProject(p)));
+  assert.equal(r.finished!.relief!.repairs, undefined);
+});
+
 test('a project from a later version, or something else, is refused', async () => {
   const p = await project();
   const files = await unzip(join(await writeProject(p)));

@@ -194,11 +194,11 @@ export function installPrintSmarts(host: SmartsHost) {
     progress: host.progress,
     hollow: () => {
       host.setTab('repair');
-      const box = $<HTMLInputElement>('finish-hollow');
-      if (!box.checked) { box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); }
-      host.openSection(box);
-      $('finish-hollow-rows').scrollIntoView({ block: 'nearest' });
-      host.status('Set the walls and drain holes, then Make watertight: the inside comes out hollow.');
+      const wall = $<HTMLInputElement>('finish-hollow-wall');
+      host.openSection(wall);
+      $('repair-hollow-run').scrollIntoView({ block: 'nearest' });
+      wall.focus();
+      host.status('Set the walls and drain holes, then Hollow it out: the inside of the edited model comes out hollow.');
     },
     openPlate: plate,
     copy: (text, what) => void copy(text, what),

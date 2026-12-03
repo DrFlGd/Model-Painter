@@ -411,7 +411,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(r.palette.split(';').length === 2, `PLY painted from its vertex colours in 2 colours: ${r.palette}`);
 }
 
-// the Repair tab: a model of parts made watertight with a base, its paint carried over, saved, and the original back
+// the Repair tab: a model of parts made watertight, then a base added on its own, its paint carried over, saved, and the original back
 {
   const info = await open(['parts.obj', 'cube.mtl', 'quarters.png']);
   check(/26 triangles/.test(info), `the model of parts opens: ${info}`);
@@ -426,25 +426,71 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await goRight(page, 'export');
   const check0 = await page.textContent('#finish-check');
   check(/4 open edges/.test(check0), `the Repair tab says what is wrong with it: ${check0}`);
-  await page.click('#finish-base button[data-base="round"]');
-  await page.fill('#finish-base-height', '2');
+  // the repairs under Make watertight are each a button of their own, their values always showing (no ticks)
+  check(!(await page.$('#finish-gaps, #finish-loose, #finish-flatten, #finish-hollow, #finish-base button[data-base="none"]'))
+    && await page.isVisible('#finish-gap-mm') && await page.isVisible('#finish-loose-pct') && await page.isVisible('#finish-hollow-wall') && await page.isVisible('#finish-drain-holes') && await page.isVisible('#finish-drain-d') && await page.isVisible('#finish-flatten-mm') && await page.isVisible('#finish-base-height')
+    && (await page.locator('#tab-finish button[data-repair]:not([disabled])').count()) === 5 && await page.isVisible('#repair-base-when'),
+    'Close narrow gaps, Remove loose bits, Hollow it out, Cut the bottom flat and Add a base each show their values and a button, saying they make it watertight first');
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   const done = await page.textContent('#status');
   check(/^Watertight in/.test(done), `made watertight: ${done}`);
   const stats = await page.textContent('#finish-stats');
   const notes = await page.textContent('#finish-notes');
-  check(/Separate pieces1/.test(stats) && /2 parts joined|3 parts joined/.test(notes) && /thickened/.test(notes) && /round base/.test(notes), `what finishing did: ${stats} / ${notes}`);
-  const after = await page.evaluate(() => { const p = window.modelPainter.paint; const l = window.modelPainter.loaded; return { n: p.count, codes: p.codes.size, used: [...p.materialsUsed()].length, materials: l.model.materials.length, uvs: !!l.model.uvs }; });
-  check(after.n > before.n && after.codes > 0 && after.used >= 3 && after.materials === 2 && after.uvs, `the edited model keeps its paint and UVs, with a base: ${JSON.stringify(after)}`);
-  // paint on the edited model itself: making it again asks first, and Cancel keeps it
+  check(/Separate pieces1/.test(stats) && /2 parts joined|3 parts joined/.test(notes) && /thickened/.test(notes) && !/base/.test(notes), `what finishing did (and no more: a base is a repair of its own now): ${stats} / ${notes}`);
+  const watertight = await page.evaluate(() => ({ n: window.modelPainter.paint.count, id: window.modelPainter.loaded.id }));
+  check(await page.isHidden('#repair-base-when'), 'with an edited model, the repairs say nothing of making it first');
+  const repairState = () => page.evaluate(() => {
+    const mp = window.modelPainter, p = mp.paint, l = mp.loaded;
+    return {
+      id: l.id, n: p.count, codes: p.codes.size, used: [...p.materialsUsed()].length, materials: l.model.materials.length, uvs: !!l.model.uvs, shown: mp.shown,
+      listed: [...document.querySelectorAll('#relief-history li')].map((li) => li.textContent),
+      camera: mp.stage.camera.position.toArray().map((v) => v.toFixed(3)).join(','),
+    };
+  });
+  // nothing to do: one piece has no loose bits, so nothing is replaced, listed or kept for Undo
+  await page.evaluate(() => { document.getElementById('status').textContent = ''; });
+  const undoSteps = await page.evaluate(() => window.modelPainter.shapeSteps);
+  await page.click('#repair-loose-run');
+  await page.waitForFunction(() => /Nothing to change|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const loose = await repairState();
+  check(/^Nothing to change: No loose bits/.test(await page.textContent('#status')) && loose.id === watertight.id && loose.listed.length === 0 && (await page.evaluate(() => window.modelPainter.shapeSteps)) === undoSteps,
+    `Remove loose bits with none to remove says so and changes nothing: ${await page.textContent('#status')}`);
+  // a round base 2 mm thick, added to the edited model on its own: one step, listed under Made watertight, the view kept
+  await page.click('#finish-base button[data-base="round"]');
+  await page.fill('#finish-base-height', '2');
+  await page.dispatchEvent('#finish-base-height', 'change');
+  const camera0 = (await repairState()).camera;
+  await page.click('#repair-base-run');
+  await page.waitForFunction(() => /base added|couldn't|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const based = await page.textContent('#status');
+  const after = await repairState();
+  check(/^Round base added, 2 mm thick, 3 mm past the feet \(/.test(based) && /A round base [\d.]+ mm across and 2 mm thick added under it/.test(based), `a base added on its own: ${based}`);
+  check(after.id !== watertight.id && after.shown === 'finished' && after.n > watertight.n && after.n > before.n && after.codes > 0 && after.used >= 3 && after.materials === 2 && after.uvs && after.camera === camera0,
+    `the edited model keeps its paint and UVs, with a base in a material of its own, the view as it was: ${JSON.stringify(after)}`);
+  await goRight(page, 'history');
+  {
+    const msteps = await page.$$eval('#model-steps > li:not(.hidden) .ms-head b', (bs) => bs.map((b) => b.textContent).join(' → '));
+    check(msteps === 'Opened → Repairs → Made watertight → Repairs' && JSON.stringify(after.listed) === '["Round base added, 2 mm thick, 3 mm past the feet"]' && await page.isVisible('#relief-history') && !(await page.isDisabled('#relief-undo')),
+      `History lists the base after Made watertight, with its values: ${msteps}; ${after.listed}`);
+  }
+  // one Undo takes it back, Redo puts it back
+  await page.click('#undo');
+  const undone = await repairState();
+  check(undone.id === watertight.id && undone.n === watertight.n && undone.listed.length === 0 && /Undone: round base added/.test(await page.textContent('#status')), `Undo takes the base back: ${await page.textContent('#status')}`);
+  await page.click('#redo');
+  const redone = await repairState();
+  check(redone.id === after.id && JSON.stringify(redone.listed) === JSON.stringify(after.listed), `and Redo puts it back: ${await page.textContent('#status')}`);
+  await goRight(page, 'export');
+  // paint on the edited model itself: making it again asks first, naming the base as work lost, and Cancel keeps it
   const own = await page.evaluate(() => { const p = window.modelPainter.paint; p.paintFaces([0], 1); return Array.from(p.faceMaterial).join(''); });
+  await page.evaluate(() => { document.getElementById('status').textContent = 'Base kept.'; });
   await page.click('#finish-run');
   await page.waitForSelector('dialog#finish-again', { timeout: 10000 });
   const asked = await page.textContent('dialog#finish-again');
   await page.click('#finish-again-no');
   const kept = await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''));
-  check(/is replaced/.test(asked) && kept === own && /Watertight in/.test(await page.textContent('#status')), `making it watertight again asks before losing what was done on it, and Cancel keeps it: ${asked}`);
+  check(/is replaced/.test(asked) && /the repair \(round base added, 2 mm thick, 3 mm past the feet\)/.test(asked) && kept === own && /Base kept/.test(await page.textContent('#status')), `making it watertight again asks before losing what was done on it, the base named, and Cancel keeps it: ${asked}`);
   // the original, to compare: shown only while Compare is held; the edited model stays the one painted and saved
   const seen = () => page.evaluate(() => {
     const mp = window.modelPainter, o = mp.other;
@@ -470,7 +516,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   // the model steps on History: what was done, in order, the model worked on marked
   const msteps = await page.$$eval('#model-steps > li:not(.hidden) .ms-head b', (bs) => bs.map((b) => b.textContent).join(' → '));
   const current = await page.$$eval('#model-steps > li.current .ms-head b', (bs) => bs.map((b) => b.textContent).join(', '));
-  check(/^Opened → Repairs → Made watertight$/.test(msteps) && current === 'Made watertight' && /the edited model/.test(await page.textContent('#ms-watertight-info')),
+  check(/^Opened → Repairs → Made watertight → Repairs$/.test(msteps) && current === 'Made watertight, Repairs' && /the edited model/.test(await page.textContent('#ms-watertight-info')),
     `the model steps show what was done, the edited model worked on: ${msteps}; current: ${current}`);
   await goRight(page, 'export');
   // Original | Edited under the view: Original stays (latched) to compare, nothing painted on it, and Edited goes back
@@ -540,9 +586,16 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(/is colour 4 now/.test(await page.textContent('#status')), `the edited model paints: ${await page.textContent('#status')}`);
   await goTab(page, 'finish');
   check(await page.isHidden('#finish-stale'), 'painting the edited model does not make it out of date');
-  await page.click('#finish-base button[data-base="none"]');
+  // a repair's values are not Make watertight's: changing one leaves it as made; Make watertight's own say it was made with others
+  await page.fill('#finish-base-height', '4');
+  await page.dispatchEvent('#finish-base-height', 'change');
+  check(await page.isHidden('#finish-stale'), 'a repair\'s value changed does not make the edited model out of date');
+  await page.fill('#finish-sheet', '2');
+  await page.dispatchEvent('#finish-sheet', 'change');
   check(await page.isVisible('#finish-stale'), `other settings say it was made with others: ${await page.textContent('#finish-stale')}`);
-  await page.click('#finish-base button[data-base="round"]');
+  await page.fill('#finish-sheet', '1.2');
+  await page.dispatchEvent('#finish-sheet', 'change');
+  check(await page.isHidden('#finish-stale'), 'and its settings put back, it is not');
 }
 
 // the Cut tab: the painted watertight model cut across Z with pegs, its paint carried onto the pieces, each piece saved laid
@@ -678,6 +731,17 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(await page.isHidden('#finish-stale'), 'the edited model is not out of date after opening');
   const original = await page.evaluate(() => ({ n: window.modelPainter.other.paint.count, codes: window.modelPainter.other.paint.codes.size }));
   check(original.n === 26 && original.codes > 0, `and the original, with its own paint: ${JSON.stringify(original)}`);
+  // the base added on the edited model: kept as a repair, listed again under Made watertight, and Undo last still takes it back
+  await goRight(page, 'history');
+  const listed = await page.$$eval('#relief-history li', (lis) => lis.map((li) => li.textContent));
+  check(JSON.stringify(head.models.finished?.relief?.repairs) === '[0]' && JSON.stringify(listed) === '["Round base added, 2 mm thick, 3 mm past the feet"]'
+    && (await page.textContent('#ms-relief-finished-title')) === 'Repairs' && await page.isVisible('#relief-history'),
+    `the project keeps the repair, listed under Model steps: ${JSON.stringify(head.models.finished?.relief)} ${listed}`);
+  const withBase = await page.evaluate(() => window.modelPainter.paint.count);
+  await page.click('#relief-undo');
+  const without = await page.evaluate(() => ({ n: window.modelPainter.paint.count, materials: window.modelPainter.loaded.model.materials.length, listed: document.querySelectorAll('#relief-history li').length }));
+  check(without.n < withBase && without.materials === 1 && without.listed === 0 && /The last step is undone/.test(await page.textContent('#status')), `Undo last takes the base off the reopened project: ${JSON.stringify(without)}`);
+  await goRight(page, 'export');
 }
 
 // the Pose tab: a rigged GLB posed by an animation's frame and a bone turned, its paint kept on the same faces;
@@ -1424,7 +1488,6 @@ await page.dispatchEvent('#brush-num', 'change');
   check((await records()).length === 1 && s1.every((a, i) => near(a, s0[i] ?? 0, 0.03)) && /stamps/.test(await statusText()), `mirrored, the stamp stays a stamp: ${s0.join(', ')} → ${s1.join(', ')} (${await statusText()})`);
   // made watertight, the edited model has it as a stamp too
   await goTab(page, 'finish');
-  await page.click('#finish-base button[data-base="none"]');
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   const s2 = await areas();
@@ -1728,20 +1791,42 @@ await smokeMixing({ page, check, open, out, unzip });
   check(/can't start another program/.test(await page.textContent('#slicer-dialog')), 'Open in slicer explains itself in a browser');
   await page.keyboard.press('Escape');
 
-  // hollowed on the Repair tab (Make watertight): walls and a drain hole, its paint on the outside
+  // hollowed on the Repair tab: with no edited model yet, Hollow it out makes it watertight and hollows it in one go
   await page.click('#check-hollow');
-  check(await page.isChecked('#finish-hollow') && await page.isVisible('#finish-hollow-rows'), 'Hollow it goes to Repair, hollowing on');
-  check((await page.getAttribute('#repair-tab-button', 'aria-selected')) === 'true' && await page.isVisible('#finish-hollow-wall'), 'on the Repair tab, its wall thickness showing');
+  check((await page.getAttribute('#repair-tab-button', 'aria-selected')) === 'true' && await page.isVisible('#finish-hollow-wall') && await page.isVisible('#finish-drain-holes') && await page.isVisible('#finish-drain-d')
+    && (await page.evaluate(() => document.activeElement?.id)) === 'finish-hollow-wall', 'Hollow it goes to Repair, its wall thickness, drain holes and their diameter showing');
+  const hollowWhen = await page.textContent('#repair-hollow-when');
+  check(await page.isVisible('#repair-hollow-when') && /no edited model yet: this first makes it watertight, with the settings under Make watertight, then hollows it out/.test(hollowWhen), `with no edited model yet, the section says it is made watertight first: ${hollowWhen}`);
   await page.fill('#finish-hollow-wall', '3');
   await page.dispatchEvent('#finish-hollow-wall', 'change');
-  await page.click('#finish-base button[data-base="none"]');
-  await page.click('#finish-run');
-  await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
-  const hollowNotes = await page.textContent('#finish-notes');
-  const vol = await page.textContent('#finish-stats');
-  const inside = await page.evaluate(() => window.modelPainter.loaded.model.materials.map((m) => m.name).join(', '));
-  check(/Hollowed with 3 mm walls/.test(hollowNotes) && /drain hole/.test(hollowNotes) && /Inside/.test(inside), `hollowed: ${hollowNotes} (${vol}; ${inside})`);
-  await page.uncheck('#finish-hollow');
+  // one progress line from start to end: it goes away once, at the end, and is past half way when the hollowing starts
+  await page.evaluate(() => {
+    const box = document.getElementById('progress'), bar = document.getElementById('progress-bar'), text = document.getElementById('progress-text');
+    const seen = window.hollowProgress = { hidden: 0, shown: false, hollowingAt: -1 };
+    new MutationObserver(() => {
+      if (box.classList.contains('hidden')) { if (seen.shown) seen.hidden++; return; }
+      seen.shown = true;
+      if (seen.hollowingAt < 0 && /Hollowing it/.test(text.textContent)) seen.hollowingAt = parseFloat(bar.style.width) || 0;
+    }).observe(box, { attributes: true, subtree: true, childList: true, characterData: true });
+  });
+  const steps0 = await page.evaluate(() => window.modelPainter.shapeSteps);
+  await page.click('#repair-hollow-run');
+  await page.waitForFunction(() => /^Hollowed|couldn't|stopped/.test(document.getElementById('status').textContent), null, { timeout: 180000 });
+  const hollowSaid = await page.textContent('#status');
+  const hollowed = await page.evaluate(() => ({
+    shown: window.modelPainter.shown, inside: window.modelPainter.loaded.model.materials.map((m) => m.name).join(', '), steps: window.modelPainter.shapeSteps,
+    listed: [...document.querySelectorAll('#relief-history li')].map((li) => li.textContent), made: !document.getElementById('finish-result').classList.contains('hidden'),
+    progress: window.hollowProgress,
+  }));
+  check(/^Hollowed, 3 mm wall, 1 drain hole 3 mm wide, after making it watertight/.test(hollowSaid) && /Hollowed with 3 mm walls/.test(hollowSaid) && /drain hole/.test(hollowSaid)
+    && hollowed.shown === 'finished' && hollowed.made && /Inside/.test(hollowed.inside) && JSON.stringify(hollowed.listed) === '["Hollowed, 3 mm wall, 1 drain hole 3 mm wide"]',
+    `made watertight, then hollowed: ${hollowSaid} (${JSON.stringify(hollowed)})`);
+  check(hollowed.steps === steps0 + 1 && hollowed.progress.shown && hollowed.progress.hidden === 1 && hollowed.progress.hollowingAt >= 50, `as one run, with one progress line, and one step for Undo: ${JSON.stringify(hollowed)}`);
+  await page.click('#undo');
+  check(await page.evaluate(() => window.modelPainter.shown === 'original' && !window.modelPainter.other) && /Undone: making it watertight, then hollowed/.test(await page.textContent('#status')),
+    `one Undo takes both back: ${await page.textContent('#status')}`);
+  await page.click('#redo');
+  check(await page.evaluate(() => window.modelPainter.shown === 'finished' && window.modelPainter.loaded.model.materials.some((m) => m.name === 'Inside')), 'and Redo puts both back');
 }
 
 // ---------- opening over unsaved work: autosave keeps it, or (autosave off) it asks first ----------
@@ -1763,6 +1848,85 @@ await smokeMixing({ page, check, open, out, unzip });
   await page.waitForFunction(() => /triangle/.test(document.getElementById('model-info').textContent), null, { timeout: 30000 });
   check(await page.evaluate(() => window.modelPainter.loaded.id) !== name0, 'and Close it opens the new one');
   await page.check('#autosave');
+}
+
+// ---------- repairs on Repair: recorded as steps of their own and made again by a recipe, a recipe of 0.16.0's ticks
+// made as repairs, and Start from original naming them as work lost ----------
+{
+  const repaired = () => page.evaluate(() => {
+    const mp = window.modelPainter, P = mp.loaded.model.mesh.positions;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 2; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); }
+    return {
+      shown: mp.shown, height: Number((hi - lo).toFixed(2)), listed: [...document.querySelectorAll('#relief-history li')].map((li) => li.textContent),
+      steps: [...document.querySelectorAll('#model-steps > li:not(.hidden)')].map((li) => li.querySelector('.ms-head b').textContent).join(' → '),
+    };
+  });
+  const applyRecipe = async (name) => {
+    await page.evaluate(() => { document.getElementById('recipe-info').textContent = ''; });
+    await page.click('#recipes');
+    await page.waitForSelector('#recipes-dialog .recipe');
+    await page.locator('#recipes-dialog .recipe').filter({ hasText: name }).first().locator('.recipe-apply').click();
+    await page.waitForFunction(() => /steps? done|couldn't be applied/.test(document.getElementById('recipe-info').textContent), null, { timeout: 180000 });
+    return page.textContent('#recipe-info');
+  };
+  await open(['cube.obj', 'cube.mtl', 'quarters.png']);
+  await paintAndSave('repair-cube', 3);
+  await goTab(page, 'finish');
+  await page.click('#finish-run');
+  await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  // recorded: the bottom cut flat, 0.5 mm, on the edited model
+  await page.click('#recipe-record');
+  await page.fill('#finish-flatten-mm', '0.5');
+  await page.dispatchEvent('#finish-flatten-mm', 'change');
+  await page.click('#repair-flatten-run');
+  await page.waitForFunction(() => /^Bottom cut flat|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const flat = await repaired();
+  const recording = await page.textContent('#recipe-info');
+  check(flat.height === 39.5 && JSON.stringify(flat.listed) === '["Bottom cut flat, 0.5 mm off"]' && /Recording: 1 step\. Cut 0\.5 mm off the bottom\./.test(recording),
+    `the bottom cut flat on the edited model, listed, and recorded as a step of its own: ${JSON.stringify(flat)} ${recording}`);
+  await page.click('#recipe-record');
+  await page.waitForSelector('#recipe-name-dialog');
+  await page.fill('#recipe-name', 'Flat bottom');
+  await page.click('#recipe-name-ok');
+  await page.waitForFunction(() => /Kept the recipe/.test(document.getElementById('recipe-info').textContent));
+  // Start from original: the question names the repair as work lost, and it goes from History
+  await goRight(page, 'history');
+  await page.click('#finish-back');
+  await page.waitForSelector('dialog#work-original', { timeout: 10000 });
+  const lost = await page.textContent('dialog#work-original');
+  await page.click('#work-original-yes');
+  await page.waitForFunction(() => /Working on the original again/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
+  const fromOriginal = await repaired();
+  check(/the repair \(bottom cut flat, 0\.5 mm off\)/.test(lost) && fromOriginal.shown === 'original' && fromOriginal.height === 40 && fromOriginal.listed.length === 0 && await page.isHidden('#ms-relief-finished'),
+    `Start from original names the repair as lost, and drops it: ${lost} ${JSON.stringify(fromOriginal)}`);
+  await goRight(page, 'export');
+  // the recipe on a fresh cube: with no edited model yet, it is made watertight first, then cut flat, listed after Made watertight
+  await open(['cube.obj', 'cube.mtl', 'quarters.png']);
+  const said = await applyRecipe('Flat bottom');
+  const again = await repaired();
+  check(/1 step done/.test(said) && again.shown === 'finished' && again.height === 39.5 && JSON.stringify(again.listed) === '["Bottom cut flat, 0.5 mm off"]' && again.steps === 'Opened → Repairs → Made watertight → Repairs',
+    `the recipe makes the repair again: ${said} ${JSON.stringify(again)}`);
+  // a recipe of 0.16.0: Make watertight with Cut the bottom flat (1 mm) ticked does the same, as Make watertight and then the repair
+  const old = {
+    format: 'model-painter-recipe', version: 1, name: 'Flat bottom of 0.16.0', created: Date.now(),
+    settings: {
+      finish: { 'finish-bottoms': true, 'finish-hollows': true, 'finish-sheet': '1.2', 'finish-gaps': false, 'finish-gap-mm': '1', 'finish-loose': false, 'finish-loose-pct': '1', 'finish-hollow': false, 'finish-hollow-wall': '2', 'finish-drain-holes': '1', 'finish-drain-d': '3', 'finish-flatten': true, 'finish-flatten-mm': '1', 'finish-base-height': '3', 'finish-base-margin': '3' },
+      base: 'none', save: {},
+    },
+    steps: [{ kind: 'watertight' }],
+  };
+  writeFileSync(join(out, 'old.mprecipe.json'), JSON.stringify(old));
+  await open(['cube.obj', 'cube.mtl', 'quarters.png']);
+  await page.click('#recipes');
+  await page.waitForSelector('#recipes-dialog .recipe');
+  await page.setInputFiles('#recipe-file', join(out, 'old.mprecipe.json'));
+  await page.waitForFunction(() => /Flat bottom of 0\.16\.0/.test(document.getElementById('recipes-dialog').textContent));
+  await page.keyboard.press('Escape');
+  const oldSaid = await applyRecipe('Flat bottom of 0.16.0');
+  const oldDone = await repaired();
+  check(/2 steps done/.test(oldSaid) && oldDone.shown === 'finished' && oldDone.height === 39 && JSON.stringify(oldDone.listed) === '["Bottom cut flat, 1 mm off"]' && (await page.inputValue('#finish-flatten-mm')) === '1',
+    `an old recipe with Cut the bottom flat ticked still cuts it flat, now as a repair after Make watertight: ${oldSaid} ${JSON.stringify(oldDone)}`);
 }
 
 // ---------- the Remesh tab: raised and sunk colours, texture, simplify; the walls measured on Print Review ----------
@@ -1822,7 +1986,6 @@ await smokeMixing({ page, check, open, out, unzip });
   check(/is colour 3 now/.test(await page.textContent('#status')), `the result paints by hand: ${await page.textContent('#status')}`);
   await page.click('#paint-tools button[data-tool="brush"]');
   await goTab(page, 'finish');
-  await page.click('#finish-base button[data-base="none"]');
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   check(/Watertight in/.test(await page.textContent('#status')), `and is made watertight: ${await page.textContent('#status')}`);
@@ -1846,7 +2009,6 @@ await smokeMixing({ page, check, open, out, unzip });
   await goRight(page, 'export');
   await page.uncheck('#relief-d-mesh-only');
   await goTab(page, 'finish');
-  await page.click('#finish-base button[data-base="none"]');
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   await goTab(page, 'relief');

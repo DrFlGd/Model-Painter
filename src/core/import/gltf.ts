@@ -180,6 +180,11 @@ export async function importGltf(src: FileSource): Promise<ImportedModel> {
     const d = mw?.detailNormal;
     const detail = d && await mapOf(d, d.repeat);
     if (detail) maps.detailNormal = typeof d.strength === 'number' ? { ...detail, strength: d.strength } : detail;
+    // a file with the interchange marker has its normal maps OpenGL style by contract (§4.2); others may not, so Displace may read it from the picture
+    if (typeof gltf.asset?.extras?.modelWorkshop?.version === 'number') {
+      if (maps.normal) maps.normal.green = 'opengl';
+      if (maps.detailNormal) maps.detailNormal.green = 'opengl';
+    }
     return maps.normal || maps.height || maps.detailNormal ? maps : null;
   };
   const materialIndex = new Map<number, number>();
