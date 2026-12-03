@@ -2092,6 +2092,7 @@ handles = new PartHandles({
   changed: () => renderHint(),
   takeOver: () => {
     if (measurer?.active) setMeasuring(false);
+    if (layFlat?.active) void layFlat.setActive(false);
     if (document.getElementById('turn-free')?.getAttribute('aria-pressed') === 'true') $('turn-free').click();
   },
 });
@@ -4235,9 +4236,10 @@ layFlat = new LayFlatTool({
   changed: () => {
     const on = !!layFlat?.active;
     for (const id of ['turn-lay-flat', 'rail-lay-flat']) { const b = $(id); b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); }
-    // one tool on the model at a time: Measure and Select on the model put down
+    // one tool on the model at a time: Measure, Select on the model and the part handles put down
     if (on && measurer?.active) setMeasuring(false);
     if (on && selectTool.selecting()) $('clean-pick').click();
+    if (on) handles?.setMode(null);
     setMouse();
   },
 });
