@@ -38,6 +38,10 @@
   --select: #5aa9ff;
   --select-soft: #22324a;
   --select-ink: #8fc4ff;
+  /* X, Y and Z in Measure's labels, as text on --panel */
+  --axis-x: #ef5350;
+  --axis-y: #66bb6a;
+  --axis-z: #5aa9ff;
   --ok: #6fd88a;
   --warn: #f5bd5a;
   --err: #ff7f7f;
@@ -75,6 +79,9 @@
   --select: #1d6fd1;
   --select-soft: #dcebff;
   --select-ink: #1559ab;
+  --axis-x: #c62828;
+  --axis-y: #2e7d32;
+  --axis-z: #1565c0;
   --ok: #1a7f45;
   --warn: #9a5b00;
   --err: #c22a2a;

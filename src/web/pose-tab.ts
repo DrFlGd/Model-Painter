@@ -63,6 +63,8 @@ export class PoseTab {
     this.bones.renderOrder = 10;
     this.bones.visible = false;
     stage.extras.add(this.handle, this.bones);
+    // the bones and the rings stay whole under the section view
+    this.handle.userData.noSection = this.bones.userData.noSection = this.gizmo.getHelper().userData.noSection = true;
     this.gizmo.addEventListener('dragging-changed', (e) => {
       stage.controls.enabled = !e.value;
       if (e.value) this.startDrag(); else void this.endDrag();

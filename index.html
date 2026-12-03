@@ -62,6 +62,11 @@
               <button type="button" role="menuitemradio" data-press="show-edited" data-check="pressed" aria-checked="false">Edited</button>
             </div>
             <button type="button" role="menuitemcheckbox" data-press="aid-side-by-side" data-check="pressed" aria-checked="false">Side by side: textures and paint</button>
+            <div class="menu-group" role="group" aria-labelledby="menu-inspect">
+              <span class="menu-label" id="menu-inspect">Inspect</span>
+              <button type="button" role="menuitemcheckbox" data-press="aid-section" data-check="pressed" aria-checked="false">Section</button>
+              <button type="button" role="menuitemcheckbox" data-press="view-measure" data-check="pressed" aria-checked="false" data-key="M">Measure</button>
+            </div>
             <div class="menu-sep" role="separator"></div>
             <button type="button" role="menuitemcheckbox" data-press="panel-collapse" data-check="expanded" aria-checked="true">Settings panel</button>
             <button type="button" role="menuitemcheckbox" data-press="right-collapse" data-check="expanded" aria-checked="true">Scene and Export panel</button>
@@ -166,7 +171,7 @@
           <div class="rail-sep" aria-hidden="true"></div>
           <div class="rail-group" id="paint-tools-rare" role="group" aria-label="More paint tools">
             <button type="button" class="rail-btn" data-tool="corners" data-icon="corners" aria-pressed="false" title="Corners: click corners, fill inside (L)"><span class="rail-name">Corners</span></button>
-            <button type="button" class="rail-btn" data-tool="measure" data-icon="measure" aria-pressed="false" title="Measure: click two points to measure between them (M)"><span class="rail-name">Measure</span></button>
+            <button type="button" class="rail-btn" data-tool="measure" data-icon="measure" aria-pressed="false" title="Measure: click on the model for a distance, a wall's thickness or an angle (M, in every workspace)"><span class="rail-name">Measure</span></button>
           </div>
           <button type="button" class="rail-btn" id="rail-paint-more" data-icon="more" aria-pressed="false" title="More tools: line, shape, band, height, pattern, parts and clean up"><span class="rail-name">More</span></button>
         </div>
@@ -698,6 +703,7 @@
             </div>
             <div id="tool-measure" class="tool hidden">
               <p id="measure-info" class="small muted">Click two points on the model.</p>
+              <p class="small muted">Distance, a wall's thickness or an angle: choose by the Measure button over the view, where Measure is in every workspace (M). The measurements stay until Clear.</p>
               <div class="row"><button id="measure-clear">Clear</button></div>
             </div>
             <div id="tool-pick" class="tool hidden">
@@ -859,6 +865,15 @@
               <button type="button" class="icon" data-view="iso" data-icon="home" aria-label="Iso view" title="Iso view: from the front right, above (numpad 0)"></button>
               <button id="view-fit" class="icon" data-icon="fit" title="Fit the model in view (F)" aria-label="Fit in view"></button>
               <button id="view-move" class="icon" data-icon="hand" aria-pressed="false" title="Move the view: drag to slide it across (H). You can also hold Space and drag, or drag with the middle mouse button." aria-label="Move the view"></button>
+              <button type="button" id="view-measure" class="icon" data-icon="measure" aria-pressed="false" aria-controls="measure-bar" title="Measure: click on the model for a distance, a wall's thickness or an angle; the measurements stay until Clear (M, Esc to put it down)" aria-label="Measure"></button>
+            </div>
+            <div class="measure-bar hidden" id="measure-bar" role="group" aria-label="Measure">
+              <div class="segmented measure-modes" id="measure-modes" role="group" aria-label="What to measure">
+                <button type="button" data-measure="distance" data-icon="ruler" aria-pressed="true" class="active" title="Distance: click two points; near a corner a point snaps to it">Distance</button>
+                <button type="button" data-measure="thickness" data-icon="thickness" aria-pressed="false" title="Wall: click a point; how thick the wall is there, straight in to the other side">Wall</button>
+                <button type="button" data-measure="angle" data-icon="angle" aria-pressed="false" title="Angle: click two faces; the angle between the ways they face">Angle</button>
+              </div>
+              <div class="measure-foot"><span class="measure-count" id="measure-count"></span><button type="button" id="measure-bar-clear" data-icon="clear" title="Take every measurement off the view">Clear</button></div>
             </div>
           </div>
         </div>
@@ -880,6 +895,18 @@
           <g data-axis="z" class="axis axis-z"><line x1="0" y1="0" x2="0" y2="-30" /><circle cx="0" cy="-30" r="8" /><text x="0" y="-30">Z</text></g>
         </svg>
         <div class="stage-bottom">
+          <div class="section-bar tool-group hidden" id="section-bar" role="group" aria-label="Section">
+            <span class="section-name" aria-hidden="true">Cut across</span>
+            <div class="segmented section-axis" id="section-axis" role="group" aria-label="Cut across">
+              <button type="button" data-axis="x" aria-pressed="false" title="Cut across X: from the left to the right">X</button>
+              <button type="button" data-axis="y" aria-pressed="true" class="active" title="Cut across Y: from the front to the back">Y</button>
+              <button type="button" data-axis="z" aria-pressed="false" title="Cut across Z: from the bottom to the top">Z</button>
+            </div>
+            <input type="range" id="section-pos" min="0" max="100" step="0.1" value="50" aria-label="Where it cuts" title="Where it cuts, across the model" />
+            <span class="val"><input type="number" id="section-pos-num" min="0" max="100" step="0.1" value="50" aria-label="Where it cuts, in mm" /><span class="unit">mm</span></span>
+            <button type="button" id="section-flip" data-icon="flip" title="Flip: keep the other side">Flip</button>
+            <label class="check section-cap" title="Fill the cut so walls read as solid: the inside of the model drawn in a hatched tint"><input type="checkbox" id="section-cap" checked /><span>Show the cut face</span></label>
+          </div>
           <div class="view-bars" id="view-bars">
             <div class="tool-group segmented show-which hidden" id="show-which" role="group" aria-label="Which model is shown">
               <button type="button" id="show-original" aria-pressed="true" class="active" data-icon="file" title="The model as opened. Once there is an edited model, this shows the original to compare, and nothing can be changed on it"><span class="bar-name">Original</span></button>
@@ -894,6 +921,7 @@
             <div class="view-bar tool-group segmented view-aids hidden" id="view-aids" role="group" aria-label="Display aids">
               <button type="button" id="aid-wireframe" aria-pressed="false" data-icon="wireframe" title="Wireframe: every triangle's edges drawn over the model, however it is shown"><span class="bar-name">Wireframe</span></button>
               <button type="button" id="aid-overhangs" aria-pressed="false" data-icon="overhang" title="Overhangs: each face shaded by how far it leans out over empty space, green to red past the overhang set on Print Review (red needs support)"><span class="bar-name">Overhangs</span></button>
+              <button type="button" id="aid-section" aria-pressed="false" aria-controls="section-bar" data-icon="section" title="Section: cut the model by a plane to see inside it, in every workspace; drag its round handle or set it under the view. Nothing on the model changes"><span class="bar-name">Section</span></button>
               <button type="button" id="aid-side-by-side" aria-pressed="false" data-icon="sideBySide" disabled title="Side by side: the model in its textures on the left, its paint on the right, split by a divider you drag"><span class="bar-name">Side by side</span></button>
             </div>
           </div>

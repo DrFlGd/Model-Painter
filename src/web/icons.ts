@@ -213,6 +213,9 @@ const ICONS = {
 
   weld: P('M4 6.5l6 5.5-6 5.5M20 6.5L14 12l6 5.5') + C(12, 12, 2, SOLID),
 
+  // the view's inspecting tools
+  angle: P('M20 19H4l11-14') + P('M11 19a7 7 0 0 0-2.7-5.5'),
+
 } as const;
 
 export type IconName = keyof typeof ICONS;

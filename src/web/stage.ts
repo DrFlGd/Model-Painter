@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { applySection } from './section-clip.ts';
 
 /**
  * The ways to look at the model, as directions from it towards the camera
@@ -53,6 +54,7 @@ export class Stage {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.localClippingEnabled = true; // the section view (section-clip.ts)
     host.prepend(this.renderer.domElement);
     this.camera.up.set(0, 0, 1);
     this.camera.position.set(160, -220, 140);
@@ -93,6 +95,8 @@ export class Stage {
     this.wanted = false;
     this.beforeDraw?.();
     const s = this.split;
+    // the section's plane on every material shown (section-clip.ts), again for each side of a split as it shows its look
+    applySection([this.content, this.extras]);
     if (!s) this.renderer.render(this.scene, this.camera);
     else {
       const r = this.renderer, w = this.width, h = this.height;
@@ -100,9 +104,11 @@ export class Stage {
       r.setScissorTest(true);
       try {
         s.left();
+        applySection([this.content, this.extras]);
         r.setScissor(0, 0, x, h);
         r.render(this.scene, this.camera);
         s.right();
+        applySection([this.content, this.extras]);
         r.setScissor(x, 0, w - x, h);
         r.render(this.scene, this.camera);
       } finally {
@@ -219,6 +225,8 @@ export class Stage {
     scene.add(cam);
     const clear = this.renderer.getClearAlpha();
     this.renderer.setClearAlpha(0);
+    // the whole model, not the section shown in the view
+    this.renderer.localClippingEnabled = false;
     this.renderer.setRenderTarget(target);
     this.renderer.clear();
     this.renderer.render(scene, cam);
@@ -226,6 +234,7 @@ export class Stage {
     this.renderer.readRenderTargetPixels(target, 0, 0, size, size, px);
     this.renderer.setRenderTarget(null);
     this.renderer.setClearAlpha(clear);
+    this.renderer.localClippingEnabled = true;
     scene.remove(cam);
     if (object) scene.remove(object);
     this.scene.background = background;

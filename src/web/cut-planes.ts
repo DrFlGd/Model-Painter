@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import type { Stage } from './stage.ts';
+import { keeps } from './section-clip.ts';
 
 export type V3 = [number, number, number];
 export interface PlaneAt { normal: V3; point: V3 }
@@ -33,6 +34,7 @@ export class CutPlanes {
   constructor(private stage: Stage) {
     stage.extras.add(this.group);
     this.group.visible = false;
+    this.group.userData.noSection = true; // the planes stay whole under the section view, to be dragged
     // caught on the way down to the view, before the orbit controls see it
     const host = stage.renderer.domElement.parentElement ?? stage.renderer.domElement;
     host.addEventListener('pointerdown', (e) => this.down(e), { capture: true });
@@ -107,7 +109,8 @@ export class CutPlanes {
   private modelHit(): THREE.Intersection | null {
     let best: THREE.Intersection | null = null;
     for (const o of this.targets()) {
-      const hit = this.ray.intersectObject(o, true)[0];
+      // the first hit that shows (the section view cuts some of the model away)
+      const hit = this.ray.intersectObject(o, true).find((x) => keeps(x.point));
       if (hit && (!best || hit.distance < best.distance)) best = hit;
     }
     return best;

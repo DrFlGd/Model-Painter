@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { IndexedMesh } from '../core/mesh.ts';
 import { TriangleIndex } from '../core/bvh.ts';
 import type { Stage } from './stage.ts';
+import { rayRange } from './section-clip.ts';
 
 export class FaceOverlay {
   private mesh: THREE.Mesh;
@@ -62,7 +63,10 @@ export class FaceFinder {
     this.made = { positions: mesh.positions, triangles: mesh.triangles, stamp };
     this.ray.setFromCamera(this.ndc.set((x / stage.width) * 2 - 1, -(y / stage.height) * 2 + 1), stage.camera);
     const o = this.ray.ray.origin, d = this.ray.ray.direction;
-    const hit = this.index.raycast(o.x, o.y, o.z, d.x, d.y, d.z);
+    // with the section on, past what it cuts away
+    const range = rayRange([o.x, o.y, o.z], [d.x, d.y, d.z]);
+    if (!range) return null;
+    const hit = this.index.raycast(o.x, o.y, o.z, d.x, d.y, d.z, range[0], range[1]);
     if (!hit) return null;
     const f = hit.face, P = mesh.positions, T = mesh.triangles;
     const point = this.ray.ray.at(hit.t, new THREE.Vector3());

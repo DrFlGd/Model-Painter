@@ -140,7 +140,7 @@ export function setupMenus(): { close(): void } {
 
 // ---------- Help: the keyboard shortcuts and About ----------
 
-/** The shortcuts the app has (main.ts, tools/paint-tools.ts, stamp-tool.ts, cut-tab.ts, shell.ts), by where they work. */
+/** The shortcuts the app has (main.ts, tools/paint-tools.ts, stamp-tool.ts, cut-tab.ts, shell.ts, measure-tool.ts), by where they work. */
 export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
   {
     title: 'Anywhere',
@@ -162,6 +162,7 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
       ['Scroll', 'Zoom to the point under the pointer'],
       ['F', 'Fit the model in the view'],
       ['H', 'Move the view with a left drag, on or off (Esc: off)'],
+      ['M', 'Measure, in every workspace: on or off (Esc: off)'],
       ['Space held', 'Move the view with a left drag'],
       ['Num 0', 'Look from the front right, above'],
       ['Num 1 / Ctrl+Num 1', 'Look from the front / the back'],
@@ -186,7 +187,6 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
       ['I', 'Image'],
       ['K', 'Pick a colour'],
       ['L', 'Corners'],
-      ['M', 'Measure'],
       ['N', 'Line'],
       ['O', 'Shape'],
       ['J', 'Band'],

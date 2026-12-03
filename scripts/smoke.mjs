@@ -27,7 +27,8 @@
 // methods, and Displace with its choices per material (smoke-remesh.mjs). Then Select on Model: faces selected by a
 // click (a face, a surface, a piece, a material, a part), removed, made a part, kept alone (smoke-select.mjs). Then the
 // view's cube and aids and the Scene tab (smoke-scene.mjs), the parts in Scene selected, renamed and merged
-// (smoke-parts.mjs), and painting both sides at once and side by side (smoke-paint2.mjs). Run with
+// (smoke-parts.mjs), and painting both sides at once and side by side (smoke-paint2.mjs), then the
+// view's Section and Measure, in every workspace (smoke-inspect.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -45,6 +46,7 @@ import { smokeSelect } from './smoke-select.mjs';
 import { smokeScene } from './smoke-scene.mjs';
 import { smokePaint2 } from './smoke-paint2.mjs';
 import { smokeParts } from './smoke-parts.mjs';
+import { smokeInspect } from './smoke-inspect.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
@@ -2282,6 +2284,8 @@ await smokeParts({ page, check, open, out });
 // painting both sides at once (the Symmetry control, the mirrored point found on the surface) and Side by side under
 // the view, the textures left of a divider and the paint right of it (smoke-paint2.mjs)
 await smokePaint2({ page, check, open, out });
+// Section (the model cut by a plane, the tools working on what shows) and Measure in every workspace (smoke-inspect.mjs)
+await smokeInspect({ page, check, out, png });
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

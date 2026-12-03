@@ -57,6 +57,8 @@ export class OrientTools {
     this.controls.addEventListener('objectChange', () => this.preview());
     this.controls.addEventListener('change', () => st.render());
     st.extras.add(this.pivot, this.outline);
+    // the rings stay whole under the section view, to be dragged
+    this.pivot.userData.noSection = this.outline.userData.noSection = this.controls.getHelper().userData.noSection = true;
 
     // ---------- turning ----------
     const angle = h('input', { type: 'number', id: 'turn-angle', min: '-360', max: '360', step: '1', value: '15', 'aria-label': 'Angle' });

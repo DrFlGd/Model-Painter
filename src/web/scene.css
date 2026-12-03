@@ -48,6 +48,39 @@
   .view-bars .segmented button .bar-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
+/* Section: where it cuts, over the bars while it is on (section.ts) */
+.stage .section-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; max-width: 100%; padding: 3px 12px 3px 10px; border-radius: 11px; font-size: 12.5px; }
+.stage .section-bar.hidden { display: none; }
+.section-bar .section-name { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.section-bar .segmented { padding: 2px; gap: 2px; background: var(--bg); border-color: var(--line); }
+.section-bar .segmented button { flex: none; min-width: 32px; min-height: 32px; padding: 0 9px; font-weight: 600; }
+.section-bar input[type='range'] { width: 170px; margin: 0; }
+.section-bar .val { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.section-bar .val input[type='number'] { width: 76px; min-height: 32px; margin: 0; padding: 3px 4px 3px 8px; text-align: right; }
+.section-bar #section-flip { min-height: 32px; padding: 0 9px 0 7px; gap: 5px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--text); font-size: 12.5px; }
+.section-bar #section-flip:hover { background: var(--hover); border-color: var(--line-strong); }
+.section-bar #section-flip .ic { width: 16px; height: 16px; color: var(--text-2); }
+.section-bar .section-cap { align-items: center; gap: 7px; white-space: nowrap; color: var(--text); }
+.section-bar .section-cap input { margin: 0; }
+
+/* Measure: its modes, how many are kept and Clear (what it found is in the status bar and by each line), under the view's buttons while it is up (measure-tool.ts) */
+.view-corner .view-nav #view-measure[aria-pressed='true'] { background: var(--select-soft); color: var(--select-ink); box-shadow: inset 0 0 0 1px var(--select); }
+.view-corner .measure-bar { display: flex; flex-direction: column; gap: 8px; width: 264px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+.view-corner .measure-bar.hidden { display: none; }
+.measure-bar .segmented { padding: 2px; gap: 2px; }
+.measure-bar .segmented button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 0 6px; font-size: 12.5px; }
+.measure-bar .segmented button .ic { width: 16px; height: 16px; flex: none; }
+.measure-bar .segmented button.active .ic { color: var(--select); }
+.measure-bar .measure-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 0 2px; }
+.measure-bar .measure-count { font-size: 12px; color: var(--muted); }
+.measure-bar #measure-bar-clear { min-height: 32px; padding: 0 10px 0 8px; gap: 5px; font-size: 12.5px; }
+.measure-bar #measure-bar-clear .ic { width: 16px; height: 16px; }
+/* a narrower view (the side panels open on a small screen): the strip kept to one row */
+@container stage (max-width: 780px) {
+  .section-bar input[type='range'] { width: 120px; }
+  .section-bar .section-name { display: none; }
+}
+
 /* the empty view */
 .stage .empty > div { display: flex; flex-direction: column; align-items: center; max-width: 460px; }
 .empty .empty-icon { display: grid; place-items: center; width: 112px; height: 112px; margin-bottom: 18px; border-radius: 28px; border: 1.5px dashed var(--line-strong); background: var(--panel-2); color: var(--faint); }

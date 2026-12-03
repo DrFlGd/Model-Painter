@@ -28,6 +28,8 @@ import { autoSegment, colourParts, smartPart, type SmartPart } from '../../core/
 import { applyColourChange, mergeColours, replaceColour, sortByCoverage, swapColours } from '../../core/paint-ops/palette-ops.ts';
 import { guardedFill, mirroredSeeds, solidField } from '../../core/paint-ops/fill.ts';
 import { paintLabelsGuarded, type ScreenView } from '../../core/paint-ops/labels.ts';
+import { clipField, keptFaces } from '../../core/section.ts';
+import { sectionHalfSpace } from '../section-clip.ts';
 import { heart, regularPolygon, star } from '../../vendor/shapes.ts';
 import { check, colourChips, colourSelect, h, segmented, slider } from './ui.ts';
 import './paint-tools.css';
@@ -172,15 +174,17 @@ export class PaintTools {
     const tip = this.brushTip.value();
     const tf = this.transforms();
     const allow = this.allow();
-    const faces = this.limitFaces();
-    if (tip === 'round' && tf.length === 1 && !allow && !faces) { paint.brush(hit.point, r, c, { facing }); return; }
+    // with the section view on, only what shows is painted: up to the cut, split along it (each mirrored dab too)
+    const cut = sectionHalfSpace();
+    const picked = this.selectionSet(false);
+    if (tip === 'round' && tf.length === 1 && !allow && !picked && !cut) { paint.brush(hit.point, r, c, { facing }); return; }
     const cam = this.host.stage.camera;
     const axes: V3[] = [
       new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion).toArray() as V3,
       new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion).toArray() as V3,
       new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion).toArray() as V3,
     ];
-    const simple = tip === 'round' && !allow && !faces;
+    const simple = tip === 'round' && !allow && !picked && !cut;
     const turn = (map: Affine | null, d: ArrayLike<number>) => (map ? applyDir(map, d[0], d[1], d[2]) : [d[0], d[1], d[2]]) as V3;
     // with symmetry, the dab again where its mirror image meets the surface (mirror-hit.ts), seen from the mirrored camera:
     // a side "only the side facing me" keeps is the one facing that mirrored camera
@@ -188,7 +192,14 @@ export class PaintTools {
       const f = facing ? turn(map, facing) : undefined;
       if (simple) { paint.brush({ x: p[0], y: p[1], z: p[2] }, r, c, { facing: f }); return; }
       const field = tipField({ tip, centre: p, radius: r, colour: c, axes: axes.map((a) => turn(map, a)) as [V3, V3, V3], facing: f ?? null, softness: this.brushSoft.value() / 100, grain: this.grain() });
-      paintField(paint, field, { minEdge: Math.min(0.4, Math.max(0.03, r * 0.04)), allow, faces });
+      let faces: Iterable<number> | null = picked;
+      if (cut) {
+        // only the triangles near this dab (a square tip reaches its corners), not every one the section keeps
+        const near: number[] = [];
+        paint.spatial.sphere(p[0], p[1], p[2], r * (tip === 'square' ? 1.8 : 1.05), (t) => { if (!picked || picked.has(t)) near.push(t); });
+        faces = near;
+      }
+      paintField(paint, cut ? clipField(field, cut) : field, { minEdge: Math.min(0.4, Math.max(0.03, r * 0.04)), allow, faces });
     });
   }
 
@@ -215,8 +226,9 @@ export class PaintTools {
     const was = paint.colourAt(hit.face, hit.weights);
     const changed = guardedFill(paint, seeds, colour, rule, { allow, faces: mask });
     this.host.painted();
-    if (!changed) this.host.status(allow && !allow(was) ? `Colour ${was + 1} is protected: the fill leaves it alone.` : mask ? 'Nothing to fill inside the selection there.' : `That area is colour ${colour + 1} already.`);
-    else this.host.status(`Filled ${plural(changed, 'triangle')} in colour ${colour + 1}${seeds.length > 1 ? `, in ${seeds.length} places` : ''} (${ms(t0)}).`);
+    const cut = sectionHalfSpace() ? ' on the side the section shows' : '';
+    if (!changed) this.host.status(allow && !allow(was) ? `Colour ${was + 1} is protected: the fill leaves it alone.` : mask ? `Nothing to fill there${this.selectionSet(false) ? ' inside the selection' : ''}${cut}.` : `That area is colour ${colour + 1} already.`);
+    else this.host.status(`Filled ${plural(changed, 'triangle')} in colour ${colour + 1}${seeds.length > 1 ? `, in ${seeds.length} places` : ''}${cut} (${ms(t0)}).`);
     return true;
   }
 
@@ -279,10 +291,20 @@ export class PaintTools {
 
   private allow(): ((c: number) => boolean) | null { return allowed(this.locked, this.only); }
 
-  private selectionSet(): Set<number> | null {
-    if (!this.selection || !this.limit.input.checked) return null;
+  /**
+   * The triangles every tool keeps to: the selection while "Paint only
+   * inside the selection" is on, and with the section view on (`section`)
+   * only those that show on its kept side; null: all of them.
+   */
+  private selectionSet(section = true): Set<number> | null {
+    const cut = section ? sectionHalfSpace() : null;
+    const paint = this.host.paint();
+    const kept = cut && paint ? keptFaces(paint.mesh, cut) : null;
+    const picked = this.selection && this.limit.input.checked ? this.selection : null;
+    if (!kept && !picked) return null;
     const out = new Set<number>();
-    for (let f = 0; f < this.selection.length; f++) if (this.selection[f]) out.add(f);
+    const n = (kept ?? picked)!.length;
+    for (let f = 0; f < n; f++) if ((!kept || kept[f]) && (!picked || picked[f])) out.add(f);
     return out;
   }
   private limitFaces(): Set<number> | null { return this.selectionSet(); }
@@ -588,6 +610,7 @@ export class PaintTools {
     const edge = this.line(pts.flat(), 0x5aa9ff, true);
     (edge.material as THREE.LineBasicMaterial).opacity = 0.85;
     edge.name = 'symmetry-edge';
+    sheet.userData.noSection = edge.userData.noSection = true; // a guide across the whole model: whole under the section view
     this.overlay.add(sheet, edge);
   }
 
