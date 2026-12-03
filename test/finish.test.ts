@@ -377,3 +377,11 @@ test('pieces of one mesh told apart by material keep their detail when they tang
   assert.ok([...r.source].filter((f) => f >= 0 && f < 12).length >= 12);
   assert.ok(r.volume > 1000 - 1e-3, `volume ${r.volume}`);
 });
+
+test('slivers with next to no volume are removed, not left as separate pieces', async () => {
+  const r = await makeWatertight(boxes([0, 0, 0, 10, 10, 10], [20, 0, 0, 20.1, 0.1, 0.1]), null, { capBottoms: false });
+  closed(r.mesh);
+  assert.equal(r.shells, 1);
+  assert.ok(r.notes.some((n) => n.includes('1 sliver with no volume')), r.notes.join(' / '));
+  assert.ok(Math.abs(r.volume - 1000) < 1e-3, `volume ${r.volume}`);
+});
