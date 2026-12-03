@@ -24,8 +24,9 @@ import { importModel, modelExtensions } from '../core/import/index.ts';
 import { decodePicture, setBrowserDecoder } from '../core/images/index.ts';
 import { baseName, isPicture, PICTURE_EXTENSIONS, stem, type FileSource, type ImportedModel } from '../core/model.ts';
 import { DEFAULT_SETTINGS, MANY_LEAVES, type ColourSource, type PaintInput, type PaintResult, type Picture, type TextureSettings } from '../core/texpaint.ts';
-import { MAX_COLOURS, MAX_PAINT } from '../core/paint-model.ts';
+import { MAX_COLOURS, MAX_PAINT, type FaceState } from '../core/paint-model.ts';
 import { untouched } from '../core/working.ts';
+import { isPosed } from '../core/pose/rig.ts';
 import { isMixPalette, mixing3mf, painted3mf, parts3mf, stl, type MixLayer } from '../core/export.ts';
 import { DEFAULT_SPOOLS, parseRecipeId } from '../core/mixing/recipes.ts';
 import { filamentName } from '../core/colour-name.ts';
@@ -875,6 +876,7 @@ for (const b of $('finish-show').querySelectorAll<HTMLButtonElement>('button')) 
 const originalSlot = (): Loaded | null => (shown === 'original' ? loaded : other?.loaded ?? null);
 
 function renderFinish() {
+  renderChain();
   const o = originalSlot();
   if (!o) { $('finish-check').textContent = 'Open a model first.'; $('finish-result').classList.add('hidden'); return; }
   // how far the original is from a closed solid (looked at once)
@@ -1135,16 +1137,19 @@ const sources = new SourceControl({
   blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'The watertight model is shown: show the original (on Shape → Watertight) to pose or clean it.' : null),
   session: () => (loaded && shown === 'original' ? (loaded.source ??= freshSession(loaded.model, loaded.original)) : null),
   paint: () => (paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null),
-  apply: (model, p) => replaceModel(model, p),
+  apply: (model, p, faceMap) => replaceModel(model, p, faceMap),
   preview: (positions) => previewModel(positions),
 });
 const poseTab = new PoseTab(sources);
 const cleanTab = new CleanTab(sources);
 
 /** The original model made again by the Pose or Clean tab, shown in place of the one open with `p` (its paint carried) on it. */
-async function replaceModel(model: ImportedModel, p: FacePaint | null) {
+async function replaceModel(model: ImportedModel, p: FacePaint | null, faceMap?: Int32Array) {
   if (!loaded) return;
   const l = loaded;
+  // the stamps, to put back on the faces they lie on (moved with the pose, renumbered by the clean-up)
+  const stack = stamps.stackOf(paint);
+  const kept = stack && stack.records.length ? { records: stack.records.slice(), under: stack.under } : null;
   // relief made on the model before it was posed or cleaned can't be undone into it
   dropRelief('original');
   // the textures read already, and how each material was painted, kept; an attached model's read now
@@ -1173,12 +1178,23 @@ async function replaceModel(model: ImportedModel, p: FacePaint | null) {
   place(l);
   l.textured = new TexturedView(model, looks(l));
   stage.content.add(l.textured.object);
+  let baked = 0;
   if (painted && p) {
     ensurePaint();
     switching = true;
     try { paint!.restore(p.faceMaterial, p.codes); } finally { switching = false; }
+    if (kept) {
+      // a stamp whose face went (or turned its corners round) stays as paint
+      const to = (f: number) => (faceMap && f >= 0 && f < faceMap.length ? faceMap[f] : -1);
+      const records = kept.records.filter((r) => to(r.at.face) >= 0).map((r) => ({ ...r, at: { face: to(r.at.face), weights: r.at.weights } }));
+      const under = new Map<number, FaceState>();
+      for (const [f, st] of kept.under) if (to(f) >= 0) under.set(to(f), st);
+      stamps.stackOf(paint)!.restore(records, under);
+      baked = kept.records.length - records.length;
+    }
   }
   lastPaint = null;
+  if (baked) status(`${plural(baked, 'stamp')} became paint: ${baked === 1 ? 'the face it lay on was' : 'the faces they lay on were'} taken out or changed.`);
   setLook(paint ? look : 'original');
   applyTransform();
   renderMaterials();
@@ -1228,6 +1244,44 @@ function setLook(l: 'original' | 'painted') {
   stage.render();
   lookPanel.schedule();
 }
+/**
+ * The chain over the view: what was done to the model, in order (opened,
+ * posed or cleaned, relief on it, made watertight, relief on that). The
+ * links of the model shown are marked: it is the one painted and saved.
+ * A link of the other model shows that one.
+ */
+function renderChain() {
+  const box = $('chain');
+  box.classList.toggle('hidden', !loaded);
+  if (!loaded) return;
+  const orig = shown === 'original' ? loaded : other?.loaded ?? null;
+  const fin = finishedSlot();
+  const src = orig?.source?.state;
+  const links: { text: string; on: boolean; go: 'original' | 'finished'; title: string; stale?: boolean }[] = [];
+  const onOrig = shown === 'original';
+  links.push({ text: 'Opened', on: onOrig, go: 'original', title: 'The model as opened, with the Open step\'s size and turn' });
+  if (src && isPosed(src.pose)) links.push({ text: 'Posed', on: onOrig, go: 'original', title: 'Posed on Shape → Pose' });
+  if (src && (src.clean.steps.length || src.clean.partsOff.length)) links.push({ text: `Cleaned (${plural(src.clean.steps.length + (src.clean.partsOff.length ? 1 : 0), 'step')})`, on: onOrig, go: 'original', title: 'Cleaned on Shape → Clean' });
+  const ro = stepsOn('original').length;
+  if (ro) links.push({ text: `Relief (${ro})`, on: onOrig, go: 'original', title: 'Relief made on the model as opened (Detail step)' });
+  if (fin) {
+    const stale = !!finishInfo && (finishInfo.from !== changes || finishInfo.request !== JSON.stringify(finishSettings()));
+    links.push({ text: 'Watertight', on: !onOrig, go: 'finished', title: stale ? 'Made before the latest changes: make it again on Shape → Watertight' : 'Made on Shape → Watertight', stale });
+    const rf = stepsOn('finished').length;
+    if (rf) links.push({ text: `Relief (${rf})`, on: !onOrig, go: 'finished', title: 'Relief made on the watertight model (Detail step)' });
+  }
+  const nodes: Node[] = [];
+  links.forEach((k, i) => {
+    if (i) nodes.push(h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→'));
+    nodes.push(h('button', {
+      type: 'button', class: `link${k.on ? ' on' : ''}${k.stale ? ' stale' : ''}`, 'data-go': k.go,
+      title: k.on ? `${k.title}. Shown now: this is the model painted and saved.` : `${k.title}. Click to show it (it is then the one painted and saved).`,
+      onclick: () => { if (!k.on && fin) { show(k.go); updateButtons(); } },
+    }, k.text));
+  });
+  box.replaceChildren(...nodes);
+}
+
 /** The bar under the view: Textured, Untextured, Vertex colours (when the model has them) and Painted (when painted). */
 function renderViewBar() {
   $('look').classList.toggle('hidden', !loaded);
@@ -1303,6 +1357,7 @@ function updateButtons() {
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateMixExport();
   renderSteps();
+  renderChain();
   // the Save buttons write the model shown: say so while the original is shown beside a watertight one
   const which = $('export-which');
   which.classList.toggle('hidden', !(has && shown === 'original' && other));
@@ -2507,6 +2562,21 @@ function madeFrom(l: Loaded): Pick<ProjectModel, 'source'> {
   return { source: projectOf(l.source ??= freshSession(l.model, l.original)) };
 }
 
+/** The relief steps made on a model, for the project: their names, the model before the first (so Back to it still works) and its inlays. */
+function reliefOf(on: ReliefOn, s: Slot): Pick<ProjectModel, 'relief'> {
+  const steps = stepsOn(on);
+  if (!steps.length) return {};
+  const first = steps[0].before;
+  const inlays = reliefTab.inlays(s.loaded.id);
+  return {
+    relief: {
+      steps: steps.map((x) => x.what),
+      ...(first ? { before: { ...slotProject(first), ...(on === 'original' ? madeFrom(first.loaded) : {}) } } : {}),
+      ...(inlays.length ? { inlays } : {}),
+    },
+  };
+}
+
 /** The work as it is now. */
 function projectNow(thumbnail: Uint8Array | null): Project {
   if (!loaded) throw new Error('No model is open');
@@ -2515,7 +2585,8 @@ function projectNow(thumbnail: Uint8Array | null): Project {
   const finished = shown === 'finished' ? now : other;
   return {
     version: PROJECT_VERSION, name: exportName(), saved: Date.now(), app: 'Model Workshop',
-    original: { ...slotProject(original), ...madeFrom(original.loaded) }, finished: finished ? slotProject(finished) : null, shown,
+    original: { ...slotProject(original), ...madeFrom(original.loaded), ...reliefOf('original', original) },
+    finished: finished ? { ...slotProject(finished), ...reliefOf('finished', finished) } : null, shown,
     cut: cut.state(), page: pageState() as unknown as Record<string, unknown>,
     images: stampRaster ? { stamp: stampRaster } : {},
     thumbnail,
@@ -2707,12 +2778,22 @@ async function openProject(p: Project) {
   closeModel();
   const o = await slotOf(p.original, 0.1, 0.5);
   const f = p.finished ? await slotOf(p.finished, 0.6, 0.3) : null;
+  // the models before their relief, for the Detail step's Back
+  const ob = p.original.relief?.before ? await slotOf(p.original.relief.before, 0.9, 0.02) : null;
+  const fb = p.finished?.relief?.before ? await slotOf(p.finished.relief.before, 0.92, 0.02) : null;
   progress('Showing it…', 0.95);
   await frame();
   loaded = o.loaded; paint = o.paint; picker = o.picker; palette = o.palette; names = o.names;
   stage.content.add(loaded.textured.object);
   if (paint) stage.content.add(paint.object);
   other = f;
+  // the relief steps made on each, and the inlays they made
+  reliefSteps = [];
+  const sides: [ReliefOn, ProjectModel | null, Slot | null, Slot | null][] = [['original', p.original, o, ob], ['finished', p.finished, f, fb]];
+  for (const [on, pm, slot, before] of sides) {
+    pm?.relief?.steps.forEach((what, i) => reliefSteps.push({ what, on, before: i === 0 ? before : null }));
+    if (slot && pm?.relief?.inlays) reliefTab.setInlays(slot.loaded.id, pm.relief.inlays);
+  }
   // what was done on its watertight model before it was saved isn't known: making it again asks first
   finishedWork = f ? 1 : 0;
   faceMapCache = null;
@@ -2940,6 +3021,8 @@ renderProject();
   open: (src: FileSource) => openSource(src),
   /** the project file of the work open */
   projectFile: () => projectBytes(null),
+  /** the inlays the Relief tab made for the model shown */
+  inlays: () => (loaded ? reliefTab.inlays(loaded.id).length : 0),
   openProject: (bytes: Uint8Array, name = 'project.mpaint') => openProjectBytes(bytes, name),
   autosave: () => autosave(true),
   smarts,

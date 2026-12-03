@@ -297,6 +297,13 @@ button.icon.on, button.on { background: var(--accent-soft); color: var(--accent)
 
 .stage.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
 .stage-tools { justify-content: space-between; }
+/* the model's chain, top left over the view: each link a step done to it; the one shown is marked */
+.chain { position: absolute; left: 12px; top: 56px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: calc(100% - 24px); font-size: 12px; }
+.chain.hidden { display: none; }
+.chain .link { border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 90%, transparent); color: var(--muted); border-radius: 12px; padding: 2px 10px; min-height: 24px; }
+.chain .link.on { color: var(--text); border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.chain .link.stale::after { content: ' · out of date'; color: var(--warn); font-weight: 400; }
+.chain .arrow { color: var(--faint); }
 /* always under the view: how the model is shown */
 .view-bar { position: absolute; right: 12px; bottom: 10px; z-index: 2; }
 .view-bar button { min-height: 26px; font-size: 12px; padding: 0 9px; }

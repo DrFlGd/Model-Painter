@@ -56,8 +56,9 @@ function joinedOf(s: SourceSession, state: SourceState): Joined {
  * is) carried onto it. `scale` is the print's millimetres per unit of the
  * model. The session takes the new state.
  */
-export function rebuild(s: SourceSession, state: SourceState, paint: FacePaint | null, scale: number, progress?: Progress): { working: Working; paint: FacePaint | null } {
+export function rebuild(s: SourceSession, state: SourceState, paint: FacePaint | null, scale: number, progress?: Progress): { working: Working; paint: FacePaint | null; faceMap: Int32Array } {
   const working = buildWorking(s.base, state, { scale, progress, joined: joinedOf(s, state) });
+  const faceMap = mapFaces(s.faces, working.faces);
   let carried: FacePaint | null = null;
   if (paint) {
     // codes painted again are split down to a size in millimetres
@@ -68,7 +69,19 @@ export function rebuild(s: SourceSession, state: SourceState, paint: FacePaint |
   s.state = state;
   s.faces = working.faces;
   s.vsrc = working.vsrc;
-  return { working, paint: carried };
+  return { working, paint: carried, faceMap };
+}
+
+/** Each of `old`'s faces as a face of `next` (the same face of the model as imported, its corners in the same order), or −1. */
+export function mapFaces(old: PaintFaces, next: PaintFaces): Int32Array {
+  const at = new Map<number, number>();
+  for (let f = 0; f < next.ids.length; f++) at.set(next.ids[f], f);
+  const out = new Int32Array(old.ids.length).fill(-1);
+  for (let f = 0; f < old.ids.length; f++) {
+    const to = at.get(old.ids[f]);
+    if (to !== undefined && old.perm[f] === next.perm[to]) out[f] = to;
+  }
+  return out;
 }
 
 /** The working model's vertices in `pose`, without cleaning again: for a bone being turned or an animation playing. */
@@ -106,7 +119,8 @@ export interface SourceHost {
   /** the paint on the working model, or null when it has none */
   paint(): FacePaint | null;
   /** shows the working model made again, with this paint */
-  apply(model: ImportedModel, paint: FacePaint | null): void | Promise<void>;
+  /** `faceMap`: each old face's new face (−1 when it went, or its corners came in another order), for the stamps */
+  apply(model: ImportedModel, paint: FacePaint | null, faceMap?: Int32Array): void | Promise<void>;
   /** the working model's vertices moved, for a moment (a preview) */
   preview(positions: Float32Array): void;
 }
@@ -134,9 +148,9 @@ export class SourceControl {
     this.host.progress(`${what}…`, 0.2);
     await nextFrame();
     try {
-      const { working, paint } = rebuild(s, state, this.host.paint(), m.scale);
+      const { working, paint, faceMap } = rebuild(s, state, this.host.paint(), m.scale);
       this.rows = working.rows;
-      await this.host.apply(working.model, paint);
+      await this.host.apply(working.model, paint, faceMap);
     } catch (e) {
       this.host.status(`${what}: ${errorText(e)}`);
       return false;
