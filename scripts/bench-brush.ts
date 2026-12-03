@@ -67,6 +67,34 @@ const mean = times.reduce((a, b) => a + b, 0) / times.length;
 console.log(`brush, ${dabs} dabs of ${radius} mm: mean ${ms(mean)}, median ${ms(times[dabs >> 1])}, 95th ${ms(times[Math.floor(dabs * 0.95)])}, slowest ${ms(times[dabs - 1])} per dab`);
 console.log(`  dabs a 60 Hz frame holds: ${Math.floor(16.7 / mean)}`);
 
+// the same stroke with symmetry across X (mirror-hit.ts): each dab also where its mirror image meets the surface,
+// found in the triangle index, then painted there too (both in the one step)
+if (!process.env.MODEL_PAINTER_CORE) {
+  const { symmetricDab, otherSides } = await import(pathToFileURL(`${core}/paint-ops/mirror-hit.ts`).href) as typeof import('../src/core/paint-ops/mirror-hit.ts');
+  const { symmetryTransforms } = await import(pathToFileURL(`${core}/paint-ops/symmetry.ts`).href) as typeof import('../src/core/paint-ops/symmetry.ts');
+  const tf = symmetryTransforms({ mirror: [true, false, false], radial: 1, axis: 2, centre: [0, 0, 50] });
+  const both: number[] = [], find: number[] = [];
+  paint.snapshot();
+  for (let i = 0; i < dabs; i++) {
+    const a = 0.2 + (i / dabs) * Math.PI * 0.6;
+    const at = { x: 50 * Math.cos(a) * Math.sin(1.2), y: 50 * Math.sin(a) * Math.sin(1.2), z: 50 + 50 * Math.cos(1.2) };
+    const hit = paint.nearest(at.x, at.y, at.z)!;
+    const point = paint.point(hit.face, hit.weights), N = paint.faceNormals, f = hit.face;
+    const f0 = performance.now();
+    const found = otherSides(paint, tf, point, [N[f * 3], N[f * 3 + 1], N[f * 3 + 2]], radius).length;
+    if (found) find.push(performance.now() - f0);
+    const t0 = performance.now();
+    symmetricDab(paint, { point, face: hit.face }, tf, radius, (p) => paint.brush({ x: p[0], y: p[1], z: p[2] }, radius, 1 + (i % 3)));
+    both.push(performance.now() - t0);
+  }
+  both.sort((a, b) => a - b);
+  const m2 = both.reduce((a, b) => a + b, 0) / both.length;
+  find.sort((a, b) => a - b);
+  console.log(`brush with symmetry across X, ${dabs} dabs (each painted twice): mean ${ms(m2)}, median ${ms(both[dabs >> 1])}, 95th ${ms(both[Math.floor(dabs * 0.95)])}, slowest ${ms(both[dabs - 1])} per dab; ${find.length} of ${dabs} found their other side`);
+  console.log(`  finding the other side alone: median ${ms(find[find.length >> 1] ?? 0)}, 95th ${ms(find[Math.floor(find.length * 0.95)] ?? 0)}; dabs a 60 Hz frame holds: ${Math.floor(16.7 / m2)} (both sides each)`);
+  paint.undo();
+}
+
 // the paint info after a stroke: leaves, painted triangles and each colour's area
 {
   paint.leafCount(); paint.colourAreas(); void paint.paintedFaces; // the first time walks everything

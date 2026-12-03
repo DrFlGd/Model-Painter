@@ -10,8 +10,8 @@ import type { PaintModel } from '../paint-model.ts';
 import type { FillRule } from '../paint-fill.ts';
 import type { V3 } from '../mesh.ts';
 import { mapLeaves, paintField, type Field } from './field.ts';
-import { closestPoint } from './geodesic.ts';
-import { apply, applyDir, type Affine } from './symmetry.ts';
+import { mappedHit } from './mirror-hit.ts';
+import type { Affine } from './symmetry.ts';
 
 export interface FillSeed { face: number; weights: ArrayLike<number> }
 
@@ -62,15 +62,14 @@ export function guardedFill(model: PaintModel, seeds: FillSeed[], material: numb
 /**
  * Where a click at `point` (on a surface facing `normal`) lands in each copy
  * of the symmetry but the first: the nearest point of the model facing the
- * same way, if it is within `tolerance` mm.
+ * same way, if it is within `tolerance` mm (found in the triangle index:
+ * mirror-hit.ts).
  */
 export function mirroredSeeds(model: PaintModel, point: V3, normal: V3, transforms: Affine[], tolerance = 2): FillSeed[] {
   const out: FillSeed[] = [];
   for (let i = 1; i < transforms.length; i++) {
-    const p = apply(transforms[i], point[0], point[1], point[2]);
-    const n = applyDir(transforms[i], normal[0], normal[1], normal[2]);
-    const hit = closestPoint(model, p, n);
-    if (hit && hit.dist <= tolerance) out.push({ face: hit.face, weights: hit.weights });
+    const hit = mappedHit(model, transforms[i], point, normal, tolerance);
+    if (hit) out.push({ face: hit.face, weights: hit.weights });
   }
   return out;
 }

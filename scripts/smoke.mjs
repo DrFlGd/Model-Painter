@@ -25,7 +25,9 @@
 // and sunk (an inlay saved by Split by colour), undone, knurling,
 // simplifying, and the walls measured on Print Review; Refine mesh by both
 // methods, and Displace with its choices per material (smoke-remesh.mjs). Then Select on Model: faces selected by a
-// click (a face, a surface, a piece, a material, a part), removed, made a part, kept alone (smoke-select.mjs). Run with
+// click (a face, a surface, a piece, a material, a part), removed, made a part, kept alone (smoke-select.mjs). Then the
+// view's cube and aids and the Scene tab (smoke-scene.mjs), and painting both sides at once and side by side
+// (smoke-paint2.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -41,6 +43,7 @@ import { smokeTexture } from './smoke-texture.mjs';
 import { smokeRemesh } from './smoke-remesh.mjs';
 import { smokeSelect } from './smoke-select.mjs';
 import { smokeScene } from './smoke-scene.mjs';
+import { smokePaint2 } from './smoke-paint2.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
@@ -1215,7 +1218,7 @@ await page.dispatchEvent('#brush-num', 'change');
   await dab(mid[0] - 50, mid[1]);
   const one = (await areasNow())[3];
   await undo();
-  await page.check('#sym-x');
+  await page.click('#sym-x'); // the Symmetry control's X: mirrored left to right
   await dab(mid[0] - 50, mid[1]);
   const two = (await areasNow())[3];
   check(two > one * 1.6 && two < one * 2.4, `with Mirror across X one dab paints both sides: ${one} → ${two} mm²`);
@@ -1229,7 +1232,7 @@ await page.dispatchEvent('#brush-num', 'change');
   const corners = (await areasNow())[3];
   check(corners > 1 && /Corners|painted/.test(await statusText()), `corners with symmetry: ${await statusText()} (${corners} mm²)`);
   await back('the mirrored corners');
-  await page.uncheck('#sym-x');
+  await page.click('#sym-off');
   // the eraser paints colour 1
   await page.click('#paint-tools button[data-tool="brush"]');
   await page.keyboard.press('e');
@@ -2271,6 +2274,10 @@ await smokeSelect({ page, check, open, out, png });
 // the view's cube, the display aids, and the Scene tab on the right: the parts' eyes, the model's numbers and badges,
 // the history's timeline, and Export (smoke-scene.mjs)
 await smokeScene({ page, check, open, out });
+
+// painting both sides at once (the Symmetry control, the mirrored point found on the surface) and Side by side under
+// the view, the textures left of a divider and the paint right of it (smoke-paint2.mjs)
+await smokePaint2({ page, check, open, out });
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

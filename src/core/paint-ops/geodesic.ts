@@ -172,7 +172,7 @@ export function closestPoint(model: PaintModel, p: ArrayLike<number>, normal?: A
 }
 
 /** Ericson's closest point on a triangle (Real-Time Collision Detection 5.1.5), as corner weights. */
-function closestOnTriangle(p: ArrayLike<number>, P: ArrayLike<number>, ia: number, ib: number, ic: number): { d2: number; w: [number, number, number] } {
+export function closestOnTriangle(p: ArrayLike<number>, P: ArrayLike<number>, ia: number, ib: number, ic: number): { d2: number; w: [number, number, number] } {
   const ax = P[ia], ay = P[ia + 1], az = P[ia + 2];
   const abx = P[ib] - ax, aby = P[ib + 1] - ay, abz = P[ib + 2] - az, acx = P[ic] - ax, acy = P[ic + 1] - ay, acz = P[ic + 2] - az;
   const apx = p[0] - ax, apy = p[1] - ay, apz = p[2] - az;

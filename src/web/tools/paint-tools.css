@@ -14,3 +14,12 @@
 .pt-band select { flex: 1; min-width: 0; }
 .pt-band button.icon { min-height: 26px; padding: 0 8px; }
 .tool .row + .row, .tool .slider + .row, .tool .row + .slider { margin-top: 8px; }
+/* Symmetry, with the settings of the tools it applies to */
+.pt-symmetry { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pt-symmetry > .field-label { margin-top: 0; }
+.pt-symmetry .segmented button { font-weight: 600; }
+.pt-symmetry .segmented button[data-value='off'] { font-weight: 500; }
+.pt-symmetry .sym-plane { margin-top: 8px; }
+.pt-symmetry p.small { margin: 8px 0 0; }
+/* the status bar's marker while symmetry is on */
+.statusbar .hint-marker { display: inline-block; margin-right: 10px; padding: 0 8px; border-radius: 999px; background: var(--select-soft); color: var(--select-ink); font-size: 11.5px; font-weight: 600; line-height: 18px; vertical-align: 1px; }

@@ -17,7 +17,8 @@ import { bounds, type V3 } from '../../core/mesh.ts';
 import type { LabelImage } from '../../core/paint-model.ts';
 import type { FillRule } from '../../core/paint-fill.ts';
 import { allowed, paintField, type Field } from '../../core/paint-ops/field.ts';
-import { symmetricField, symmetryTransforms, type Affine } from '../../core/paint-ops/symmetry.ts';
+import { applyDir, IDENTITY, symmetricField, symmetryTransforms, type Affine } from '../../core/paint-ops/symmetry.ts';
+import { otherSides, symmetricDab } from '../../core/paint-ops/mirror-hit.ts';
 import { bandField, circleSdf, outlineSdf, pathSegments, polygonSdf, rectSdf, SegmentIndex, shapeField, surfaceFrame, tipField, tubeField, type Frame, type Sdf2, type Tip } from '../../core/paint-ops/shapes.ts';
 import { facesNear, surfacePath, type SurfacePoint } from '../../core/paint-ops/geodesic.ts';
 import { heightField, slopeField, type HeightBand } from '../../core/paint-ops/height.ts';
@@ -47,7 +48,15 @@ export interface ToolHost {
   painted(): void;
   /** after the paint's palette changed (replace, merge, sort): the page takes it */
   paletteChanged(): void;
+  /** after the symmetry changed: the status bar's hint shows it */
+  symmetryChanged?(): void;
 }
+
+/** The tools symmetry applies to (main.ts's and these): not text, pictures, picking a colour or measuring. */
+const SYMMETRIC_TOOLS = new Set(['brush', 'bucket', 'corners', 'line', 'shape', 'band']);
+const AXES = ['X', 'Y', 'Z'] as const;
+/** Each mirror in words, for its button. */
+const MIRROR_TITLES = ['Left and right: mirrored across X', 'Front and back: mirrored across Y', 'Top and bottom: mirrored across Z'];
 
 type ToolId = 'line' | 'shape' | 'band' | 'height' | 'pattern' | 'parts' | 'clean';
 const TOOLS: { id: ToolId; label: string; title: string }[] = [
@@ -60,6 +69,7 @@ const TOOLS: { id: ToolId; label: string; title: string }[] = [
   { id: 'clean', label: 'Clean up', title: 'Grow, shrink or smooth a colour, remove specks' },
 ];
 
+const $info = (control: HTMLElement) => control.querySelector<HTMLElement>('#symmetry-info')!;
 const ms = (t0: number) => { const t = performance.now() - t0; return t < 1000 ? `${t.toFixed(0)} ms` : `${(t / 1000).toFixed(1)} s`; };
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -95,8 +105,15 @@ export class PaintTools {
   private only = -1;
   private selection: Uint8Array | null = null;
   private selectionCount = 0;
-  private centre: V3 | null = null;
+  /** the mirrors on (across X, Y, Z): off when the app starts, kept while it runs */
+  private mirrorAxes: [boolean, boolean, boolean] = [false, false, false];
+  /** each mirror's plane, and the centre the copies turn round, moved this far from the model's middle (mm) */
+  private offsets: V3 = [0, 0, 0];
+  /** the mesh the offsets were set on: another model starts at its middle again */
+  private offsetMesh: unknown = null;
   private pickingCentre = false;
+  /** the tool in use among main.ts's own */
+  private mainName = 'brush';
   // brush
   private pressure = 1;
   private pen = false;
@@ -126,6 +143,7 @@ export class PaintTools {
   /** main.ts chose one of its own tools (or 'extra' for one of these). */
   mainTool(t: string): void {
     if (t === 'extra') return;
+    this.mainName = t;
     this.setTool(null);
   }
 
@@ -154,15 +172,34 @@ export class PaintTools {
     const tip = this.brushTip.value();
     const tf = this.transforms();
     const allow = this.allow();
-    if (tip === 'round' && tf.length === 1 && !allow && !this.limitFaces()) { paint.brush(hit.point, r, c, { facing }); return; }
+    const faces = this.limitFaces();
+    if (tip === 'round' && tf.length === 1 && !allow && !faces) { paint.brush(hit.point, r, c, { facing }); return; }
     const cam = this.host.stage.camera;
-    const axes: [V3, V3, V3] = [
+    const axes: V3[] = [
       new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion).toArray() as V3,
       new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion).toArray() as V3,
       new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion).toArray() as V3,
     ];
-    const field = tipField({ tip, centre: [hit.point.x, hit.point.y, hit.point.z], radius: r, colour: c, axes, facing: facing ?? null, softness: this.brushSoft.value() / 100, grain: this.grain() });
-    paintField(paint, symmetricField(field, tf), { minEdge: Math.min(0.4, Math.max(0.03, r * 0.04)), allow, faces: this.limitFaces() });
+    const simple = tip === 'round' && !allow && !faces;
+    const turn = (map: Affine | null, d: ArrayLike<number>) => (map ? applyDir(map, d[0], d[1], d[2]) : [d[0], d[1], d[2]]) as V3;
+    // with symmetry, the dab again where its mirror image meets the surface (mirror-hit.ts), seen from the mirrored camera:
+    // a side "only the side facing me" keeps is the one facing that mirrored camera
+    symmetricDab(paint, { point: [hit.point.x, hit.point.y, hit.point.z], face: hit.face }, tf, this.tolerance(r), (p, map) => {
+      const f = facing ? turn(map, facing) : undefined;
+      if (simple) { paint.brush({ x: p[0], y: p[1], z: p[2] }, r, c, { facing: f }); return; }
+      const field = tipField({ tip, centre: p, radius: r, colour: c, axes: axes.map((a) => turn(map, a)) as [V3, V3, V3], facing: f ?? null, softness: this.brushSoft.value() / 100, grain: this.grain() });
+      paintField(paint, field, { minEdge: Math.min(0.4, Math.max(0.03, r * 0.04)), allow, faces });
+    });
+  }
+
+  /** Where a brush at the hit also paints with symmetry on (the rings drawn there as it hovers); none when it is off. */
+  otherSides(hit: Hit, radius: number): V3[] {
+    const paint = this.host.paint();
+    if (!paint || !this.symmetryApplies()) return [];
+    const tf = this.transforms();
+    if (tf.length < 2) return [];
+    const n = paint.faceNormals, f = hit.face;
+    return otherSides(paint, tf, [hit.point.x, hit.point.y, hit.point.z], [n[f * 3], n[f * 3 + 1], n[f * 3 + 2]], this.tolerance(radius)).map((s) => s.hit.point);
   }
 
   /** A fill at the hit, with symmetry, protection and the selection; false when none of them is on (main.ts fills as ever). */
@@ -174,7 +211,7 @@ export class PaintTools {
     paint.snapshot();
     const n = paint.faceNormals;
     const normal: V3 = [n[hit.face * 3], n[hit.face * 3 + 1], n[hit.face * 3 + 2]];
-    const seeds = [{ face: hit.face, weights: hit.weights }, ...mirroredSeeds(paint, [hit.point.x, hit.point.y, hit.point.z], normal, tf, this.tolerance())];
+    const seeds = [{ face: hit.face, weights: hit.weights }, ...mirroredSeeds(paint, [hit.point.x, hit.point.y, hit.point.z], normal, tf, this.tolerance() * 2)];
     const was = paint.colourAt(hit.face, hit.weights);
     const changed = guardedFill(paint, seeds, colour, rule, { allow, faces: mask });
     this.host.painted();
@@ -193,28 +230,51 @@ export class PaintTools {
 
   // ---------- the rules every tool keeps ----------
 
+  /** Whether any symmetry is on: a mirror, or copies round an axis. */
+  get symmetryOn(): boolean { return this.mirrorAxes.some(Boolean) || Math.round(this.radial.value()) > 1; }
+
+  /** Whether the symmetry is on and the tool in use paints with it (not text, pictures, picking or measuring). */
+  symmetryApplies(): boolean { return this.symmetryOn && SYMMETRIC_TOOLS.has(this.tool ?? this.mainName); }
+
+  /** The symmetry in a few words for the status bar ('' when off): "X", "X, Y", "6 copies round Z". */
+  symmetryLabel(): string {
+    const parts: string[] = AXES.filter((_, i) => this.mirrorAxes[i]);
+    const radial = Math.round(this.radial.value());
+    if (radial > 1) parts.push(`${radial} copies round ${AXES[Number(this.radialAxis.value)]}`);
+    return parts.join(', ');
+  }
+
   private transforms(): Affine[] {
     const paint = this.host.paint();
-    const mirror: [boolean, boolean, boolean] = [this.mirror[0].input.checked, this.mirror[1].input.checked, this.mirror[2].input.checked];
     const radial = Math.round(this.radial.value());
-    if (!paint || (!mirror.some(Boolean) && radial <= 1)) return symmetryTransforms({ mirror: [false, false, false], radial: 1, axis: 2, centre: [0, 0, 0] });
-    return symmetryTransforms({ mirror, radial, axis: Number(this.radialAxis.value) as 0 | 1 | 2, centre: this.symmetryCentre() });
+    if (!paint || (!this.mirrorAxes.some(Boolean) && radial <= 1)) return [IDENTITY];
+    return symmetryTransforms({ mirror: [...this.mirrorAxes], radial, axis: Number(this.radialAxis.value) as 0 | 1 | 2, centre: this.symmetryCentre() });
   }
 
+  /** The box round the model (the paint view keeps it as the model moves), or null with none. */
+  private box(): THREE.Box3 | null {
+    const paint = this.host.paint();
+    if (!paint) return null;
+    if (paint.mesh !== this.offsetMesh) {
+      // another model: its planes through its own middle
+      this.offsetMesh = paint.mesh;
+      if (this.offsets.some((v) => v !== 0)) { this.offsets = [0, 0, 0]; this.renderSymmetry(); }
+    }
+    return paint.geometry.boundingBox ?? new THREE.Box3().setFromArray(paint.mesh.positions);
+  }
+
+  /** The model's middle, moved by the offsets: the mirrors' planes go through it, and the copies turn round it. */
   private symmetryCentre(): V3 {
-    if (this.centre) return this.centre;
-    const paint = this.host.paint();
-    if (!paint) return [0, 0, 0];
-    const b = bounds(paint.mesh);
-    return [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+    const b = this.box();
+    if (!b) return [0, 0, 0];
+    return [(b.min.x + b.max.x) / 2 + this.offsets[0], (b.min.y + b.max.y) / 2 + this.offsets[1], (b.min.z + b.max.z) / 2 + this.offsets[2]];
   }
 
-  /** How far a mirrored click may land from the surface and still count (a model that is nearly symmetric). */
-  private tolerance(): number {
-    const paint = this.host.paint();
-    if (!paint) return 1;
-    const b = bounds(paint.mesh);
-    return Math.max(1, Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) * 0.03);
+  /** How far a mirrored point may land from the surface and still count (a model that is nearly symmetric): at least a brush's radius. */
+  private tolerance(radius = 0): number {
+    const b = this.box();
+    if (!b) return 1;
+    return Math.max(0.5, radius, b.getSize(new THREE.Vector3()).length() * 0.015);
   }
 
   private allow(): ((c: number) => boolean) | null { return allowed(this.locked, this.only); }
@@ -232,7 +292,10 @@ export class PaintTools {
   // ---------- the controls ----------
 
   private colourLists: ReturnType<typeof colourSelect>[] = [];
-  private mirror!: ReturnType<typeof check>[];
+  private symControl!: HTMLElement;
+  private symButtons!: HTMLButtonElement[];
+  private symOff!: HTMLButtonElement;
+  private symRows!: { el: HTMLElement; input: HTMLInputElement; label: HTMLElement }[];
   private radial!: ReturnType<typeof slider>;
   private radialAxis!: HTMLSelectElement;
   private centreInfo!: HTMLElement;
@@ -294,32 +357,93 @@ export class PaintTools {
     add('parts', ...this.buildParts());
     add('clean', ...this.buildClean());
 
-    // symmetry, and the dither's grain shared by the soft edges
-    this.mirror = (['X', 'Y', 'Z'] as const).map((a, i) => check(`sym-${a.toLowerCase()}`, `Mirror across ${a}`, false, () => this.symmetryChanged(), i === 0 ? 'Left and right, through the middle of the model or the point picked' : undefined));
+    // symmetry: the mirrors, for the tools it applies to, with the settings of the tool in use
+    this.symButtons = AXES.map((a, i) => h('button', {
+      type: 'button', id: `sym-${a.toLowerCase()}`, 'data-value': a.toLowerCase(), 'aria-pressed': 'false',
+      title: `${MIRROR_TITLES[i]}. Shift+click: as well as the mirrors on`,
+      onclick: (e: MouseEvent) => this.pressMirror(i, e.shiftKey),
+    }, a));
+    this.symOff = h('button', { type: 'button', id: 'sym-off', 'data-value': 'off', 'aria-pressed': 'true', title: 'Paint one side only', onclick: () => this.setMirrors([false, false, false], true) }, 'Off');
+    this.symRows = AXES.map((a, i) => {
+      const input = h('input', { type: 'number', id: `sym-offset-${a.toLowerCase()}`, step: '0.5', value: '0', 'aria-label': `The ${a} mirror's plane, mm from the model's middle` });
+      const label = h('span', { title: `Moves the plane the mirror across ${a} is about: 0 is the middle of the model` }, `${a} plane from the middle`);
+      const moved = () => { const v = Number(input.value); if (input.value !== '' && Number.isFinite(v)) { this.offsets[i] = v; this.symmetryChanged(); } };
+      input.addEventListener('input', moved);
+      input.addEventListener('change', moved);
+      return { el: h('div', { class: 'field sym-plane hidden', id: `sym-plane-${a.toLowerCase()}` }, label, h('span', { class: 'val' }, input, h('span', { class: 'unit' }, 'mm'))), input, label };
+    });
+    this.symControl = h('div', { class: 'pt-symmetry', id: 'symmetry-control' },
+      h('span', { class: 'field-label', id: 'symmetry-label' }, 'Symmetry'),
+      h('div', { class: 'segmented', id: 'symmetry', role: 'group', 'aria-labelledby': 'symmetry-label' }, this.symOff, ...this.symButtons),
+      ...this.symRows.map((r) => r.el),
+      h('p', { class: 'small muted', id: 'symmetry-info' }, ''));
+    anchor.before(this.symControl);
+    // copies round an axis, the centre picked, and the dither's grain shared by the soft edges
     this.radial = slider('sym-radial', 'Copies round an axis', { min: 1, max: 24, step: 1, value: 1, title: '1: none; 6: six copies, turned 60° apart' }, () => this.symmetryChanged());
     this.radialAxis = h('select', { id: 'sym-axis', 'aria-label': 'Axis' }, h('option', { value: '2' }, 'Z (up)'), h('option', { value: '0' }, 'X'), h('option', { value: '1' }, 'Y'));
     this.radialAxis.addEventListener('change', () => this.symmetryChanged());
     this.centreInfo = h('span', { class: 'small muted' }, 'Through the middle of the model.');
     this.ditherGrain = slider('dither-grain', 'Dither dot size', { min: 0.2, max: 2, step: 0.05, value: 0.4, unit: 'mm', title: 'The dots soft edges and soft tips mix two colours with: about a nozzle wide' });
     const step = h('div', { class: 'step', id: 'symmetry-step' }, h('details', { class: 'more', id: 'symmetry-more' },
-      h('summary', null, 'Symmetry and dither'),
-      this.mirror[0].el, this.mirror[1].el, this.mirror[2].el,
+      h('summary', null, 'More symmetry and dither'),
       this.radial.el,
       h('div', { class: 'field' }, h('span', null, 'Turned round'), this.radialAxis),
       h('div', { class: 'row' },
         h('button', { type: 'button', id: 'sym-pick', title: 'Click the model: the mirrors and the axis go through that point', onclick: () => { this.pickingCentre = true; this.host.status('Click the model where the mirrors and the axis should go through.'); } }, 'Pick centre'),
-        h('button', { type: 'button', id: 'sym-reset', onclick: () => { this.centre = null; this.symmetryChanged(); } }, 'Model centre')),
+        h('button', { type: 'button', id: 'sym-reset', title: 'The mirrors and the axis through the middle of the model again', onclick: () => { this.offsets = [0, 0, 0]; this.symmetryChanged(); } }, 'Model centre')),
       this.centreInfo,
-      h('p', { class: 'small muted' }, 'The brush, Fill, Corners, Text, Image, Line, Shape and Band paint every copy at once, as one step.'),
+      h('p', { class: 'small muted' }, 'The brush, Fill, Corners, Line, Shape and Band paint every copy at once, as one step. Text and pictures are not mirrored.'),
       this.ditherGrain.el));
     $('tools-more').closest('.step')!.after(step);
     this.renderPalette();
+    this.renderSymmetry();
+  }
+
+  /** A mirror's button pressed: that mirror alone (pressed again: none); with Shift, on or off beside the others. */
+  private pressMirror(i: number, add: boolean) {
+    const next: [boolean, boolean, boolean] = add ? [...this.mirrorAxes] : [false, false, false];
+    next[i] = add ? !this.mirrorAxes[i] : !(this.mirrorAxes[i] && this.mirrorAxes.filter(Boolean).length === 1);
+    this.setMirrors(next, false);
+  }
+
+  /** The mirrors on; `off` also stops the copies round an axis (Off: one side only). */
+  setMirrors(axes: [boolean, boolean, boolean], off = false): void {
+    this.mirrorAxes = [...axes];
+    if (off) this.radial.set(1);
+    this.symmetryChanged();
+    const label = this.symmetryLabel();
+    this.host.status(label ? `Symmetry: ${label}. What you paint is painted on the other side too, where the model has a surface there.` : 'Symmetry off: one side only.');
   }
 
   private symmetryChanged() {
-    const c = this.centre;
-    this.centreInfo.textContent = c ? `Through ${c.map((v) => v.toFixed(1)).join(', ')} mm.` : 'Through the middle of the model.';
+    this.renderSymmetry();
     this.drawOverlay();
+    this.host.symmetryChanged?.();
+  }
+
+  /** The Symmetry control as the state is: the buttons pressed, a plane's row for each mirror on, shown for the tools it applies to. */
+  private renderSymmetry() {
+    if (!this.symControl) return;
+    const t = this.tool ?? this.mainName;
+    this.symControl.classList.toggle('hidden', !SYMMETRIC_TOOLS.has(t));
+    const none = !this.symmetryOn;
+    for (const [b, on] of [[this.symOff, none], ...this.symButtons.map((b, i) => [b, this.mirrorAxes[i]] as const)] as const) {
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+    const several = this.mirrorAxes.filter(Boolean).length > 1;
+    this.symRows.forEach((r, i) => {
+      r.el.classList.toggle('hidden', !this.mirrorAxes[i]);
+      r.label.textContent = several ? `${AXES[i]} plane from the middle` : 'Plane from the middle';
+      if (document.activeElement !== r.input) r.input.value = String(Math.round(this.offsets[i] * 100) / 100);
+    });
+    const label = this.symmetryLabel();
+    $info(this.symControl).classList.toggle('hidden', !label);
+    $info(this.symControl).textContent = !label ? ''
+      : t === 'corners' ? 'Corners paints the mirrored side too, where it faces the way the mirrored camera looks.'
+      : 'Paints the mirrored side too, where the model has a surface there; the blue plane shows the mirror.';
+    const moved = this.offsets.some((v) => v !== 0);
+    if (this.centreInfo) this.centreInfo.textContent = moved ? `Through the middle moved ${this.offsets.map((v) => v.toFixed(1)).join(', ')} mm.` : 'Through the middle of the model.';
   }
 
   private renderRules() {
@@ -339,6 +463,8 @@ export class PaintTools {
     if (t) (document.getElementById('tools-more') as HTMLDetailsElement | null)?.setAttribute('open', ''); // kept open while one of its tools is in use
     for (const [id, p] of this.panels) p.classList.toggle('hidden', id !== t);
     if (t) this.host.stepAside();
+    this.renderSymmetry();
+    this.host.symmetryChanged?.();
     if (t !== 'line') { this.points = []; this.paths = []; }
     this.drawOverlay();
   }
@@ -365,7 +491,8 @@ export class PaintTools {
       const hit = this.hitAt(x, y);
       if (!hit) return;
       this.pickingCentre = false;
-      this.centre = [hit.point.x, hit.point.y, hit.point.z];
+      const b = this.box();
+      if (b) this.offsets = [hit.point.x - (b.min.x + b.max.x) / 2, hit.point.y - (b.min.y + b.max.y) / 2, hit.point.z - (b.min.z + b.max.z) / 2];
       this.symmetryChanged();
       this.host.status('Symmetry goes through the point picked.');
       e.stopImmediatePropagation();
@@ -440,10 +567,28 @@ export class PaintTools {
   }
 
   private size(): number {
-    const p = this.host.paint();
-    if (!p) return 100;
-    const b = bounds(p.mesh);
-    return Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
+    const b = this.box();
+    return b ? b.getSize(new THREE.Vector3()).length() : 100;
+  }
+
+  /** A mirror's plane: a thin sheet across the model with its edge drawn, through `centre`, square to `axis`. */
+  private mirrorPlane(axis: number, centre: V3, box: THREE.Box3) {
+    const size = box.getSize(new THREE.Vector3()).toArray();
+    const margin = Math.max(2, Math.max(...size) * 0.08);
+    const [u, v] = [0, 1, 2].filter((d) => d !== axis);
+    const lo = box.min.toArray(), hi = box.max.toArray();
+    const corner = (a: number, b: number): number[] => { const p = [0, 0, 0]; p[axis] = centre[axis]; p[u] = a; p[v] = b; return p; };
+    const [u0, u1, v0, v1] = [lo[u] - margin, hi[u] + margin, lo[v] - margin, hi[v] + margin];
+    const pts = [corner(u0, v0), corner(u1, v0), corner(u1, v1), corner(u0, v1)];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([...pts[0], ...pts[1], ...pts[2], ...pts[0], ...pts[2], ...pts[3]], 3));
+    const sheet = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x5aa9ff, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false }));
+    sheet.name = 'symmetry-plane';
+    sheet.renderOrder = 15;
+    const edge = this.line(pts.flat(), 0x5aa9ff, true);
+    (edge.material as THREE.LineBasicMaterial).opacity = 0.85;
+    edge.name = 'symmetry-edge';
+    this.overlay.add(sheet, edge);
   }
 
   private drawOverlay() {
@@ -452,11 +597,11 @@ export class PaintTools {
     this.overlay.visible = this.shown && !!paint;
     if (!this.shown || !paint) { this.host.stage.render(); return; }
     // the symmetry's planes and axis
-    const tf = this.transforms();
-    if (tf.length > 1) {
+    const box = this.box();
+    if (box && this.symmetryApplies()) {
       const c = this.symmetryCentre(), s = this.size() * 1.1;
-      for (let k = 0; k < 3; k++) if (this.mirror[k].input.checked) { const n: V3 = [0, 0, 0]; n[k] = 1; this.overlay.add(this.quad(c, n, s, 0x4aa3ff, 0.1)); }
-      if (this.radial.value() > 1) { const a = Number(this.radialAxis.value); const d = [0, 0, 0]; d[a] = s / 2; this.overlay.add(this.line([c[0] - d[0], c[1] - d[1], c[2] - d[2], c[0] + d[0], c[1] + d[1], c[2] + d[2]], 0x4aa3ff)); }
+      for (let k = 0; k < 3; k++) if (this.mirrorAxes[k]) this.mirrorPlane(k, c, box);
+      if (this.radial.value() > 1) { const a = Number(this.radialAxis.value); const d = [0, 0, 0]; d[a] = s / 2; this.overlay.add(this.line([c[0] - d[0], c[1] - d[1], c[2] - d[2], c[0] + d[0], c[1] + d[1], c[2] + d[2]], 0x5aa9ff)); }
     }
     if (this.selectionMesh) this.overlay.add(this.selectionMesh);
     if (this.tool === 'line') {
@@ -664,7 +809,7 @@ export class PaintTools {
       // with symmetry, the parts the copies land on too
       const part = new Set<number>(paint.part(hit.face));
       const n = paint.faceNormals;
-      for (const seed of mirroredSeeds(paint, [hit.point.x, hit.point.y, hit.point.z], [n[hit.face * 3], n[hit.face * 3 + 1], n[hit.face * 3 + 2]], this.transforms(), this.tolerance())) {
+      for (const seed of mirroredSeeds(paint, [hit.point.x, hit.point.y, hit.point.z], [n[hit.face * 3], n[hit.face * 3 + 1], n[hit.face * 3 + 2]], this.transforms(), this.tolerance() * 2)) {
         if (!part.has(seed.face)) for (const f of paint.part(seed.face)) part.add(f);
       }
       faces = part;

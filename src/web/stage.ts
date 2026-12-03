@@ -22,6 +22,14 @@ export const VIEWS = {
 } as const;
 export type ViewName = keyof typeof VIEWS;
 
+/**
+ * The view drawn in two halves (side-by-side.ts): the scene twice from the
+ * same camera, `left` and `right` each setting what shows before its side is
+ * drawn (scissored to the left or the right of `at`, in CSS pixels from the
+ * view's left), and `restore` putting it back after.
+ */
+export interface SplitDraw { at(): number; left(): void; right(): void; restore(): void }
+
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -37,6 +45,8 @@ export class Stage {
   onFrame: (() => void) | null = null;
   /** called before anything is drawn (the paint catches up then, once a frame) */
   beforeDraw: (() => void) | null = null;
+  /** set: the view is drawn split in two (side by side) */
+  split: SplitDraw | null = null;
 
   constructor(host: HTMLElement) {
     this.host = host;
@@ -67,10 +77,7 @@ export class Stage {
       requestAnimationFrame(loop);
       if (this.controls.enableDamping && this.controls.update()) this.wanted = true;
       if (!this.wanted) return;
-      this.wanted = false;
-      this.beforeDraw?.();
-      this.renderer.render(this.scene, this.camera);
-      this.onFrame?.();
+      this.drawNow();
     };
     loop();
   }
@@ -80,6 +87,32 @@ export class Stage {
 
   /** Draws again on the next frame. */
   render(): void { this.wanted = true; }
+
+  /** Draws now (whole, or in two halves when split), rather than on the next frame. */
+  drawNow(): void {
+    this.wanted = false;
+    this.beforeDraw?.();
+    const s = this.split;
+    if (!s) this.renderer.render(this.scene, this.camera);
+    else {
+      const r = this.renderer, w = this.width, h = this.height;
+      const x = Math.max(0, Math.min(w, Math.round(s.at())));
+      r.setScissorTest(true);
+      try {
+        s.left();
+        r.setScissor(0, 0, x, h);
+        r.render(this.scene, this.camera);
+        s.right();
+        r.setScissor(x, 0, w - x, h);
+        r.render(this.scene, this.camera);
+      } finally {
+        s.restore();
+        r.setScissor(0, 0, w, h);
+        r.setScissorTest(false);
+      }
+    }
+    this.onFrame?.();
+  }
 
   private resize() {
     const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
