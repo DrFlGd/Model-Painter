@@ -41,12 +41,13 @@ A file written to this format says so in its `asset`:
 - `generator` should name the app and its version.
 - `extras.modelWorkshop.version` is this format's version, a whole number.
 - Every key this format adds lives in an `extras.modelWorkshop` object (on
-  the asset, a material or an animation), so it never collides with another
-  app's extras.
+  the asset, a material, a primitive or an animation), so it never collides
+  with another app's extras.
 - A reader ignores keys it does not know. A change that only adds keys keeps
   version 1; a change that alters what an existing key means makes it 2.
 - A file without the marker is read as plain glTF: geometry, colour
-  textures, normal maps and the rig, but not the keys in §4.3 and §4.4.
+  textures, normal maps and the rig, but not the keys in §3.1 and §4.3 to
+  §4.5.
 
 ## 2. Units, axes and size
 
@@ -75,6 +76,40 @@ A file written to this format says so in its `asset`:
 - The model does not need to be closed: Finish makes it watertight. Small
   loose pieces, holes and overlapping shells are what Finish and Clean are
   for.
+
+### 3.1 Parts
+
+A model's parts (a game model's meshes, the pieces of an object) are what
+Model Workshop lists as the model's elements, where any of them can be
+left out.
+
+- Each placed mesh (each node with a `mesh`) is a part of its own.
+- A writer that keeps its parts in one mesh, so that one skin moves them
+  all, names them on the primitives, one primitive per part and material:
+
+```json
+"primitives": [
+  { "attributes": { "POSITION": 0 }, "indices": 3, "material": 0,
+    "extras": { "modelWorkshop": { "part": { "index": 0, "name": "Blade" } } } },
+  { "attributes": { "POSITION": 1 }, "indices": 4, "material": 1,
+    "extras": { "modelWorkshop": { "part": { "index": 0, "name": "Blade" } } } },
+  { "attributes": { "POSITION": 2 }, "indices": 5, "material": 0,
+    "extras": { "modelWorkshop": { "part": { "index": 2, "name": "Guard" } } } }
+]
+```
+
+- `index` is a whole number, the part's number in the source (it need not
+  start at 0 or run without gaps); `name` is the source's name for the part.
+- A reader takes the primitives of one node with the same `part.index` as
+  one part, shown by its `name`, and lists the parts in the order they first
+  appear. A primitive without the key is in its node's own part, as before.
+- A part left out in the writer is not written at all.
+- A writer should give each primitive its own vertices, so a reader that
+  takes a primitive's whole vertex list takes only that part (Dark STL gives
+  each a range of one buffer view, with its `byteStride`; a vertex where two
+  parts or materials meet is in both). The primitives may share one list
+  too: Model Workshop takes from it only the vertices each primitive's
+  triangles use.
 
 ## 4. Materials and textures
 
@@ -143,6 +178,45 @@ on the material:
 
 on the material: a fine normal map repeated across the UVs (`repeat`), in
 the same convention as §4.2, its X and Y times `strength` (default 1).
+
+### 4.5 Every texture found for the model
+
+```json
+"asset": {
+  "version": "2.0",
+  "generator": "Dark STL 0.63.2",
+  "extras": { "modelWorkshop": { "version": 1, "textures": [
+    { "index": 0, "name": "WP_A_0300_a", "role": "colour" },
+    { "index": 1, "name": "WP_A_0300_n", "role": "normal" },
+    { "index": 4, "name": "WP_A_0302_a", "role": "colour" },
+    { "index": 5, "name": "WP_A_0300_r", "role": "other" }
+  ] } }
+}
+```
+
+- `textures` lists every texture the writer found for the model: those a
+  material uses (the same texture `index` its `baseColorTexture`,
+  `normalTexture`, `height` or `detailNormal` names, its picture written
+  once) and those no material uses, such as alternative skins and
+  variants, or maps for them.
+- `index` names an entry of `textures`. `name` is the picture's file or game
+  name, which Model Workshop shows; the writer should give it as the image's
+  `name` too.
+- `role` says what the texture is for:
+  - `"colour"`: a colour texture (§4.1), in sRGB;
+  - `"normal"`: a normal map, in §4.2's convention (OpenGL, three channels,
+    Z rebuilt), as a material's own would be written;
+  - `"detailNormal"`: a fine normal map for repeating (§4.4), in the same
+    convention;
+  - `"height"`: a grey height map as §4.3 has it (`midLevel` 0.5);
+  - `"other"`: anything else, or a texture the writer cannot tell (masks,
+    specular, metallic and roughness maps among them).
+  A texture a material uses has the role that material gives it. Other
+  roles may be added later; a reader ignores roles it does not know.
+- Model Workshop offers each `"colour"` texture for any material's colour
+  (the material's *Other texture…*), as if it had been chosen from a file,
+  and keeps the normal, detail normal and height maps with the model for
+  Displace to offer per material.
 
 ### How Displace uses them
 
@@ -225,10 +299,12 @@ versions; hand models between apps as `.glb` or `.3mf`.
 | | Dark STL | Model Workshop |
 | --- | --- | --- |
 | §1 and §3: geometry, materials | writes (Export for Model Workshop) | reads |
+| §3.1 parts | writes (0.63.2) | reads, to leave parts out (0.15.8) |
 | §1 marker, §2 `printSize` | writes (Dark-STL#98) | reads (0.9.0) |
 | §4.1 colour | writes | reads (Textures tab) |
 | §4.2 normal map | writes (Dark-STL#98) | reads for Displace (Relief tab) |
 | §4.3 height, §4.4 detail normal | writes (Dark-STL#98) | reads for Displace (Relief tab) |
+| §4.5 every texture, with its role | writes (0.63.2) | reads; colour ones for any material (0.15.8) |
 | §5 skin and animations | writes | reads for Pose (0.11.0) |
 | §6 outputs | | writes |
 
@@ -237,8 +313,8 @@ This table is kept up to date as each app's releases add to it.
 ## 8. Checking a file
 
 - It opens in any glTF viewer (for example the Khronos glTF validator shows
-  no errors; an image used only by an `extras` key may be listed as unused,
-  which is fine).
+  no errors; a texture or image used only by an `extras` key, such as an
+  alternative skin listed in §4.5, may be listed as unused, which is fine).
 - `asset.extras.modelWorkshop.version` is 1.
 - Every material with a texture has `TEXCOORD_0` on its primitives.
 - Normal maps look blue-purple with lighter green on surfaces that face up

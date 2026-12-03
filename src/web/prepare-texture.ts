@@ -15,9 +15,14 @@
 // printer that mixes them (mixing/): 8 to 64 of the recipes Bambu Studio
 // measured, chosen to stand closest to the textures, each chip named for its
 // recipe, and the spools' colours as you have them.
+//
+// Opened for some materials only (`only`), it shows their textures alone,
+// chooses the colours from them alone and hands back a plan for them, which
+// paints their faces alone. The suggestions and the plan come from
+// texture-plan.ts, which a panel uses without the dialog.
 
 import { dialog, h, hex } from './prepare-image.ts';
-import { reducedPicture, MAX_COLOURS, type Picture, type TextureSettings, DEFAULT_SETTINGS } from '../core/texpaint.ts';
+import { reducedPicture, MAX_COLOURS, type Picture, type TextureSettings } from '../core/texpaint.ts';
 import { parseHex, type RGB } from '../core/colour.ts';
 import { DEFAULT_MIXES, MIN_MIXES } from '../core/mixing/palette.ts';
 import { labOfRgb } from '../core/mixing/cielab.ts';
@@ -26,49 +31,11 @@ import { mixRecipes, pickRecipes, recipesLoaded, useBuiltInRecipes } from './mix
 import { Cancelled, type TextureJobs } from './texture-jobs.ts';
 import type { TexturedView } from './textured.ts';
 import { ModelPreview } from './texture-preview.ts';
+import { keepEntry, planOf, planPalette, planSettings, sameMaterials, setEntryColour, suggestEntries, suggestSettings, type ColourEntry, type MixPlan, type TexturePlan } from './texture-plan.ts';
 
-export interface ColourEntry {
-  /** the suggested colour */
-  rgb: RGB;
-  /** share of the model's surface it takes */
-  coverage: number;
-  keep: boolean;
-  /** what the person changed it to */
-  edited: RGB | null;
-  /** a colour the person picked from a texture, kept in every suggestion */
-  picked?: boolean;
-  /** colour mixing: the recipe id of the mix ("C40-Y45-W15", or a spool's "C100") */
-  mix?: string;
-  /** and the CIELAB it prints at */
-  lab?: [number, number, number];
-}
-
-/** Colour mixing as the dialog was set. */
-export interface MixPlan {
-  /** how many mixes to choose */
-  count: number;
-  /** the spools on their own may be chosen too */
-  pure: boolean;
-  /** the spools' colours */
-  spools: Spools;
-  /** the recipe set the mixes came from */
-  source: string;
-}
-
-/** What the dialog settled on: the settings to paint with (the palette given) and the colours as the dialog showed them. */
-export interface TexturePlan {
-  settings: TextureSettings;
-  entries: ColourEntry[];
-  /** painting in colour mixes (the entries are mixes) */
-  mixing?: MixPlan | null;
-}
+export { planNames, planPalette, type ColourEntry, type MixPlan, type TexturePlan } from './texture-plan.ts';
 
 export interface TextureChoice { material: number; name: string; picture: Picture }
-
-/** The palette the entries give: the kept ones, as changed. */
-export const planPalette = (entries: ColourEntry[]): RGB[] => entries.filter((e) => e.keep).map((e) => e.edited ?? e.rgb);
-/** The names the palette's colours take: each kept mix's recipe id ('' for a plain colour). */
-export const planNames = (entries: ColourEntry[]): string[] => entries.filter((e) => e.keep).map((e) => e.mix ?? '');
 
 /** What a mix is made of, in words: "40 % cyan, 45 % yellow, 15 % white". */
 export function mixWords(id: string): string {
@@ -91,17 +58,22 @@ function drawPicture(canvas: HTMLCanvasElement, p: Picture) {
 /**
  * Opens the dialog. Resolves with the plan to paint with, or null when
  * cancelled. With the model's textured view, the dialog also shows the
- * texture being prepared on the model itself.
+ * texture being prepared on the model itself. With `only`, for those
+ * materials alone: their textures in the picker, the colours chosen from
+ * them, and the plan marked as theirs (`plan.only`). The initial plan's
+ * colours are shown again only when it is for the same materials.
  */
-export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], initial: TexturePlan | null, model?: TexturedView | null): Promise<TexturePlan | null> {
+export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], initial: TexturePlan | null, model?: TexturedView | null, only?: readonly number[] | null): Promise<TexturePlan | null> {
   return new Promise((resolve) => {
-    let s: TextureSettings = { ...DEFAULT_SETTINGS, ...(initial?.settings ?? {}), palette: null, drop: [], labs: null };
+    const forOnly = only?.length ? [...only] : null;
+    if (forOnly) textures = textures.filter((t) => forOnly.includes(t.material));
+    let s: TextureSettings = suggestSettings(initial?.settings);
     let mode: 'palette' | 'mixing' = initial?.mixing ? 'mixing' : 'palette';
     const recipes0 = mixRecipes();
     const mix: MixPlan = initial?.mixing
       ? { ...initial.mixing, spools: { ...initial.mixing.spools } }
       : { count: DEFAULT_MIXES, pure: false, spools: { ...(recipes0.spools ?? DEFAULT_SPOOLS) }, source: recipes0.name };
-    let entries: ColourEntry[] | null = initial?.entries.length ? initial.entries.map((e) => ({ ...e })) : null;
+    let entries: ColourEntry[] | null = initial?.entries.length && sameMaterials(initial.only, forOnly) ? initial.entries.map((e) => ({ ...e })) : null;
     let answer: TexturePlan | null = null;
     let shown = 0;
     let generation = 0;
@@ -229,12 +201,11 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
       type: 'button', class: 'primary', id: 'tex-paint',
       onclick: () => {
         if (!entries) return;
-        const palette = planPalette(entries);
-        if (!palette.length) { status.textContent = 'Keep at least one colour.'; return; }
-        answer = { settings: { ...paintSettings(), palette: palette.map(hex), drop: [] }, entries, mixing: mode === 'mixing' ? { ...mix, spools: { ...mix.spools } } : null };
+        if (!planPalette(entries).length) { status.textContent = 'Keep at least one colour.'; return; }
+        answer = planOf(s, entries, mode === 'mixing' ? mix : null, forOnly);
         d.close();
       },
-    }, 'Paint the model');
+    }, forOnly ? (forOnly.length === 1 ? 'Paint this material' : 'Paint these materials') : 'Paint the model');
     d.footer.append(
       h('span', { class: 'muted small grow' }, 'Ctrl + scroll to zoom the previews.'),
       h('button', { type: 'button', id: 'tex-cancel', onclick: () => d.close() }, 'Cancel'),
@@ -243,8 +214,7 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
 
     /** The settings to paint and preview with: with mixes, their CIELAB to match by. */
     function paintSettings(): TextureSettings {
-      if (mode !== 'mixing' || !entries) return { ...s, labs: null };
-      return { ...s, labs: entries.filter((e) => e.keep).map((e) => e.lab ?? [50, 0, 0]) };
+      return planSettings(s, entries ?? [], mode === 'mixing' && !!entries);
     }
 
     function drawOriginal() { if (textures[shown]) drawPicture(original, textures[shown].picture); }
@@ -294,21 +264,21 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
             h('button', {
               type: 'button', class: 'chip-toggle', 'aria-pressed': String(e.keep),
               title: `${e.keep ? 'Leave out' : 'Keep'} ${e.mix}: ${mixWords(e.mix)}, shown as ${hex(c).toUpperCase()}`,
-              onclick: () => { entries![i] = { ...entries![i], keep: !entries![i].keep }; drawChips(); redraw(); },
+              onclick: () => { entries = keepEntry(entries!, i, !entries![i].keep); drawChips(); redraw(); },
             }, `${e.picked ? '📌 ' : ''}${e.mix} · ${(e.coverage * 100).toFixed(e.coverage < 0.1 ? 1 : 0)} %`),
             e.picked ? h('button', { type: 'button', class: 'chip-reset chip-unpick', title: 'Stop keeping the colour picked here', onclick: () => unpickMix(e) }, '×') : null);
         }
         const colour = h('input', { type: 'color', class: 'chip-colour', value: hex(c), title: 'Change this colour', 'aria-label': `Change colour ${i + 1}` });
-        colour.addEventListener('input', () => { entries![i] = { ...entries![i], edited: parseHex(colour.value), keep: true }; drawChips(); redraw(); });
+        colour.addEventListener('input', () => { entries = setEntryColour(entries!, i, parseHex(colour.value)); drawChips(); redraw(); });
         return h('span', { class: `chip tex-chip ${e.keep ? 'on' : ''} ${e.picked ? 'picked' : ''}` },
           colour,
           h('button', {
             type: 'button', class: 'chip-toggle', 'aria-pressed': String(e.keep),
             title: `${e.keep ? 'Leave out' : 'Keep'} ${hex(c).toUpperCase()}${e.edited ? ` (suggested ${hex(e.rgb).toUpperCase()})` : ''}`,
-            onclick: () => { entries![i] = { ...entries![i], keep: !entries![i].keep }; drawChips(); redraw(); },
+            onclick: () => { entries = keepEntry(entries!, i, !entries![i].keep); drawChips(); redraw(); },
           }, `${e.picked ? '📌 ' : ''}${hex(c).toUpperCase()} · ${(e.coverage * 100).toFixed(e.coverage < 0.1 ? 1 : 0)} %`),
           e.picked ? h('button', { type: 'button', class: 'chip-reset chip-unpick', title: 'Stop keeping this colour: let the colours be chosen without it', onclick: () => unpick(e.rgb) }, '×') : null,
-          e.edited ? h('button', { type: 'button', class: 'chip-reset', title: 'Back to the suggested colour', onclick: () => { entries![i] = { ...entries![i], edited: null }; drawChips(); redraw(); } }, '↺') : null);
+          e.edited ? h('button', { type: 'button', class: 'chip-reset', title: 'Back to the suggested colour', onclick: () => { entries = setEntryColour(entries!, i, null); drawChips(); redraw(); } }, '↺') : null);
       }));
       const kept = entries.filter((e) => e.keep).length;
       paintButton.disabled = kept === 0;
@@ -329,17 +299,11 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
           wantSuggest = false;
           status.textContent = 'Choosing the colours from the textures…';
           paintButton.disabled = true;
-          if (mode === 'mixing') {
-            const set = mixRecipes();
-            status.textContent = `Choosing ${mix.count} mixes from ${set.recipes.length}…`;
-            const sug = await jobs.mixSuggest({ ...s, palette: null, drop: [], labs: null }, set.recipes, { count: mix.count, pure: mix.pure, spools: { ...mix.spools }, keep: s.keep });
-            if (gen !== generation) return;
-            entries = sug.map((e) => ({ rgb: parseHex(e.hex), coverage: e.coverage, keep: true, edited: null, picked: e.picked, mix: e.id, lab: e.lab }));
-          } else {
-            const sug = await jobs.suggest({ ...s, palette: null, drop: [], labs: null });
-            if (gen !== generation) return;
-            entries = sug.palette.map((rgb, i) => ({ rgb, coverage: sug.coverage[i], keep: true, edited: null, picked: !!sug.kept?.[i] }));
-          }
+          const set = mode === 'mixing' ? mixRecipes() : null;
+          if (set) status.textContent = `Choosing ${mix.count} mixes from ${set.recipes.length}…`;
+          const got = await suggestEntries(jobs, s, mode === 'mixing' ? mix : null, set?.recipes ?? null, forOnly);
+          if (gen !== generation) return;
+          entries = got;
           drawChips();
         }
         if (!entries) return;

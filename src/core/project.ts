@@ -30,7 +30,7 @@
 // (stamps-faces.u32, stamps-paint.u8, stamps-codes.bin). Version 1 files, from
 // before stamps were kept, open as they did. Pure.
 
-import type { ImportedModel, ModelMaterial, MapRef, MaterialMaps, TextureRef } from './model.ts';
+import { TEXTURE_ROLES, type ImportedModel, type ListedTexture, type ModelMaterial, type MapRef, type MaterialMaps, type TextureRef } from './model.ts';
 import type { FinishedModel } from './finish-map.ts';
 import type { CutFace, Joint, JointReport } from './cut.ts';
 import type { RGB } from './colour.ts';
@@ -163,7 +163,9 @@ interface ArrayNames { uvs: boolean; colours: boolean }
 interface TextureEntry { name: string; path: string; file: string | null }
 type MapEntry = Omit<MapRef, 'texture'> & { texture: TextureEntry; scale?: number; midLevel?: number; depth?: number; strength?: number };
 interface MaterialEntry { name: string; colour?: RGB; tint?: RGB; note?: string; texture?: TextureEntry; maps?: Partial<Record<keyof MaterialMaps, MapEntry>> }
-interface ModelEntry {
+/** a model's parts' names and its listed textures (absent in older files, and for a model without them) */
+interface ExtrasEntry { groupNames?: string[]; textures?: { role: ListedTexture['role']; texture: TextureEntry }[] }
+interface ModelEntry extends ExtrasEntry {
   name: string; format: string; units: ImportedModel['units']; notes: string[];
   materials: MaterialEntry[];
   triangles: number; vertices: number; arrays: ArrayNames;
@@ -174,7 +176,7 @@ interface ModelEntry {
   source?: SourceEntry;
   relief?: { steps: string[]; before?: ModelEntry; inlays?: { colour: number; volume: number; triangles: number; vertices: number }[] };
 }
-interface ImportedEntry {
+interface ImportedEntry extends ExtrasEntry {
   name: string; format: string; units: ImportedModel['units']; notes: string[];
   materials: MaterialEntry[];
   triangles: number; vertices: number; arrays: ArrayNames;
@@ -412,6 +414,15 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
     }
     return { name: t.name, path: t.path, file };
   }
+  async function addExtras(m: ImportedModel): Promise<ExtrasEntry> {
+    const e: ExtrasEntry = {};
+    if (m.groupNames?.some((n) => n)) e.groupNames = m.groupNames.map(String);
+    if (m.textures?.length) {
+      e.textures = [];
+      for (const t of m.textures) e.textures.push({ role: t.role, texture: await addTexture(t.texture) });
+    }
+    return e;
+  }
   async function addModel(prefix: string, pm: ProjectModel): Promise<ModelEntry> {
     const m = pm.model;
     const n = m.mesh.triangles.length / 3;
@@ -432,7 +443,7 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
     const materials: MaterialEntry[] = [];
     for (const mat of m.materials) materials.push(await addMaterial(mat));
     return {
-      name: m.name, format: m.format, units: m.units, notes: m.notes, materials,
+      name: m.name, format: m.format, units: m.units, notes: m.notes, materials, ...(await addExtras(m)),
       triangles: n, vertices: m.mesh.positions.length / 3, arrays,
       turn: pm.turn.slice(), scale: pm.scale, use: pm.use.slice(), palette: pm.palette.map((c) => [...c] as RGB), ...(pm.names?.some((n) => n) ? { names: pm.names.slice() } : {}), look: pm.look,
       paint: !!pm.paint,
@@ -459,7 +470,7 @@ export async function writeProject(p: Project): Promise<Uint8Array[]> {
     const arrays = await addArrays(prefix, m.mesh, m);
     const materials: MaterialEntry[] = [];
     for (const mat of m.materials) materials.push(await addMaterial(mat));
-    const e: ImportedEntry = { name: m.name, format: m.format, units: m.units, notes: m.notes, materials, triangles: m.mesh.triangles.length / 3, vertices: m.mesh.positions.length / 3, arrays };
+    const e: ImportedEntry = { name: m.name, format: m.format, units: m.units, notes: m.notes, materials, ...(await addExtras(m)), triangles: m.mesh.triangles.length / 3, vertices: m.mesh.positions.length / 3, arrays };
     if (m.rig) e.rig = await addRig(`${prefix}/rig`, m.rig);
     return e;
   }
@@ -602,11 +613,25 @@ export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Proje
     }
     return { name: t.name, path: t.path, bytes };
   }
+  function extras(e: ExtrasEntry): Pick<ImportedModel, 'groupNames' | 'textures'> {
+    const out: Pick<ImportedModel, 'groupNames' | 'textures'> = {};
+    if (Array.isArray(e.groupNames)) out.groupNames = e.groupNames.map((n) => (typeof n === 'string' ? n : ''));
+    if (Array.isArray(e.textures)) {
+      const listed: ListedTexture[] = [];
+      for (const t of e.textures) {
+        if (!t?.texture || !TEXTURE_ROLES.includes(t.role)) continue;
+        const texture = textureRef(t.texture);
+        if (texture.bytes) listed.push({ texture, role: t.role });
+      }
+      if (listed.length) out.textures = listed;
+    }
+    return out;
+  }
   function model(prefix: string, e: ModelEntry): ProjectModel {
     const a = arrays(prefix, e);
     const imported: ImportedModel = {
       name: e.name, format: e.format, units: e.units, notes: e.notes ?? [], materials: e.materials.map(material),
-      mesh: a.mesh, uvs: a.uvs, vertexColours: a.vertexColours, faceMaterial: a.faceMaterial, faceGroup: a.faceGroup,
+      mesh: a.mesh, uvs: a.uvs, vertexColours: a.vertexColours, faceMaterial: a.faceMaterial, faceGroup: a.faceGroup, ...extras(e),
     };
     const out: ProjectModel = { model: imported, turn: e.turn, scale: e.scale, use: e.use, palette: e.palette, ...(Array.isArray(e.names) ? { names: e.names.map(String) } : {}), look: e.look, paint: e.paint ? paint(prefix, e.triangles) : null, ...(e.stamps ? { stamps: stampsOf(prefix, e.stamps) } : {}) };
     if (e.source) out.source = source(prefix, e.source);
@@ -640,7 +665,7 @@ export async function readProject(data: Uint8Array | ArrayBuffer): Promise<Proje
     const a = arrays(prefix, e);
     const m: ImportedModel = {
       name: e.name, format: e.format, units: e.units, notes: e.notes ?? [], materials: e.materials.map(material),
-      mesh: a.mesh, uvs: a.uvs, vertexColours: a.vertexColours, faceMaterial: a.faceMaterial, faceGroup: a.faceGroup,
+      mesh: a.mesh, uvs: a.uvs, vertexColours: a.vertexColours, faceMaterial: a.faceMaterial, faceGroup: a.faceGroup, ...extras(e),
     };
     if (e.rig) m.rig = rig(`${prefix}/rig`, e.rig, e.vertices);
     return m;

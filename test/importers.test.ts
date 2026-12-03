@@ -3,10 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { importModel } from '../src/core/import/index.ts';
+import { usedVertices } from '../src/core/import/gltf.ts';
 import { mapFile } from '../src/core/import/obj.ts';
 import { materialTextures, readPsk, textureName } from '../src/core/import/psk.ts';
 import { bounds } from '../src/core/mesh.ts';
 import { memorySource } from './helpers/files.ts';
+import { readFileSync } from 'node:fs';
 
 const PNG = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]); // only its name matters here
 
@@ -123,6 +125,76 @@ test('glTF marked as at print size (INTERCHANGE.md §2) says so; one without the
   const m = await importModel(memorySource('quad.glb', { 'quad.glb': glb(marked, bytes) }));
   assert.equal(m.printSize, true);
   assert.equal(m.units, 'm');
+});
+
+test('GLB parts named on primitives (INTERCHANGE.md §3.1) and every texture listed on the asset with its role (§4.5)', async () => {
+  // two quads in one vertex list; a node whose primitives name parts 5 (two materials) and 7, and a second node
+  // placing the first quad again with an unnamed primitive
+  const pos = Float32Array.from([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 3, 0, 0, 4, 0, 0, 4, 1, 0, 3, 1, 0]);
+  const uv = Float32Array.from([0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1]);
+  const pics = [0, 1, 2].map((k) => Uint8Array.from([...PNG, k]));
+  const parts: ArrayBufferView[] = [pos, uv, Uint32Array.from([0, 1, 2]), Uint32Array.from([0, 2, 3]), Uint32Array.from([4, 5, 6, 4, 6, 7]), Uint32Array.from([0, 1, 2, 0, 2, 3]), ...pics];
+  const bin = new Uint8Array(parts.reduce((n, p) => n + ((p.byteLength + 3) & ~3), 0));
+  let o = 0;
+  const bufferViews = parts.map((p) => { const v = { buffer: 0, byteOffset: o, byteLength: p.byteLength }; bin.set(new Uint8Array(p.buffer, p.byteOffset, p.byteLength), o); o += (p.byteLength + 3) & ~3; return v; });
+  const index = (view: number, count: number) => ({ bufferView: view, componentType: 5125, count, type: 'SCALAR' });
+  const part = (i: number, name: string) => ({ modelWorkshop: { part: { index: i, name } } });
+  const attributes = { POSITION: 0, TEXCOORD_0: 1 };
+  const json = {
+    asset: { version: '2.0', generator: 'test', extras: { modelWorkshop: { version: 1, textures: [
+      { index: 0, name: 'blade_a', role: 'colour' }, { index: 2, name: 'skin2', role: 'colour' },
+      { index: 1, name: 'blade_n', role: 'normal' }, { index: 9, name: 'gone', role: 'colour' }, { index: 0, name: 'again', role: 'colour' },
+      { index: 2, name: 'gloss', role: 'roughness' },
+    ] } } },
+    scene: 0, scenes: [{ nodes: [0, 1] }],
+    nodes: [{ mesh: 0 }, { mesh: 1, translation: [10, 0, 0] }],
+    meshes: [
+      { primitives: [
+        { attributes, indices: 2, material: 0, extras: part(5, 'Blade') },
+        { attributes, indices: 4, material: 0, extras: part(7, 'Guard') },
+        { attributes, indices: 3, material: 1, extras: part(5, 'Blade') },
+      ] },
+      { primitives: [{ attributes, indices: 5, material: 1 }] },
+    ],
+    materials: [{ name: 'Steel', pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }, { name: 'Leather' }],
+    textures: [{ source: 0 }, { source: 1 }, { source: 2 }],
+    images: pics.map((_, k) => ({ bufferView: 6 + k, mimeType: 'image/png' })),
+    buffers: [{ byteLength: bin.length }], bufferViews,
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 8, type: 'VEC3', min: [0, 0, 0], max: [4, 1, 0] },
+      { bufferView: 1, componentType: 5126, count: 8, type: 'VEC2' },
+      index(2, 3), index(3, 3), index(4, 6), index(5, 6),
+    ],
+  };
+  const m = await importModel(memorySource('parts.glb', { 'parts.glb': glb(json, bin) }));
+  assert.equal(m.mesh.triangles.length / 3, 6);
+  // parts in the order they first appear: node 0's part 5 and part 7, then node 1 as a part of its own
+  assert.deepEqual([...m.faceGroup], [0, 1, 1, 0, 2, 2]);
+  assert.deepEqual(m.groupNames, ['Blade', 'Guard', '']);
+  assert.deepEqual([...m.faceMaterial], [0, 0, 0, 1, 1, 1]);
+  // each primitive took only the vertices it uses: the second node's quad is the first moved 10 m, nothing more
+  assert.equal(m.mesh.positions.length / 3, 12);
+  const b = bounds(m.mesh);
+  assert.deepEqual([b.min[0], b.max[0]].map((v) => Math.round(v)), [0, 11]);
+  // the textures listed, each once, in order, by the name given, with their roles; roles not known here and
+  // missing pictures left out
+  assert.deepEqual(m.textures?.map((t) => [t.texture.name, t.role, t.texture.bytes?.at(-1)]), [['blade_a', 'colour', 0], ['skin2', 'colour', 2], ['blade_n', 'normal', 1]]);
+  assert.equal(m.textures![0].texture.bytes, m.materials[0].texture?.bytes, 'the material\'s own picture, read once');
+  // a file without the keys: a part per mesh, no names, no list
+  const plain = structuredClone(json) as typeof json;
+  delete (plain.asset as { extras?: unknown }).extras;
+  for (const mesh of plain.meshes) for (const p of mesh.primitives as { extras?: unknown }[]) delete p.extras;
+  const q = await importModel(memorySource('plain.glb', { 'plain.glb': glb(plain, bin) }));
+  assert.deepEqual([...q.faceGroup], [0, 0, 0, 0, 1, 1]);
+  assert.equal(q.groupNames, undefined);
+  assert.equal(q.textures, undefined);
+});
+
+test('a primitive keeps only the vertices its triangles use', () => {
+  assert.equal(usedVertices([0, 1, 2, 2, 1, 3], 4), null, 'all of them: nothing to pick');
+  const u = usedVertices([5, 3, 4, 9, 3, 5], 6)!;
+  assert.deepEqual([...u.vertices], [3, 4, 5]);
+  assert.deepEqual([...u.indices], [2, 0, 1, 0xffffffff, 0, 2], 'an index past the list stays past it');
 });
 
 test('OBJ with its MTL: faces fanned, negative indices, V flipped, textures with options, colours and groups', async () => {
@@ -252,4 +324,14 @@ test('material files name their textures in every way the exporters write them',
   assert.deepEqual(materialTextures('m.json', JSON.stringify({ Textures: { Diffuse: "Texture2D'/Game/T_A.T_A'" }, Parameters: { TextureParameterValues: [{ ParameterInfo: { Name: 'Normal' }, ParameterValue: "Texture2D'T_B'" }] } })), [['Diffuse', 'T_A'], ['Normal', 'T_B']]);
   assert.deepEqual(materialTextures('m.props.txt', 'TextureParameterValues[0] = { ParameterInfo = { Name=BaseColor }, ParameterValue=Texture2D\'/Game/T_C.T_C\' }'), [['BaseColor', 'T_C']]);
   assert.deepEqual(materialTextures('m.mat', 'Diffuse=T_D\nSpecular=None\n'), [['Diffuse', 'T_D']]);
+});
+
+test('Dark STL\'s Export for Model Workshop (fixtures/darkstl-painter.glb): its parts by name and its textures listed', async () => {
+  const bytes = new Uint8Array(readFileSync(new URL('./fixtures/darkstl-painter.glb', import.meta.url)));
+  const m = await importModel(memorySource('c2000_for_workshop.glb', { 'c2000_for_workshop.glb': bytes }));
+  assert.deepEqual(m.groupNames, ['Mesh 0', 'Mesh 1']);
+  assert.deepEqual([...new Set(m.faceGroup)], [0, 1]);
+  assert.deepEqual(m.textures?.map((t) => [t.texture.name, t.role]), [['c2000_a', 'colour']]);
+  assert.equal(m.textures![0].texture.bytes, m.materials[0].texture?.bytes, 'the material\'s own picture');
+  assert.ok(m.rig?.joints, 'still weighted to its skeleton, each part its own vertices');
 });

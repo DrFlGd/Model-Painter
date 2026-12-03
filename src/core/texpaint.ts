@@ -343,12 +343,28 @@ function latticeFor(texelArea: number): number {
 
 const wrap = (v: number) => v - Math.floor(v);
 
-/** Faces of each painted material. */
-function facesBySource(input: PaintInput): Map<number, number[]> {
+/**
+ * Materials a suggestion or painting is kept to (`only`): their faces alone
+ * are read for the colours and painted, the rest left as they are. Null or
+ * absent: the whole model.
+ */
+export type OnlyMaterials = ReadonlyArray<number> | null | undefined;
+
+const onlySet = (only: OnlyMaterials): Set<number> | null => (only ? new Set(only) : null);
+
+/** The message for a model (or the materials chosen of it) with nothing to paint from. */
+const nothingToPaint = (only: OnlyMaterials) => only
+  ? `Nothing on ${only.length === 1 ? 'that material' : 'those materials'} has a colour to paint from: give ${only.length === 1 ? 'it' : 'them'} a texture or a colour.`
+  : 'Nothing on this model has a colour to paint from: give its materials a texture or a colour.';
+
+/** Faces of each painted material (of the materials in `only`, when given). */
+function facesBySource(input: PaintInput, only?: OnlyMaterials): Map<number, number[]> {
   const out = new Map<number, number[]>();
   const n = input.mesh.triangles.length / 3;
+  const keep = onlySet(only);
   for (let f = 0; f < n; f++) {
     const m = input.faceMaterial[f];
+    if (keep && !keep.has(m)) continue;
     const src = input.sources.get(m);
     if (!src || src.kind === 'none') continue;
     if (src.kind === 'texture' && !input.uvs) continue;
@@ -514,11 +530,11 @@ function mergeClose(points: Float32Array, weights: Float64Array, centres: Float3
 }
 
 /** How much of the surface (by area) falls in each cube cell, all of it and its flat texels only. */
-function surfaceHistogram(input: PaintInput, s: TextureSettings, progress?: Progress): { hist: Float64Array; flat: Float64Array } {
+function surfaceHistogram(input: PaintInput, s: TextureSettings, progress?: Progress, only?: OnlyMaterials): { hist: Float64Array; flat: Float64Array } {
   const hist = new Float64Array(CUBE_CELLS), flatHist = new Float64Array(CUBE_CELLS);
   const { lab } = adjustedCube(s);
   const P = input.mesh.positions, T = input.mesh.triangles, UV = input.uvs;
-  const groups = facesBySource(input);
+  const groups = facesBySource(input, only);
   let done = 0;
   for (const [m, faces] of groups) {
     progress?.(0.02 + 0.18 * (done++ / groups.size), 'Reading the colours');
@@ -695,13 +711,14 @@ export interface SurfaceColours {
  * The colours of the model's surface as suggestPalette sees them, each with
  * its area and the weight it is chosen by (the same flat texels and vivid
  * weighting, without the vivid colour space: mixes are matched in CIELAB).
+ * With `only`, the colours of those materials' faces alone.
  */
-export function surfaceColours(input: PaintInput, settings: Partial<TextureSettings> = {}, progress?: Progress): SurfaceColours {
+export function surfaceColours(input: PaintInput, settings: Partial<TextureSettings> = {}, progress?: Progress, only?: OnlyMaterials): SurfaceColours {
   const s = { ...DEFAULT_SETTINGS, ...settings };
-  const { hist, flat } = surfaceHistogram(input, s, progress);
+  const { hist, flat } = surfaceHistogram(input, s, progress, only);
   let sumAll = 0, sumFlat = 0, flatCells = 0;
   for (let c = 0; c < CUBE_CELLS; c++) { sumAll += hist[c]; sumFlat += flat[c]; if (flat[c] > 0) flatCells++; }
-  if (sumAll <= 0) throw new Error('Nothing on this model has a colour to paint from: give its materials a texture or a colour.');
+  if (sumAll <= 0) throw new Error(nothingToPaint(only));
   const learn = learnFrom(hist, flat, s.vivid, sumFlat >= FLAT_SHARE * sumAll && flatCells >= 8);
   const { rgb, lab } = adjustedCube(s);
   const used: number[] = [];
@@ -723,9 +740,10 @@ export function surfaceColours(input: PaintInput, settings: Partial<TextureSetti
  * k-means in Oklab over the texels the surface covers, each weighted by the
  * area it covers. Colours closer than the tolerance are merged and colours
  * covering less than the smallest share are left out, so there can be fewer
- * than asked for. Most used first.
+ * than asked for. Most used first. With `only`, the colours of those
+ * materials' faces alone, and their shares of those faces.
  */
-export function suggestPalette(input: PaintInput, settings: Partial<TextureSettings> = {}, progress?: Progress): Suggestion {
+export function suggestPalette(input: PaintInput, settings: Partial<TextureSettings> = {}, progress?: Progress, only?: OnlyMaterials): Suggestion {
   const s = { ...DEFAULT_SETTINGS, ...settings };
   // the colours picked to keep, as they are (not through the adjustments: they were picked as they look)
   const keep: RGB[] = [];
@@ -734,10 +752,10 @@ export function suggestPalette(input: PaintInput, settings: Partial<TextureSetti
     if (keep.length < MAX_COLOURS && !keep.some((d) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2])) keep.push(c);
   }
   const colours = Math.min(Math.max(Math.round(s.colours), 1, keep.length), MAX_COLOURS);
-  const { hist, flat } = surfaceHistogram(input, s, progress);
+  const { hist, flat } = surfaceHistogram(input, s, progress, only);
   let sumAll = 0, sumFlat = 0, flatCells = 0;
   for (let c = 0; c < CUBE_CELLS; c++) { sumAll += hist[c]; sumFlat += flat[c]; if (flat[c] > 0) flatCells++; }
-  if (sumAll <= 0) throw new Error('Nothing on this model has a colour to paint from: give its materials a texture or a colour.');
+  if (sumAll <= 0) throw new Error(nothingToPaint(only));
   // learn from the flat texels when there are enough of them (a noisy texture has few, and then all count)
   // (with vivid, the texels that aren't flat count too, by vivid: a bright spot shaded into its
   // surroundings has few flat texels, and would otherwise go unseen)
@@ -895,12 +913,17 @@ export function clean(labels: Uint8Array, w: number, h: number, k: number, passe
 // ---------------------------------------------------------------------------
 // painting
 
-/** Paints every triangle from its material's colours, reduced to the palette the settings ask for. */
-export function paintModel(input: PaintInput, settings: Partial<TextureSettings> = {}, suggestion: Suggestion | null = null, progress?: Progress): PaintResult {
+/**
+ * Paints every triangle from its material's colours, reduced to the palette
+ * the settings ask for. With `only`, the faces of those materials alone: the
+ * others are left colour 0 with no code (and not counted as unpainted), for
+ * merging into the paint already on the model (paint-merge.ts).
+ */
+export function paintModel(input: PaintInput, settings: Partial<TextureSettings> = {}, suggestion: Suggestion | null = null, progress?: Progress, only?: OnlyMaterials): PaintResult {
   const s = { ...DEFAULT_SETTINGS, ...settings };
-  const groups = facesBySource(input);
-  if (!groups.size) throw new Error('Nothing on this model has a colour to paint from: give its materials a texture or a colour.');
-  if (!s.palette?.length && !suggestion) suggestion = suggestPalette(input, s, progress);
+  const groups = facesBySource(input, only);
+  if (!groups.size) throw new Error(nothingToPaint(only));
+  if (!s.palette?.length && !suggestion) suggestion = suggestPalette(input, s, progress, only);
   const palette = chosenPalette(s, suggestion);
   const k = palette.length;
   const lut = lutFor(palette, s);
@@ -1061,7 +1084,10 @@ export function paintModel(input: PaintInput, settings: Partial<TextureSettings>
       } else faceMaterial[f] = first < 0 ? 0 : first;
     }
   }
-  const unpainted = n - [...groups.values()].reduce((sum, l) => sum + l.length, 0);
+  let asked = n;
+  const keep = onlySet(only);
+  if (keep) { asked = 0; for (let f = 0; f < n; f++) if (keep.has(input.faceMaterial[f])) asked++; }
+  const unpainted = asked - [...groups.values()].reduce((sum, l) => sum + l.length, 0);
   const notes: string[] = [];
   if (unpainted) notes.push(`${unpainted.toLocaleString()} triangles have nothing to paint them from; they take the first colour.`);
   if (leaves > MANY_LEAVES) notes.push(`The paint has ${(leaves / 1e6).toFixed(1)} million pieces, which can make the slicer slow: a larger smallest feature, fewer colours or more smoothing would mean fewer.`);

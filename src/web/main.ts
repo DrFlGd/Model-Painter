@@ -22,7 +22,7 @@ import { droppedFiles, givenSource, inputFiles, modelsAmong, diskSource, type Gi
 import { desktop, onDrop, pickFile, readFile, saveFile, startupFile, listFiles, pathKind } from './desktop.ts';
 import { importModel, modelExtensions } from '../core/import/index.ts';
 import { decodePicture, setBrowserDecoder } from '../core/images/index.ts';
-import { baseName, isPicture, PICTURE_EXTENSIONS, stem, type FileSource, type ImportedModel } from '../core/model.ts';
+import { baseName, carried, isPicture, PICTURE_EXTENSIONS, stem, type FileSource, type ImportedModel, type TextureRef } from '../core/model.ts';
 import { DEFAULT_SETTINGS, MANY_LEAVES, type ColourSource, type PaintInput, type PaintResult, type Picture, type TextureSettings } from '../core/texpaint.ts';
 import { MAX_COLOURS, MAX_PAINT, type FaceState } from '../core/paint-model.ts';
 import { untouched } from '../core/working.ts';
@@ -595,6 +595,11 @@ function renderMaterials() {
   const box = $('materials');
   if (!loaded) { box.replaceChildren(h('p', { class: 'small muted' }, 'Open a model first.')); return; }
   const l = loaded;
+  // the colour textures the file lists for the model (docs/INTERCHANGE.md §4.5): any of them for any material
+  // (those it couldn't tell the role of come after: a skin whose name doesn't say it is a colour texture is among them)
+  const withBytes = (l.model.textures ?? []).filter((t) => t.texture.bytes);
+  const listed = withBytes.filter((t) => t.role === 'colour').map((t) => t.texture);
+  const unsure = withBytes.filter((t) => t.role === 'other').map((t) => t.texture);
   box.replaceChildren(...l.model.materials.map((m, i) => {
     const thumb = h('div', { class: 'material-thumb' });
     const pic = l.pictures[i];
@@ -619,12 +624,33 @@ function renderMaterials() {
       ? h('div', { class: `material-tex ${m.texture.bytes && pic ? '' : 'missing'}` }, m.texture.bytes && pic ? `${m.texture.name}, ${pic.width} × ${pic.height}${m.texture.path && m.texture.path.includes('/') ? ` (${m.texture.path})` : ''}` : `${m.texture.name}: ${m.note ?? 'not found'}`)
       : h('div', { class: 'material-tex' }, m.colour ? `No texture; colour ${hex(m.colour).toUpperCase()}` : 'No texture');
     const note = m.note && pic ? h('div', { class: 'material-tex missing' }, m.note) : null;
-    const choose = h('button', { type: 'button', title: 'Pick the picture this material is coloured with', onclick: () => chooseTexture(i) }, pic ? 'Other texture…' : 'Choose texture…');
+    const choose = listed.length + unsure.length ? textureMenu(i, m.name, listed, unsure, pic ? 'Other texture…' : 'Choose texture…')
+      : h('button', { type: 'button', title: 'Pick the picture this material is coloured with', onclick: () => chooseTexture(i) }, pic ? 'Other texture…' : 'Choose texture…');
     return h('div', { class: 'material' }, thumb,
       h('div', { class: 'material-name', title: m.name }, m.name),
       tex, note,
       h('div', { class: 'material-row' }, select, choose));
   }));
+}
+
+/** A material's other texture: one of the model's listed colour textures, by name, or a picture from a file. */
+function textureMenu(i: number, name: string, listed: TextureRef[], unsure: TextureRef[], label: string): HTMLSelectElement {
+  const all = [...listed, ...unsure];
+  const select = h('select', { 'aria-label': `Another texture for ${name}`, title: 'Pick the picture this material is coloured with: one the model came with, or one from a file' },
+    h('option', { value: '', selected: true }, label),
+    ...listed.map((t, k) => h('option', { value: String(k) }, t.name)),
+    ...(unsure.length ? [h('optgroup', { label: 'Other pictures in the file' }, ...unsure.map((t, k) => h('option', { value: String(listed.length + k) }, t.name)))] : []),
+    h('option', { value: 'file' }, 'From a file…'));
+  select.onchange = () => {
+    const v = select.value;
+    select.value = '';
+    if (v === 'file') { void chooseTexture(i); return; }
+    const t = all[Number(v)];
+    if (!t?.bytes) return;
+    choosingFor = i;
+    void textureFromBytes(t.name, t.bytes);
+  };
+  return select;
 }
 
 async function chooseTexture(i: number) {
@@ -1169,7 +1195,7 @@ async function runFinish() {
     const materials = l.model.materials.slice(), pictures = l.pictures.slice(), use = l.use.slice();
     if (settings.base !== 'none' || settings.hollow > 0) { materials.push({ name: settings.base !== 'none' ? 'Base' : 'Inside', colour: [205, 205, 205] }); pictures.push(null); use.push('none'); }
     dropRelief('finished');
-    other = makeSlot(m, { name: l.model.name, format: `${l.model.format}, made watertight`, materials, pictures, use, palette, names, look });
+    other = makeSlot(m, { name: l.model.name, format: `${l.model.format}, made watertight`, materials, pictures, use, palette, names, look, from: l.model });
     // the original's stamps stay stamps on it
     if (stamped?.records.length && other.paint) carryStamps(stamped, stamps.stackOf(other.paint)!, { painted: 'under' });
     const model = other.loaded.model;
@@ -1194,10 +1220,10 @@ async function runFinish() {
 $('finish-run').onclick = () => void runFinish();
 
 /** A watertight model as a slot to show: its view, paint (in `palette`) and picker. */
-function makeSlot(m: FinishedModel, o: { name: string; format: string; materials: ImportedModel['materials']; pictures: (Picture | null)[]; use: Use[]; palette: RGB[]; names: string[]; look: 'original' | 'painted' }): Slot {
+function makeSlot(m: FinishedModel, o: { name: string; format: string; materials: ImportedModel['materials']; pictures: (Picture | null)[]; use: Use[]; palette: RGB[]; names: string[]; look: 'original' | 'painted'; from: ImportedModel }): Slot {
   const model: ImportedModel = {
     name: o.name, format: o.format, mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours,
-    faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, materials: o.materials, units: 'mm', notes: [],
+    faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, materials: o.materials, units: 'mm', notes: [], ...carried(o.from),
   };
   const fl: Loaded = { id: ++models, version: 0, model, original: model.mesh.positions.slice(), turn: IDENTITY.slice(), scale: 1, pictures: o.pictures, use: o.use, textured: null as unknown as TexturedView };
   fl.textured = new TexturedView(model, looks(fl));
@@ -1272,7 +1298,7 @@ const reliefTab: ReliefTab = new ReliefTab({
     const work = workNow();
     const cur: Slot = on === 'finished' ? finishedSlot()! : { loaded: loaded!, paint, picker, look, palette, names };
     const l = cur.loaded;
-    const next = makeSlot(m, { name: l.model.name, format: l.model.format.includes('relief') ? l.model.format : `${l.model.format}, with relief`, materials: l.model.materials, pictures: l.pictures, use: l.use, palette: cur.palette, names: cur.names, look: cur.paint ? 'painted' : cur.look });
+    const next = makeSlot(m, { name: l.model.name, format: l.model.format.includes('relief') ? l.model.format : `${l.model.format}, with relief`, materials: l.model.materials, pictures: l.pictures, use: l.use, palette: cur.palette, names: cur.names, look: cur.paint ? 'painted' : cur.look, from: l.model });
     // stamps stay stamps on it, but those raised or sunk are part of its shape now
     const from = stamps.stackOf(cur.paint);
     if (from?.records.length && next.paint) carryStamps(from, stamps.stackOf(next.paint)!, { keep: (r) => !hasRelief(r) });

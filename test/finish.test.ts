@@ -385,3 +385,35 @@ test('slivers with next to no volume are removed, not left as separate pieces', 
   assert.ok(r.notes.some((n) => n.includes('1 sliver with no volume')), r.notes.join(' / '));
   assert.ok(Math.abs(r.volume - 1000) < 1e-3, `volume ${r.volume}`);
 });
+
+// a closed box with air inside: six walls 2 mm thick, each its own sub-mesh, overlapping at the edges (8000 − 4096 mm³)
+const WALLS: Box[] = [
+  [0, 0, 0, 20, 20, 2], [0, 0, 18, 20, 20, 20],
+  [0, 0, 0, 2, 20, 20], [18, 0, 0, 20, 20, 20],
+  [0, 0, 0, 20, 2, 20], [0, 18, 0, 20, 20, 20],
+];
+const byBox = (n: number) => Uint16Array.from({ length: n * 12 }, (_, t) => Math.floor(t / 12));
+
+test('a hollow kept inside is not one of the separate pieces', async () => {
+  const r = await makeWatertight(boxes(...WALLS), byBox(6), { fillHollows: false });
+  closed(r.mesh);
+  assert.ok(Math.abs(r.volume - (8000 - 4096)) < 1e-2, `volume ${r.volume}`);
+  assert.equal(r.shells, 1);
+  assert.ok(!r.notes.some((n) => n.includes('separate pieces')), r.notes.join(' / '));
+});
+
+test('removing loose bits leaves a hollow kept inside as it is', async () => {
+  const r = await makeWatertight(boxes(...WALLS, [40, 0, 0, 41, 1, 1]), byBox(7), { fillHollows: false, loose: 1 });
+  closed(r.mesh);
+  assert.equal(r.looseRemoved, 1, r.notes.join(' / '));
+  assert.ok(Math.abs(r.volume - (8000 - 4096)) < 1e-2, `volume ${r.volume}`);
+  assert.ok(r.notes.some((n) => n.includes('1 loose bit smaller than 1%')), r.notes.join(' / '));
+});
+
+test('removing a sliver leaves a hollow kept inside as it is', async () => {
+  const r = await makeWatertight(boxes(...WALLS, [30, 0, 0, 30.1, 0.1, 0.1]), byBox(7), { fillHollows: false, capBottoms: false });
+  closed(r.mesh);
+  assert.ok(r.notes.some((n) => n.includes('1 sliver with no volume')), r.notes.join(' / '));
+  assert.ok(Math.abs(r.volume - (8000 - 4096)) < 1e-2, `volume ${r.volume}`);
+  assert.equal(r.shells, 1);
+});

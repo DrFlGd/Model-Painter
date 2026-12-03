@@ -4,7 +4,7 @@
 
 import type { PaintInput, PaintResult, Picture, Progress, Suggestion, TextureSettings } from '../core/texpaint.ts';
 import { DEFAULT_SETTINGS } from '../core/texpaint.ts';
-import { FINISH_DEFAULTS, type FinishSettings } from '../core/finish.ts';
+import { FINISH_DEFAULTS, type FinishSettings, type RepairOp } from '../core/finish.ts';
 import type { FinishedModel } from '../core/finish-map.ts';
 import type { CutFace, CutPlane, CutSection, CutSettings, JointReport } from '../core/cut.ts';
 import type { SplitOptions, SplitResult } from '../core/split-colours.ts';
@@ -44,6 +44,10 @@ export interface FinishOutput {
   hollows: number;
   gapVolume: number;
   looseRemoved: number;
+  /** a repair (TextureJobs.repair) only: false when it found nothing to do, the model given back as it was */
+  changed?: boolean;
+  /** a repair only: the model wasn't a clean closed solid, so it was made solid again first (the notes say how) */
+  remade?: boolean;
 }
 
 export interface FinishPaint { colour: Uint8Array; codes: Map<number, string> }
@@ -70,11 +74,12 @@ export interface CutOutput {
 export type Request = { id: number } & (
   | { op: 'decode'; name: string; bytes: Uint8Array }
   | { op: 'setup'; input: PaintInput }
-  | { op: 'suggest'; settings: TextureSettings }
-  | { op: 'mix-suggest'; settings: TextureSettings; recipes: Recipe[]; options: MixOptions }
+  | { op: 'suggest'; settings: TextureSettings; only?: number[] | null }
+  | { op: 'mix-suggest'; settings: TextureSettings; recipes: Recipe[]; options: MixOptions; only?: number[] | null }
   | { op: 'reduce'; material: number; palette: string[]; settings: TextureSettings }
-  | { op: 'paint'; settings: TextureSettings; suggestion: Suggestion | null }
+  | { op: 'paint'; settings: TextureSettings; suggestion: Suggestion | null; only?: number[] | null }
   | { op: 'finish'; groups: Uint32Array; paint: FinishPaint | null; settings: FinishSettings; baseMaterial: number }
+  | { op: 'repair'; groups: Uint32Array; paint: FinishPaint | null; repair: RepairOp; baseMaterial: number; sheet: number }
   | { op: 'cut'; key: string; groups: Uint32Array; solid: boolean; sheet: number; settings: CutSettings; paint: FinishPaint | null; baseMaterial: number }
   | { op: 'split'; mesh: IndexedMesh; faceMaterial: Uint8Array; count: number; options: SplitOptions }
   | { op: 'section'; key: string; groups: Uint32Array; solid: boolean; sheet: number; plane: CutPlane; wall: number }
@@ -147,31 +152,51 @@ export class TextureJobs {
     if (!this.sent) { this.sent = true; await this.ask({ op: 'setup', input: this.input }); }
   }
 
-  async suggest(settings: Partial<TextureSettings>, progress?: Progress): Promise<Suggestion> {
+  /** The colours that best paint the model's textures; with `only`, those materials' alone (their coverage of those materials' faces). */
+  async suggest(settings: Partial<TextureSettings>, progress?: Progress, only?: readonly number[] | null): Promise<Suggestion> {
     await this.ready();
-    return this.ask({ op: 'suggest', settings: { ...DEFAULT_SETTINGS, ...settings } }, progress);
+    return this.ask({ op: 'suggest', settings: { ...DEFAULT_SETTINGS, ...settings }, only: only ? [...only] : null }, progress);
   }
 
-  /** The colour mixes that best paint the model's textures (mixing/palette.ts). */
-  async mixSuggest(settings: Partial<TextureSettings>, recipes: Recipe[], options: MixOptions, progress?: Progress): Promise<MixEntry[]> {
+  /** The colour mixes that best paint the model's textures (mixing/palette.ts); with `only`, those materials' alone. */
+  async mixSuggest(settings: Partial<TextureSettings>, recipes: Recipe[], options: MixOptions, progress?: Progress, only?: readonly number[] | null): Promise<MixEntry[]> {
     await this.ready();
-    return this.ask({ op: 'mix-suggest', settings: { ...DEFAULT_SETTINGS, ...settings }, recipes, options }, progress);
+    return this.ask({ op: 'mix-suggest', settings: { ...DEFAULT_SETTINGS, ...settings }, recipes, options, only: only ? [...only] : null }, progress);
   }
 
+  /** One material's texture reduced to the palette, for a preview (it is one material's already). */
   async reduce(material: number, palette: string[], settings: Partial<TextureSettings>): Promise<{ width: number; height: number; labels: Uint8Array }> {
     await this.ready();
     return this.ask({ op: 'reduce', material, palette, settings: { ...DEFAULT_SETTINGS, ...settings } });
   }
 
-  async paint(settings: Partial<TextureSettings>, suggestion: Suggestion | null, progress?: Progress): Promise<PaintResult> {
+  /**
+   * Paints the model from its textures. With `only`, those materials' faces
+   * alone: the others come back colour 0 with no code, to merge into the
+   * paint on the model (core/paint-merge.ts).
+   */
+  async paint(settings: Partial<TextureSettings>, suggestion: Suggestion | null, progress?: Progress, only?: readonly number[] | null): Promise<PaintResult> {
     await this.ready();
-    return this.ask({ op: 'paint', settings: { ...DEFAULT_SETTINGS, ...settings }, suggestion }, progress);
+    return this.ask({ op: 'paint', settings: { ...DEFAULT_SETTINGS, ...settings }, suggestion, only: only ? [...only] : null }, progress);
   }
 
   /** The model made watertight (finish.ts), its paint, UVs and materials carried over (finish-map.ts). */
   async finish(groups: Uint32Array, paint: FinishPaint | null, settings: Partial<FinishSettings>, baseMaterial: number, progress?: Progress): Promise<FinishOutput> {
     await this.ready();
     return this.ask({ op: 'finish', groups, paint, settings: { ...FINISH_DEFAULTS, ...settings }, baseMaterial }, progress);
+  }
+
+  /**
+   * One repair (finish.ts repairSolid) on the model given by setModel, which
+   * is watertight already (the finished model), its paint, UVs, materials and
+   * parts (`groups`, its faceGroup) carried over as finish carries them. New
+   * surfaces of a base or a hollow are in `baseMaterial` and colour 1. `sheet`:
+   * open surfaces are made this thick, mm, should the model have to be made
+   * solid again first.
+   */
+  async repair(groups: Uint32Array, repair: RepairOp, paint: FinishPaint | null, baseMaterial: number, progress?: Progress, sheet = FINISH_DEFAULTS.sheet): Promise<FinishOutput> {
+    await this.ready();
+    return this.ask({ op: 'repair', groups, paint, repair, baseMaterial, sheet }, progress);
   }
 
   /**

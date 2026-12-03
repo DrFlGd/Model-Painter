@@ -1,8 +1,9 @@
 // The long work, off the page's thread: reading pictures, suggesting the
 // colours, reducing a texture for the Prepare texture dialog, painting the
 // model from its textures (core/texpaint.ts), and making it watertight
-// (core/finish.ts, with its paint carried over by core/finish-map.ts), and
-// cutting it into pieces (core/cut.ts). It keeps the model it was last given,
+// (core/finish.ts, with its paint carried over by core/finish-map.ts), a
+// repair made on the watertight model one at a time (finish.ts repairSolid),
+// and cutting it into pieces (core/cut.ts). It keeps the model it was last given,
 // so the dialog's many small requests send only their settings, and the
 // model made solid for cutting, so moving a cut only cuts again, and a cut laid flat
 // for placing its joints by hand comes quickly.
@@ -10,8 +11,8 @@
 import { decodePicture, setBrowserDecoder } from '../core/images/index.ts';
 import { MAX_TEXTURE, paintModel, reduce, shrink, suggestPalette, type PaintInput, type Picture } from '../core/texpaint.ts';
 import { parseHex } from '../core/colour.ts';
-import { finishGroups, makeWatertight } from '../core/finish.ts';
-import { mapFinished, type FinishedModel } from '../core/finish-map.ts';
+import { finishGroups, makeWatertight, repairSolid } from '../core/finish.ts';
+import { mapFinished, mapRepaired, type FinishedModel } from '../core/finish-map.ts';
 import { Cutter } from '../core/cut.ts';
 import { splitByMaterial } from '../core/split-colours.ts';
 import type { CutOutput, FinishOutput, Request } from './texture-jobs.ts';
@@ -77,11 +78,11 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         break;
       case 'suggest':
         if (!input) throw new Error('no model');
-        post({ id: r.id, result: suggestPalette(input, r.settings, progress) });
+        post({ id: r.id, result: suggestPalette(input, r.settings, progress, r.only) });
         break;
       case 'mix-suggest':
         if (!input) throw new Error('no model');
-        post({ id: r.id, result: suggestMixes(input, r.settings, r.recipes, r.options, progress) });
+        post({ id: r.id, result: suggestMixes(input, r.settings, r.recipes, r.options, progress, r.only) });
         break;
       case 'reduce': {
         if (!input) throw new Error('no model');
@@ -101,7 +102,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
       }
       case 'paint': {
         if (!input) throw new Error('no model');
-        post({ id: r.id, result: paintModel(input, r.settings, r.suggestion, progress) });
+        post({ id: r.id, result: paintModel(input, r.settings, r.suggestion, progress, r.only) });
         break;
       }
       case 'finish': {
@@ -113,6 +114,22 @@ self.onmessage = async (e: MessageEvent<Request>) => {
           paint: r.paint, baseMaterial: r.baseMaterial,
         }, fin, (f) => progress(0.82 + f * 0.17, 'Carrying the paint and textures over'));
         const result: FinishOutput = { model, notes: fin.notes, volume: fin.volume, shells: fin.shells, hollows: fin.hollows, gapVolume: fin.gapVolume, looseRemoved: fin.looseRemoved };
+        post({ id: r.id, result }, buffers(model));
+        break;
+      }
+      case 'repair': {
+        // the model held is the watertight one: taken as the solid it is, not split by part or material
+        if (!input) throw new Error('no model');
+        const fin = await repairSolid(input.mesh, r.repair, { sheet: r.sheet }, (f, m) => progress(f * 0.8, m));
+        progress(0.82, 'Carrying the paint and textures over');
+        const model = mapRepaired({
+          mesh: input.mesh, uvs: input.uvs, vertexColours: input.vertexColours ?? null, faceMaterial: input.faceMaterial, faceGroup: r.groups,
+          paint: r.paint, baseMaterial: r.baseMaterial,
+        }, fin, (f) => progress(0.82 + f * 0.17, 'Carrying the paint and textures over'));
+        const result: FinishOutput = {
+          model, notes: fin.notes, volume: fin.volume, shells: fin.shells, hollows: fin.hollows, gapVolume: fin.gapVolume, looseRemoved: fin.looseRemoved,
+          changed: fin.changed, remade: fin.remade,
+        };
         post({ id: r.id, result }, buffers(model));
         break;
       }

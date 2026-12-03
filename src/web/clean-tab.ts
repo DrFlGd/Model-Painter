@@ -209,9 +209,11 @@ export class CleanTab {
     const slot = slotOfPart(g);
     if (slot >= 0) {
       const a = s?.state.attachments.find((x) => x.slot === slot);
-      return `${a?.label ?? 'Attached'}${(g & 1023) ? ` / part ${(g & 1023) + 1}` : ''}`;
+      const named = a?.model.groupNames?.[g & 1023];
+      return `${a?.label ?? 'Attached'}${named ? ` / ${named}` : (g & 1023) ? ` / part ${(g & 1023) + 1}` : ''}`;
     }
-    return `Part ${g + 1}`;
+    // the name the file gives it (docs/INTERCHANGE.md §3.1), else its number
+    return s?.base.groupNames?.[g] || `Part ${g + 1}`;
   }
 
   private renderParts() {

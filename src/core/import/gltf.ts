@@ -13,8 +13,12 @@
 //   skeleton, the weights and the game's animations): the joints become the
 //   model's bones, each vertex keeps its four weights, and a mesh hung on a
 //   bone (not skinned) follows that bone whole. See skin.ts.
+// * Its parts (docs/INTERCHANGE.md §3.1): each placed mesh is a part, and
+//   within it each part a writer names on its primitives, with that name.
+// * Every texture the writer lists for the model, with its role (§4.5): the
+//   colour ones to choose from for any material, the maps for Displace.
 
-import { ModelBuilder, findFile, joinPath, stem, text, type FileSource, type ImportedModel, type ModelMaterial, type MapRef, type MaterialMaps } from '../model.ts';
+import { ModelBuilder, TEXTURE_ROLES, findFile, joinPath, stem, text, type FileSource, type ImportedModel, type ModelMaterial, type MapRef, type MaterialMaps, type TextureRole } from '../model.ts';
 import type { RGB } from '../colour.ts';
 import { SkinReader } from './skin.ts';
 
@@ -227,39 +231,106 @@ export async function importGltf(src: FileSource): Promise<ImportedModel> {
   const zUp = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1];
   for (const r of roots) visit(r, zUp);
   if (!placed.length && !scenes.length) (gltf.meshes ?? []).forEach((_: Json, i: number) => placed.push({ mesh: i, matrix: zUp, node: -1 }));
-  const skins = new SkinReader(gltf, accessor);
+  // primitives often share their vertex lists (Dark STL's: one list, a primitive per part and material), so each
+  // list is read once, and each primitive takes only the vertices its triangles use
+  let shared: Map<number, Float32Array | Uint32Array> | null = new Map();
+  const once = (index: number): Float32Array | Uint32Array => {
+    if (!shared) return accessor(index);
+    let a = shared.get(index);
+    if (!a) { a = accessor(index); shared.set(index, a); }
+    return a;
+  };
+  const skins = new SkinReader(gltf, once);
+  // a part per placed mesh, and per part a writer names in a primitive's extras.modelWorkshop.part (§3.1), in order
+  const groupOf = new Map<string, number>();
+  const groupNames: string[] = [];
+  let named = false;
   let skipped = 0;
-  for (const [group, { mesh, matrix, node }] of placed.entries()) {
+  for (const [place, { mesh, matrix, node }] of placed.entries()) {
     for (const prim of gltf.meshes?.[mesh]?.primitives ?? []) {
       const mode = prim.mode ?? 4;
       if (mode < 4 || prim.attributes?.POSITION === undefined) { skipped++; continue; }
       if (prim.extensions?.KHR_draco_mesh_compression) { skipped++; continue; }
-      const positions = accessor(prim.attributes.POSITION);
-      const n = positions.length / 3;
+      const part = prim.extras?.modelWorkshop?.part;
+      const partIndex = part && Number.isInteger(part.index) && part.index >= 0 ? part.index as number : null;
+      const key = partIndex === null ? `${place}` : `${place}:${partIndex}`;
+      let group = groupOf.get(key);
+      if (group === undefined) {
+        group = groupNames.length;
+        groupOf.set(key, group);
+        const name = partIndex !== null && typeof part.name === 'string' ? part.name.trim() : '';
+        groupNames.push(name);
+        if (name) named = true;
+      }
+      const all = once(prim.attributes.POSITION);
+      const n = all.length / 3;
       let indices: ArrayLike<number> = prim.indices !== undefined ? accessor(prim.indices) : Uint32Array.from({ length: n }, (_, i) => i);
       if (mode === 5) indices = strip(indices);
       else if (mode === 6) indices = fan(indices);
-      const uvs = prim.attributes.TEXCOORD_0 !== undefined ? accessor(prim.attributes.TEXCOORD_0) : null;
+      const used = usedVertices(indices, n);
+      if (used) indices = used.indices;
+      const pick = <T extends Float32Array | Uint32Array>(a: T, width: number): T => (used ? pickVertices(a, width, used.vertices) : a);
+      const positions = pick(all, 3);
+      const uvs = prim.attributes.TEXCOORD_0 !== undefined ? pick(once(prim.attributes.TEXCOORD_0), 2) : null;
       let colours: Float32Array | Uint32Array | null = null, width = 3;
       if (prim.attributes.COLOR_0 !== undefined) {
-        colours = accessor(prim.attributes.COLOR_0);
         width = gltf.accessors[prim.attributes.COLOR_0].type === 'VEC4' ? 4 : 3;
+        const listed = once(prim.attributes.COLOR_0);
+        colours = used ? pickVertices(listed, width, used.vertices) : listed.slice();
         // vertex colours are linear in glTF
         for (let i = 0; i < colours.length; i++) if (i % width < 3) colours[i] = linearToSrgb(colours[i]);
       }
       const material = await materialFor(prim.material);
-      skins.add(node, prim, matrix, builder.vertexCount, positions.length / 3);
+      skins.add(node, prim, matrix, builder.vertexCount, positions.length / 3, used?.vertices);
       builder.add({ positions, indices, uvs, colours, colourWidth: width, colourScale: 1, material, matrix, group });
     }
   }
+  shared = null;
   if (skipped) notes.push(`${skipped} parts that aren't triangles (or are compressed) were left out.`);
   builder.notes.push(...notes);
   const model = builder.build(stem(src.name), isGlb(bytes) ? 'glTF (GLB)' : 'glTF', 'm');
+  if (named) model.groupNames = groupNames;
+  const ours = gltf.asset?.extras?.modelWorkshop;
   // docs/INTERCHANGE.md §2: the writer says it is at the size to print
-  if (gltf.asset?.extras?.modelWorkshop?.printSize === true) model.printSize = true;
+  if (ours?.printSize === true) model.printSize = true;
+  // §4.5: every texture the writer found for the model, with its role (roles not known here are left out)
+  if (Array.isArray(ours?.textures)) {
+    const listed: NonNullable<ImportedModel['textures']> = [];
+    const seen = new Set<number>();
+    for (const t of ours.textures) {
+      if (!t || !TEXTURE_ROLES.includes(t.role) || !Number.isInteger(t.index) || seen.has(t.index)) continue;
+      seen.add(t.index);
+      const tex = await textureOf(t.index);
+      if (!tex?.bytes) continue;
+      listed.push({ texture: typeof t.name === 'string' && t.name.trim() ? { ...tex, name: t.name.trim() } : tex, role: t.role as TextureRole });
+    }
+    if (listed.length) model.textures = listed;
+  }
   const rig = skins.rig(builder.vertexMap!, model.mesh.positions.length / 3, model.notes);
   if (rig) model.rig = rig;
   return model;
+}
+
+/** The vertices of a list of `n` that a primitive's triangles use, when they are fewer than all of it: their
+ *  places in the list (in its order), and the triangles' indices into them (an index past the list stays past
+ *  them, so its triangle is left out as before). Null when every vertex is used. */
+export function usedVertices(indices: ArrayLike<number>, n: number): { vertices: Uint32Array; indices: Uint32Array } | null {
+  const at = new Int32Array(n).fill(-1);
+  let count = 0;
+  for (let i = 0; i < indices.length; i++) { const v = indices[i]; if (v < n && at[v] < 0) { at[v] = 0; count++; } }
+  if (count === n) return null;
+  const vertices = new Uint32Array(count);
+  for (let v = 0, k = 0; v < n; v++) if (at[v] === 0) { at[v] = k; vertices[k++] = v; }
+  const out = new Uint32Array(indices.length);
+  for (let i = 0; i < indices.length; i++) { const v = indices[i]; out[i] = v < n ? at[v] : 0xffffffff; }
+  return { vertices, indices: out };
+}
+
+/** The entries (`width` numbers each) of `a` at `vertices`. */
+function pickVertices<T extends Float32Array | Uint32Array>(a: T, width: number, vertices: Uint32Array): T {
+  const out = new (a.constructor as new (n: number) => T)(vertices.length * width);
+  for (let k = 0; k < vertices.length; k++) for (let c = 0; c < width; c++) out[k * width + c] = a[vertices[k] * width + c];
+  return out;
 }
 
 function strip(I: ArrayLike<number>): Uint32Array {
