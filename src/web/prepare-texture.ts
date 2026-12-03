@@ -80,7 +80,7 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
     /** closed: a suggestion still waiting on its timer must not start (it would keep the worker busy after) */
     let closed = false;
     let onModel: ModelPreview | null = null;
-    const d = dialog('Prepare texture', true, () => { closed = true; generation++; onModel?.dispose(); onModel = null; resolve(answer); });
+    const d = dialog('Paint custom texture', true, () => { closed = true; generation++; onModel?.dispose(); onModel = null; resolve(answer); });
     d.element.id = 'prepare-texture';
     const original = h('canvas', { class: 'prep-canvas pick', id: 'tex-original', title: 'Click to pick a colour that has to stay' });
     const result = h('canvas', { class: 'prep-canvas', id: 'tex-result' });

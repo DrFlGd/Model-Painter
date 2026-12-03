@@ -5,17 +5,17 @@
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 
-// the steps in the header, then the part of the step (when the step has more than one)
-const STEP_OF = { model: 'open', pose: 'shape', clean: 'shape', finish: 'shape', textures: 'colour', paint: 'colour', relief: 'detail', print: 'print', cut: 'print' };
+// the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
+// tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
+const TAB_OF = { clean: 'repair', finish: 'repair', 'textures-advanced': 'textures' };
 async function goTab(page, t) {
-  await page.click(`#steps button[data-step="${STEP_OF[t]}"]`);
-  const sub = page.locator(`#subtabs button[data-tab="${t}"]`);
-  if (await sub.isVisible()) await sub.click();
+  await page.click(`#tabs button[data-tab="${TAB_OF[t] ?? t}"]`);
+  if (t === 'textures' || t === 'textures-advanced') await page.click(`#tex-subtabs button[data-sub="${t === 'textures' ? 'basic' : 'advanced'}"]`);
   await openFolds(page);
 }
-// the folds (More tools, Other formats…) opened, so the checks reach what is in them
-const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details.more')) d.open = true; });
-
+const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
+// the right panel's History (the compare, the model's steps, the paint history) or Export (the project, Save, filaments)
+const goRight = (page, t) => page.click(`#right-tabs button[data-rtab="${t}"]`);
 
 export async function smokeInfra({ page, check, open, out, unzip }) {
   const statusText = () => page.textContent('#status');
@@ -26,7 +26,7 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
 
   // ---------- Prepare texture shows the texture as it will be painted on the model ----------
   {
-    await goTab(page, 'textures');
+    await goTab(page, 'textures-advanced');
     await page.click('button#prepare-texture');
     await page.waitForSelector('dialog#prepare-texture .prep-model canvas');
     await page.waitForFunction(() => Number(document.querySelector('dialog#prepare-texture .prep-model')?.dataset.shown) > 0, null, { timeout: 30000 });
@@ -66,7 +66,9 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
   });
   check(agree.hits > 20 && agree.same >= agree.total - 4, `picking by ray finds the triangle the GPU shows: ${agree.same} of ${agree.total} pixels agree (${agree.hits} on the model)`);
 
-  // ---------- the History panel ----------
+  // ---------- the paint history, on the right panel's History ----------
+  await goRight(page, 'history');
+  check(await page.isVisible('#history-step') && await page.isHidden('#export-3mf'), 'History shows the paint history in place of Export');
   const steps = () => page.locator('#history li').count();
   await page.click('#paint-tools button[data-tool="bucket"]');
   await page.check('#fill-modes input[value="flat"]');
@@ -101,6 +103,7 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
   check((await paintState()) === afterBrush, 'and the branch left behind can be gone back to');
   check(/step/.test(await page.textContent('#history-info')), `the panel says how much it keeps: ${await page.textContent('#history-info')}`);
   await page.screenshot({ path: join(out, 'history.png') });
+  await goRight(page, 'export');
 
   // ---------- Save › Coloured GLB, with vertex colours and with a baked texture ----------
   {
@@ -126,6 +129,8 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
 
   // ---------- the realistic preview: smooth shading, a filament's look, layer lines, too thin to print ----------
   {
+    await goTab(page, 'print');
+    check((await page.textContent('#view-look')).trim() === 'How the print will look…' && !!(await page.$('#tab-print #view-look')) && await page.isVisible('#view-look'), 'How the print will look is on Print Review, not over the view');
     await page.click('#view-look');
     check(await page.isVisible('#look-panel') && (await page.locator('#look-finishes select').count()) >= 4, 'the Look panel opens with a look per filament');
     await page.check('#look-smooth');
@@ -154,6 +159,7 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
     for (const id of ['#look-thin', '#look-layers', '#look-smooth']) await page.uncheck(id);
     await page.selectOption('#look-finishes .look-finish:nth-child(2) select', '0');
     await page.click('#view-look');
+    check(await page.isHidden('#look-panel'), 'and shuts again from its button');
   }
 
   // ---------- recipes: record on one cube, apply to a fresh one and to files ----------

@@ -1,10 +1,12 @@
-// The Clean tab (Dark STL's Clean tab, core/clean): parts switched off,
+// The surface repairs on Repair (Dark STL's Clean tab, core/clean): parts switched off
+// (Elements, on Model),
 // parts hidden inside others, faces hidden deep inside, thin sheets (listed
 // biggest first, shown when hovered, removed when ticked), faces picked by
 // clicking and removed, and repairs: small holes filled, duplicate faces
 // dropped, vertices welded, flipped faces turned. Each is a step in a list
 // done in order on the model as imported and posed, so any step can be taken
-// away; its row says what it did. The paint stays on the faces that remain.
+// away; its row says what it did (the list is under Model steps on History).
+// The paint stays on the faces that remain.
 
 import { h } from './prepare-image.ts';
 import { FaceFinder, FaceOverlay } from './face-overlay.ts';
@@ -69,9 +71,9 @@ export class CleanTab {
     ];
     const steps = ops.map((op) => checkOp({ ...op, scale: m.scale }));
     const clean: CleanState = { partsOff: s.clean.partsOff.slice(), steps: [...s.clean.steps, ...steps] };
-    if (await this.control.commit({ ...s, clean }, 'Quick clean')) {
+    if (await this.control.commit({ ...s, clean }, 'Quick repair')) {
       const rows = this.control.rows?.slice(-steps.length) ?? [];
-      this.control.host.status(`Quick clean: ${rows.map((r, i) => `${stepLabel(steps[i])}: ${r.text}`).join('; ')}.`);
+      this.control.host.status(`Quick repair: ${rows.map((r, i) => `${stepLabel(steps[i])}: ${r.text}`).join('; ')}.`);
     }
   }
 
@@ -186,13 +188,18 @@ export class CleanTab {
     $('clean-pick').classList.toggle('active', this.picking);
     $('clean-pick').textContent = this.picking ? 'Picking: click the model' : 'Pick faces';
     host.view.classList.toggle('picking-faces', this.active && this.picking);
-    this.renderParts();
+    this.renderLists();
     this.renderSheets();
-    this.renderSteps();
     $('clean-picked').textContent = this.picked.size ? `${plural(this.picked.size, 'face')} picked.` : '';
     $<HTMLButtonElement>('clean-remove-picked').disabled = !s || !this.picked.size;
     $<HTMLButtonElement>('clean-remove-sheets').disabled = !s || !this.regions?.ticked.size;
     this.showFaces();
+  }
+
+  /** The parts (Elements on Model) and the steps (Model steps on History), which show on other tabs than this. */
+  renderLists(): void {
+    this.renderParts();
+    this.renderSteps();
   }
 
   private summary(): string {
@@ -219,7 +226,9 @@ export class CleanTab {
   private renderParts() {
     const list = $('clean-parts');
     const s = this.control.host.session();
-    if (!s || this.control.host.blocked()) { list.replaceChildren(); return; }
+    const blocked = this.control.host.blocked();
+    $('elements-note').textContent = blocked ?? 'Each part of the model: untick one to leave it out. Hover over one to see it.';
+    if (!s || blocked) { list.replaceChildren(); $('clean-parts-none').classList.add('hidden'); return; }
     // every part of the model and those attached, with how many faces each has as imported
     const counts = new Map<number, number>();
     const add = (groups: ArrayLike<number>, map = (g: number) => g) => { for (let f = 0; f < groups.length; f++) { const g = map(groups[f]); counts.set(g, (counts.get(g) ?? 0) + 1); } };
@@ -265,11 +274,13 @@ export class CleanTab {
 
   private renderSteps() {
     const list = $('clean-steps');
-    const s = this.control.host.blocked() ? null : this.state();
+    // while the edited model is shown, the original's steps are listed, not to be taken away
+    const blocked = this.control.host.blocked();
+    const s = blocked ? this.control.host.original?.()?.state ?? null : this.state();
     const steps = s?.clean.steps ?? [];
     const rows = this.control.rows;
     list.replaceChildren(...steps.map((op, i) => {
-      const x = h('button', { type: 'button', title: 'Take this step away', 'aria-label': 'Take this step away' }, '×');
+      const x = h('button', { type: 'button', title: blocked ?? 'Take this step away', 'aria-label': 'Take this step away', disabled: blocked ? true : undefined }, '×');
       x.onclick = () => {
         const kept = steps.filter((_, k) => k !== i);
         void this.setClean({ partsOff: s!.clean.partsOff, steps: kept }, 'Taking a step away');

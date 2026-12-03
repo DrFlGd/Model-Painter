@@ -1,8 +1,9 @@
-// The Model tab's turning and printer tools: a turn of any angle round X, Y
-// or Z, a ring in the view to turn it by hand (three.js TransformControls),
-// mirrors, the way up that needs least support where it shows (orient.ts),
-// and the printer: its bed drawn round the model with whether it fits, and
-// its nozzle (the Print tab's checks use it).
+// The Model tab's orientation and printer tools: a rotation of any angle
+// round X, Y or Z, rings in the view to rotate it by hand (three.js
+// TransformControls), mirrors, the way up that needs least support where it
+// shows (orient.ts), and the printer: its bed drawn round the model with
+// whether it fits, and its nozzle (Print Review's checks use it). The
+// Rotate and Mirror popovers over the view press these buttons.
 
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -62,32 +63,30 @@ export class OrientTools {
     const by = (axis: Axis) => () => {
       const a = Number(angle.value);
       if (!Number.isFinite(a) || !a) return;
-      host.turnBy(turnAbout(axis, a), `Turned ${a}° round ${axis.toUpperCase()}.`);
+      host.turnBy(turnAbout(axis, a), `Rotated ${a}° round ${axis.toUpperCase()}.`);
     };
-    const free = h('button', { type: 'button', id: 'turn-free', 'aria-pressed': 'false', title: 'Rings in the view: drag one to turn the model round that axis (5° steps)' }, 'Turn in the view');
+    const free = h('button', { type: 'button', id: 'turn-free', 'aria-pressed': 'false', title: 'Rings in the view: drag one to rotate the model round that axis (5° steps)' }, 'Rotate in the view');
     free.onclick = () => this.setFree(!this.freeOn);
     this.info = h('p', { class: 'small muted', id: 'orient-info' });
-    const auto = h('button', { type: 'button', id: 'turn-auto', title: 'Stands it the way that needs the least support, painted faces counting most, as supports leave marks' }, 'Least support');
+    const auto = h('button', { type: 'button', id: 'turn-auto', title: 'Stands it the way up that needs the least support, painted faces counting most, as supports leave marks' }, 'Least support');
     auto.onclick = () => this.autoOrient();
     const mirrorBtn = (axis: Axis, label: string, title: string) => h('button', { type: 'button', id: `mirror-${axis}`, title, onclick: () => host.mirror(axis) }, label);
     this.element = h('div', { class: 'orient-tools', id: 'orient-tools' },
-      h('span', { class: 'field-label' }, 'Turn by any angle'),
+      h('span', { class: 'field-label' }, 'Rotate the model'),
       h('div', { class: 'row turn-any' },
         h('span', { class: 'val' }, angle, h('span', { class: 'unit' }, '°')),
-        h('button', { type: 'button', id: 'turn-any-x', onclick: by('x') }, 'X'),
-        h('button', { type: 'button', id: 'turn-any-y', onclick: by('y') }, 'Y'),
-        h('button', { type: 'button', id: 'turn-any-z', onclick: by('z') }, 'Z')),
+        h('button', { type: 'button', id: 'turn-any-x', title: 'Rotate round X by the angle', onclick: by('x') }, 'X'),
+        h('button', { type: 'button', id: 'turn-any-y', title: 'Rotate round Y by the angle', onclick: by('y') }, 'Y'),
+        h('button', { type: 'button', id: 'turn-any-z', title: 'Rotate round Z (up) by the angle', onclick: by('z') }, 'Z')),
       h('div', { class: 'row' }, free),
+      h('span', { class: 'field-label' }, 'Least support'),
+      h('div', { class: 'row' }, auto),
+      this.info,
       h('span', { class: 'field-label' }, 'Mirror'),
       h('div', { class: 'row' },
         mirrorBtn('x', 'Left–right', 'Mirror across X: left becomes right'),
         mirrorBtn('y', 'Front–back', 'Mirror across Y: front becomes back'),
         mirrorBtn('z', 'Up–down', 'Mirror across Z: the top becomes the bottom')));
-    // least support stays in sight; turning by any angle, in the view, and mirroring fold away
-    this.element = h('div', { class: 'orient-wrap' },
-      h('div', { class: 'row' }, auto),
-      this.info,
-      h('details', { class: 'more', id: 'orient-more' }, h('summary', null, 'More: any angle, turn in the view, mirror'), this.element));
 
     // ---------- the printer ----------
     const p = printer();
@@ -133,7 +132,7 @@ export class OrientTools {
       this.placePivot();
       this.controls.attach(this.pivot);
       this.host.stage.extras.add(this.controls.getHelper());
-      this.host.status('Drag a ring round the model to turn it round that axis; it settles on the plate when you let go.');
+      this.host.status('Drag a ring round the model to rotate it round that axis; it settles on the plate when you let go.');
     } else {
       this.controls.detach();
       this.host.stage.extras.remove(this.controls.getHelper());
@@ -172,7 +171,7 @@ export class OrientTools {
     const e = new THREE.Matrix4().makeRotationFromQuaternion(q).elements;
     const R = [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]].map((v) => (Math.abs(v) < 1e-12 ? 0 : Math.abs(Math.abs(v) - 1) < 1e-12 ? Math.sign(v) : v));
     const deg = (2 * Math.acos(Math.min(1, Math.abs(q.w))) * 180) / Math.PI;
-    this.host.turnBy(R, `Turned ${deg.toFixed(0)}° in the view.`);
+    this.host.turnBy(R, `Rotated ${deg.toFixed(0)}° in the view.`);
     this.placePivot();
   }
 
@@ -187,7 +186,7 @@ export class OrientTools {
       return;
     }
     this.host.turnBy(r.turn, '');
-    this.info.textContent = `Turned to need support under ${cm2(r.supported)} instead of ${cm2(r.before.supported)}${r.before.paintedSupported ? `, painted faces ${cm2(r.paintedSupported / 4)} instead of ${cm2(r.before.paintedSupported / 4)}` : ''}. Undo with “As it came”, or turn it again.`;
+    this.info.textContent = `Rotated to need support under ${cm2(r.supported)} instead of ${cm2(r.before.supported)}${r.before.paintedSupported ? `, painted faces ${cm2(r.paintedSupported / 4)} instead of ${cm2(r.before.paintedSupported / 4)}` : ''}. Undo with “As it came”, or rotate it again.`;
     this.host.status(this.info.textContent);
   }
 
@@ -208,7 +207,7 @@ export class OrientTools {
     this.fit.className = `small ${f.fits ? 'ok' : 'warn'}`;
     this.fit.textContent = (f.fits
       ? `It fits on the ${b.name} (${b.size[0]} × ${b.size[1]} × ${b.height} mm)${f.turned ? ', turned a quarter round' : ''}.`
-      : `Too big for the ${b.name}: ${f.why}. Make it smaller, or cut it into pieces on Print → Cut.`)
+      : `Too big for the ${b.name}: ${f.why}. Make it smaller, or cut it into pieces on Cut.`)
       + (pieces ? (tooBig.length ? ` Cut pieces too big for it: ${tooBig.map((x) => x.name).join(', ')}.` : ' Every cut piece fits laid flat.') : '');
     if (p.showBed && this.active) {
       const [W, D] = b.size;

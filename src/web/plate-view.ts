@@ -181,7 +181,7 @@ export function openPlate(host: PlateHost): void {
     h('p', { class: 'small muted' }, 'Lay out several models or cut pieces on one bed and save them as one 3MF: each keeps its own paint, all in one palette (colours alike are one filament). Drag one to move it; double-click it, or ⟳, to turn it.'),
     h('div', { class: 'row' },
       h('button', { type: 'button', id: 'plate-add-model', disabled: !current, onclick: () => { const c = host.current(); if (c) add([c]); } }, 'Add the model shown'),
-      h('button', { type: 'button', id: 'plate-add-pieces', disabled: !pieces.length, title: pieces.length ? '' : 'Cut it on Print → Cut first', onclick: () => add(host.pieces()) }, 'Add its cut pieces'),
+      h('button', { type: 'button', id: 'plate-add-pieces', disabled: !pieces.length, title: pieces.length ? '' : 'Cut it on Cut first', onclick: () => add(host.pieces()) }, 'Add its cut pieces'),
       h('button', { type: 'button', id: 'plate-add-file', onclick: async () => { try { add(await host.pick()); } catch (e) { host.status(e instanceof Error ? e.message : String(e)); } } }, 'Add a model file…'),
       h('button', { type: 'button', id: 'plate-arrange', onclick: auto }, 'Arrange'),
       h('button', { type: 'button', id: 'plate-clear', onclick: () => { items.length = 0; selected = -1; renderList(); draw(); } }, 'Clear')),

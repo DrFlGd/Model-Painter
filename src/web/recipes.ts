@@ -237,7 +237,7 @@ export class RecipePanel {
     const d = dialog('Recipes', false, () => {});
     d.element.id = 'recipes-dialog';
     const body = h('div', { class: 'recipes' });
-    d.body.append(h('p', { class: 'small muted' }, 'A recipe does again what was recorded: the colours, fills (everything, a part, a region), stamps and making it watertight, with the Finish and Save settings. Brush strokes and paint from a model\'s own textures are listed but not done again. Fills and stamps land where they did against the model\'s box, so they suit models of a similar shape.'), body);
+    d.body.append(h('p', { class: 'small muted' }, 'A recipe does again what was recorded: the colours, fills (everything, a part, a region), stamps and making it watertight, with the Make watertight and Save settings. Brush strokes and paint from a model\'s own textures are listed but not done again. Fills and stamps land where they did against the model\'s box, so they suit models of a similar shape.'), body);
     const fileInput = h('input', { type: 'file', accept: `${RECIPE_EXTENSION},.json`, class: 'hidden', id: 'recipe-file' });
     fileInput.onchange = async () => {
       const f = fileInput.files?.[0];

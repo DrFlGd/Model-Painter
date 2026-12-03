@@ -143,7 +143,7 @@ export class Library {
           url ? h('div', { class: 'lib-thumb' }, h('img', { src: url, alt: 'Thumbnail' })) : null,
           h('div', { class: 'lib-save-fields' }, h('label', null, 'Name', name), h('label', null, 'Tags', tags, h('span', { class: 'small muted block' }, 'Separate with commas')))),
         h('label', null, 'Notes', desc),
-        h('p', { class: 'small muted' }, 'The library keeps the model as it came, its textures, the watertight model, the cuts and pieces, all the paint and the settings, so it opens again as it is now. The picture is the view as it is.'));
+        h('p', { class: 'small muted' }, 'The library keeps the model as it came, its textures, the edited model, the cuts and pieces, all the paint and the settings, so it opens again as it is now. The picture is the view as it is.'));
       const done = () => {
         const v = name.value.trim();
         if (!v) { name.focus(); return; }
@@ -236,7 +236,7 @@ export class Library {
     if (!this.projects.length) {
       this.els.grid.replaceChildren(h('div', { class: 'lib-empty' },
         h('h3', null, 'Nothing saved yet'),
-        h('p', { class: 'muted small' }, 'Save to library (Ctrl+S) keeps the model, its textures, the watertight model, the cuts, the paint and every setting, to open again here. Autosave keeps the work open here too, every so often, so it is not lost.')));
+        h('p', { class: 'muted small' }, 'Save to library (Ctrl+S) keeps the model, its textures, the edited model, the cuts, the paint and every setting, to open again here. Autosave keeps the work open here too, every so often, so it is not lost.')));
       return;
     }
     if (!list.length) { this.els.grid.replaceChildren(h('div', { class: 'lib-empty' }, h('p', { class: 'muted' }, `Nothing matches "${this.query}".`))); return; }

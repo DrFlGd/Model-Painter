@@ -112,10 +112,12 @@ export interface SourceHost {
   progress(text: string | null, fraction?: number): void;
   /** the original model open (its vertices placed in millimetres), when it is shown; null otherwise */
   model(): { model: ImportedModel; turn: number[]; scale: number; original: Float32Array } | null;
-  /** why the tabs can't change the model now (none open, the watertight one shown), or null */
+  /** why the tabs can't change the model now (none open, the edited one shown), or null */
   blocked(): string | null;
   /** the session of the model open, made on first use */
   session(): SourceSession | null;
+  /** the original's session as it is, also while the edited model is shown (for its list of steps), or null */
+  original?(): SourceSession | null;
   /** the paint on the working model, or null when it has none */
   paint(): FacePaint | null;
   /** shows the working model made again, with this paint */

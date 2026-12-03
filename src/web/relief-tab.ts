@@ -1,15 +1,16 @@
-// The Relief tab: real relief (core/relief/*, heavy work in the texture
-// worker). On the watertight model: raised and sunk colours, with each
-// stamp's own layer and border heights over them and inlays for sunk
-// pockets; texture relief (a pattern from patterns.ts or a picture) over the
-// model or a colour, material or part of it. On the model shown, as opened or
-// watertight: Mesh and Displace by the model's own normal, height and detail
-// normal maps (Dark STL's), or Mesh alone; simplifying (QEM, keeping paint
-// borders, UV seams and sharp edges); the wall thickness shown. And
-// lithophanes, opened as a model of their own. Each result is shown first as a
-// preview, then applied in place of the model shown (one step the tab's Undo
-// takes back). The settings stay in the tab's inputs, which a project keeps,
-// so a relief can be made again from them.
+// The Remesh tab: real relief (core/relief/*, heavy work in the texture
+// worker). On the edited (watertight) model: Colour-based texture, raised and
+// sunk colours, with each stamp's own layer and border heights over them and
+// inlays for sunk pockets; Bump mesh, a pattern (from patterns.ts or a
+// picture) over the model or a colour, material or part of it. On the model
+// shown, as opened or edited: Refine mesh and Displace by the model's own
+// normal, height and detail normal maps (Dark STL's), or Refine mesh alone;
+// simplifying (QEM, keeping paint borders, UV seams and sharp edges); and,
+// on Print Review, the wall thickness shown. Each result is shown first as a
+// preview, then applied in place of the model shown (one step that Undo last,
+// under Model steps on History, takes back). The settings stay in the tab's
+// inputs, which a project keeps, so a relief can be made again from them.
+// (Lithophanes, core/relief/lithophane.ts, have no UI for now.)
 
 import * as THREE from 'three';
 import type { Stage } from './stage.ts';
@@ -30,9 +31,9 @@ import type { Projection } from '../core/relief/texture-relief.ts';
 export interface ReliefHost {
   stage: Stage;
   jobs: TextureJobs;
-  /** the model shown and its paint and stamps, and whether it is the watertight one; null when none is open */
+  /** the model shown and its paint and stamps, and whether it is the edited (watertight) one; null when none is open */
   target(): { id: number; model: ImportedModel; paint: PaintModel | null; stamps: StampStack | null; watertight: boolean } | null;
-  /** whether a watertight model was made (shown or not) */
+  /** whether an edited model was made (shown or not) */
   hasWatertight(): boolean;
   showWatertight(): void;
   goFinish(): void;
@@ -45,7 +46,6 @@ export interface ReliefHost {
   undo(): boolean;
   /** back to the model shown as it was before any relief */
   restart(): boolean;
-  openModel(model: ImportedModel, name: string): Promise<void>;
   /** hides the model while a preview is shown in its place */
   hideModel(hidden: boolean): void;
   status(text: string): void;
@@ -114,8 +114,9 @@ export class ReliefTab {
   private pending: { model: FinishedModel; what: string; inlays?: InlayPart[] } | null = null;
   private inlaysOf = new Map<number, InlayPart[]>();
   private patternPicture: { name: string; grid: Grid } | null = null;
-  private lithoPicture: { name: string; bytes: Uint8Array } | null = null;
   private active = false;
+  /** Print Review is shown, where the wall thickness is */
+  private thicknessShown = false;
 
   constructor(private host: ReliefHost) {
     this.preview = new Drawn(host.stage, 'relief-preview');
@@ -126,30 +127,25 @@ export class ReliefTab {
     $('relief-pattern-file').addEventListener('change', (e) => void this.readPattern((e.target as HTMLInputElement).files?.[0] ?? null));
     $('relief-area').addEventListener('change', () => this.render());
     $('relief-d-mesh-only').addEventListener('change', () => this.render());
-    $('relief-litho-file').addEventListener('change', async (e) => {
-      const f = (e.target as HTMLInputElement).files?.[0];
-      this.lithoPicture = f ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null;
-      // the lithophane sits in the Open step, where this tab isn't active
-      $<HTMLButtonElement>('relief-litho-run').disabled = !this.lithoPicture;
-      this.render();
-    });
     $('relief-go-finish').onclick = () => (host.hasWatertight() ? host.showWatertight() : host.goFinish());
     $('relief-colours-run').onclick = () => void this.makeColours();
     $('relief-texture-run').onclick = () => void this.makeTexture();
     $('relief-displace-run').onclick = () => void this.makeDisplace();
     $('relief-simplify-run').onclick = () => void this.makeSimplify();
     $('relief-thickness-run').onclick = () => void this.showThickness();
-    $('relief-litho-run').onclick = () => void this.makeLithophane();
     $('relief-apply').onclick = () => this.apply();
     $('relief-discard').onclick = () => { this.discard(); host.status('The preview is gone; the model is as it was.'); };
     $('relief-undo').onclick = () => { this.discard(); if (host.undo()) host.status('The last relief step is undone.'); this.render(); };
-    $('relief-restart').onclick = () => { this.discard(); if (host.restart()) host.status('Back to the watertight model as it was before any relief.'); this.render(); };
+    $('relief-restart').onclick = () => { this.discard(); const t = host.target(); if (host.restart()) host.status(`Back to the ${t?.watertight ? 'edited model' : 'model as opened'} as it was before any remesh step.`); this.render(); };
   }
 
-  setActive(on: boolean): void {
+  /** The tab is shown (`on`), or Print Review with the wall thickness (`thickness`). */
+  setActive(on: boolean, thickness = false): void {
     this.active = on;
-    if (!on) { this.thick.clear(); if (this.pending) this.discard(); }
-    if (on) this.render();
+    this.thicknessShown = thickness;
+    if (!thickness) { this.thick.clear(); $('relief-thickness-info').textContent = ''; $('relief-thickness-run').textContent = 'Show thickness'; }
+    if (!on && this.pending) this.discard();
+    this.render();
   }
 
   /** The inlay parts made for the model `id` (for Split by colour). */
@@ -180,19 +176,21 @@ export class ReliefTab {
   }
 
   render(): void {
-    if (!this.active) return;
+    this.renderApplied();
     const t = this.host.target(), w = t?.watertight ? t : null;
+    $<HTMLButtonElement>('relief-thickness-run').disabled = !t;
+    if (!this.active) return;
     const palette = this.host.palette();
     // only raised colours and texture relief need the watertight model
     $('relief-need').classList.toggle('hidden', !t || !!w);
     $('relief-texture-need').classList.toggle('hidden', !t || !!w);
     $('relief-need-text').textContent = this.host.hasWatertight()
-      ? 'Raised colours and texture relief are made on the watertight model: show it to use them.'
-      : 'Raised colours and texture relief are made on the watertight model: make the model watertight on Shape → Watertight first.';
-    $('relief-go-finish').textContent = this.host.hasWatertight() ? 'Show the watertight model' : 'To Shape → Watertight';
+      ? 'Colour-based texture and Bump mesh are made on the edited model: show it to use them.'
+      : 'Colour-based texture and Bump mesh are made on the edited model: Make watertight on Repair makes it.';
+    $('relief-go-finish').textContent = this.host.hasWatertight() ? 'Show the edited model' : 'To Repair';
     for (const id of ['relief-colours-run', 'relief-texture-run']) $<HTMLButtonElement>(id).disabled = !w;
-    // Mesh and Displace, Simplify and Show thickness work on the model shown, as opened or watertight
-    for (const id of ['relief-displace-run', 'relief-simplify-run', 'relief-thickness-run']) $<HTMLButtonElement>(id).disabled = !t;
+    // Refine mesh and Displace, and Simplify, work on the model shown, as opened or edited
+    for (const id of ['relief-displace-run', 'relief-simplify-run']) $<HTMLButtonElement>(id).disabled = !t;
     // the colours' heights
     while (this.colours.length < palette.length) this.colours.push(null);
     const rows = palette.map((c, i) => {
@@ -211,7 +209,7 @@ export class ReliefTab {
     });
     $('relief-colours').replaceChildren(...rows);
     const stamps = w?.stamps?.records.filter((r) => r.relief?.some((x) => x) || r.border?.relief).length ?? 0;
-    $('relief-stamps-note').textContent = stamps ? `${plural(stamps, 'stamp')} with heights of ${stamps === 1 ? 'its' : 'their'} own (set in the stamp's panel): those win over the colours'.` : 'A stamp\'s layers and border can have heights of their own: choose the stamp on Colour → Paint.';
+    $('relief-stamps-note').textContent = stamps ? `${plural(stamps, 'stamp')} with heights of ${stamps === 1 ? 'its' : 'their'} own (set in the stamp's panel): those win over the colours'.` : 'A stamp\'s layers and border can have heights of their own: choose the stamp on Paint.';
     // texture relief: where
     const area = $<HTMLSelectElement>('relief-area').value;
     const which = $<HTMLSelectElement>('relief-area-which');
@@ -232,18 +230,21 @@ export class ReliefTab {
       ? mapped.map(({ m }) => `${m.name}: ${[m.maps!.height && 'height', m.maps!.normal && 'normal', m.maps!.detailNormal && 'detail normal'].filter(Boolean).join(', ')} map`).join('; ') + '.'
       : '';
     $<HTMLButtonElement>('relief-displace-run').disabled = !t || (!mapped.length && !meshOnly);
-    $('relief-displace-run').textContent = meshOnly ? 'Preview mesh' : 'Preview displace';
+    $('relief-displace-run').textContent = meshOnly ? 'Preview refined mesh' : 'Preview displace';
     $('relief-displace-why').textContent = !t ? 'Open a model first.'
-      : !mapped.length && !meshOnly ? 'This model has no normal or height maps. Open a GLB exported by Dark STL to use Displace, or tick Mesh only to even out its mesh.'
-        : w ? '' : 'On the model as opened (no Finish needed).';
-    $<HTMLButtonElement>('relief-litho-run').disabled = !this.lithoPicture;
-    // the steps applied
+      : !mapped.length && !meshOnly ? 'This model has no normal or height maps. Open a GLB exported by Dark STL to use Displace, or tick Refine mesh only to even out its mesh.'
+        : w ? '' : 'On the model as opened (no Make watertight needed).';
+    $('relief-preview').classList.toggle('hidden', !this.pending);
+  }
+
+  /** The steps applied to the model shown, with Undo last and Back (under Model steps on History). */
+  renderApplied(): void {
+    const t = this.host.target();
     const hist = this.host.history();
-    $('relief-history').replaceChildren(...hist.map((t) => h('li', null, t)));
+    $('relief-history').replaceChildren(...hist.map((x) => h('li', null, x)));
     $<HTMLButtonElement>('relief-undo').disabled = !hist.length;
     $<HTMLButtonElement>('relief-restart').disabled = !hist.length;
-    $('relief-restart').textContent = t && !t.watertight ? 'Back to the model as opened' : 'Back to the watertight model';
-    $('relief-preview').classList.toggle('hidden', !this.pending);
+    $('relief-restart').textContent = t && !t.watertight ? 'Back to the model as opened' : 'Back to the edited model';
   }
 
   private async run<T>(what: string, job: (progress: (f: number, t: string) => void) => Promise<T>): Promise<T | null> {
@@ -285,7 +286,7 @@ export class ReliefTab {
     this.discard();
     const id = this.host.replace(p.model, p.what);
     if (p.inlays?.length) this.inlaysOf.set(id, p.inlays);
-    this.host.status(`${p.what} applied${p.inlays?.length ? `; ${plural(p.inlays.length, 'inlay')} go into Split by colour` : ''}. Undo on Detail step takes it back.`);
+    this.host.status(`${p.what} applied${p.inlays?.length ? `; ${plural(p.inlays.length, 'inlay')} go into Split by colour` : ''}. Undo last, under Model steps on History, takes it back.`);
     this.render();
   }
 
@@ -356,8 +357,8 @@ export class ReliefTab {
       simplifyTo: Math.round(num('relief-texture-simplify', 0, 5000, 0) * 1000),
     };
     const name = $<HTMLSelectElement>('relief-pattern').selectedOptions[0]?.textContent ?? 'Pattern';
-    const out = await this.run(`Texture relief (${name.toLowerCase()})`, (p) => this.host.jobs.textureRelief(src, pattern, area, settings, p));
-    if (out) this.showPending(out.model, `Texture relief: ${name.toLowerCase()}, ${settings.scale} mm, ${settings.depth} mm deep`, out.notes);
+    const out = await this.run(`Bump mesh (${name.toLowerCase()})`, (p) => this.host.jobs.textureRelief(src, pattern, area, settings, p));
+    if (out) this.showPending(out.model, `Bump mesh: ${name.toLowerCase()}, ${settings.scale} mm, ${settings.depth} mm deep`, out.notes);
   }
 
   /** The materials of the model shown with maps for Displace. */
@@ -385,7 +386,7 @@ export class ReliefTab {
       simplifyTo: Math.round(num('relief-d-simplify', 0, 5000, 0) * 1000),
     };
     const evenOnly = !maps.length || settings.strength === 0;
-    const out = await this.run(evenOnly ? 'Mesh' : 'Mesh and Displace', (p) => this.host.jobs.displace(src, maps, settings, p));
+    const out = await this.run(evenOnly ? 'Refine mesh' : 'Refine mesh and Displace', (p) => this.host.jobs.displace(src, maps, settings, p));
     if (out) this.showPending(out.model, evenOnly ? `Mesh evened out (${plural(out.vertices, 'vertex')})` : `Displaced by its maps (${plural(out.vertices, 'vertex')}, up to ${out.most.toFixed(2)} mm)`, out.notes);
   }
 
@@ -419,33 +420,5 @@ export class ReliefTab {
     for (const x of t) if (x > 0) { least = Math.min(least, x); if (x < min) thin++; }
     $('relief-thickness-info').textContent = `${thin ? `${plural(thin, 'vertex')} on walls thinner than ${min} mm (red); ` : `No wall is thinner than ${min} mm; `}the thinnest is ${Number.isFinite(least) ? least.toFixed(2) : '—'} mm.`;
     $('relief-thickness-run').textContent = 'Hide thickness';
-  }
-
-  private async makeLithophane(): Promise<void> {
-    const pic = this.lithoPicture;
-    if (!pic) return;
-    let picture: Picture;
-    try { picture = await this.host.jobs.decode(pic.name, pic.bytes); } catch (e) { this.host.status(`${pic.name} couldn't be read: ${(e as Error).message}`); return; }
-    const settings = {
-      width: num('relief-litho-width', 5, 500, 100), thinnest: num('relief-litho-thin', 0.2, 10, 0.8), thickest: num('relief-litho-thick', 0.3, 20, 3),
-      border: num('relief-litho-border', 0, 30, 3), step: num('relief-litho-step', 0.05, 2, 0.25),
-      shape: $<HTMLSelectElement>('relief-litho-shape').value as 'flat' | 'curved', arc: num('relief-litho-arc', 10, 359, 120), invert: $<HTMLInputElement>('relief-litho-invert').checked,
-    };
-    const out = await this.run('Making the lithophane', (p) => this.host.jobs.lithophane(picture, settings, p));
-    if (!out) return;
-    const coloured = $<HTMLInputElement>('relief-litho-colour').checked;
-    const stem = pic.name.replace(/\.[^.]+$/, '');
-    const model: ImportedModel = {
-      name: `${stem} lithophane`, format: 'lithophane', mesh: out.mesh, uvs: out.uvs, vertexColours: null,
-      faceMaterial: out.faceMaterial, faceGroup: new Uint32Array(out.faceMaterial.length),
-      materials: [
-        coloured ? { name: 'Picture', texture: { name: pic.name, path: '', bytes: pic.bytes } } : { name: 'Picture side', colour: [245, 245, 245] },
-        { name: 'Back', colour: [245, 245, 245] },
-      ],
-      units: 'mm', notes: [`A lithophane of ${pic.name}: ${out.size.map((x) => x.toFixed(1)).join(' × ')} mm, ${settings.thinnest} to ${settings.thickest} mm thick. Print it in white, upright, with 100 % infill.`],
-      printSize: true,
-    };
-    await this.host.openModel(model, `${stem} lithophane`);
-    this.host.status(coloured ? 'The lithophane is open, the picture on its relief side: Colour → From textures paints it in your filaments for colour layers.' : 'The lithophane is open: save it as a 3MF or STL to print.');
   }
 }

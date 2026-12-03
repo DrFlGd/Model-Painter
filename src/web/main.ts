@@ -68,12 +68,16 @@ import { PhotoTool } from './photo-tool.ts';
 import { openGenerate } from './ai-generate.ts';
 import { changedFaces } from '../core/photo/paint.ts';
 import type { PictureKind } from '../core/ai/images.ts';
+import { foldSections, openSection, setupPanels, setupViewTools, tabList, arrowKeys } from './shell.ts';
+import { AxisGizmo } from './axes.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
 
 registerThreeImporters();
 setBrowserDecoder(browserDecoder);
+// every section of the tabs a fold (shell.ts), before anything keeps hold of the sections
+foldSections($('panel'));
 
 // ---------- theme ----------
 const THEME_KEY = 'model-painter-theme';
@@ -90,6 +94,15 @@ $('theme').onclick = () => setTheme(document.documentElement.dataset.theme !== '
 const stage = new Stage($('stage'));
 const jobs = new TextureJobs();
 const view = stage.renderer.domElement;
+// Original pressed under the view shows the original to compare, and nothing changes it: a click that would
+// paint or pick on the model goes back to the edited model first (and does nothing else)
+view.addEventListener('pointerdown', (e) => {
+  if (!latched || e.button !== 0 || moving()) return;
+  if (tab !== 'paint' && !view.classList.contains('picking-faces')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  backToEdited();
+}, { capture: true });
 // Paint from photos and Generate a picture (photo-tool.ts, ai-generate.ts), on the Textures tab
 const photoTool = new PhotoTool({
   stage, jobs,
@@ -226,6 +239,8 @@ let models = 0;
 let paintEdits = 0;
 /** turning, mirrors, the printer, the Print tab, filaments and plates (print-smarts.ts), once the page is set up */
 let smarts: PrintSmarts | null = null;
+/** Resize, Rotate, Flip and Mirror over the view (shell.ts), once the page is set up */
+let viewTools: ReturnType<typeof setupViewTools> | null = null;
 
 $('model-kinds').textContent = [...new Set(modelExtensions().map((e) => e.slice(1).toUpperCase()))].join(', ');
 $<HTMLInputElement>('model-file').accept = modelExtensions().concat(PICTURE_EXTENSIONS, ['.mtl', '.bin', PROJECT_EXTENSION]).join(',');
@@ -324,7 +339,7 @@ async function mayClose(what: string): Promise<boolean> {
   return ask('Close the open model?', `${loaded.model.name} has changes that aren't saved${autosaveOn ? '' : ' (autosave is off)'}. ${what} closes it, and they're lost.`, 'Close it', 'close-unsaved');
 }
 
-/** Opens a model read from a file or made here (a lithophane), in place of the one open. */
+/** Opens a model read from a file, in place of the one open. */
 async function openModel(model: ImportedModel, fileName: string) {
   if (!(await mayClose(`Opening ${fileName}`))) { progress(null); status(`${fileName} not opened: the open model is kept.`); return; }
   // the old model goes, and the one made watertight from it
@@ -391,8 +406,8 @@ async function openModel(model: ImportedModel, fileName: string) {
   setMouse();
   savedEdits = edits;
   status(model.paint ? `${model.name} is open with its paint.` : anyPaintSource()
-    ? `${model.name} is open. Colour → From textures paints it from its ${found ? 'textures' : 'colours'}; Paint paints it by hand.`
-    : `${model.name} is open. It has no textures or colours to paint from: paint it by hand on Colour → Paint${named ? ', or choose its textures on Colour → From textures' : ''}.`);
+    ? `${model.name} is open. Texture paints it from its ${found ? 'textures' : 'colours'}; Paint paints it by hand.`
+    : `${model.name} is open. It has no textures or colours to paint from: paint it by hand on Paint${named ? ', or choose its textures on Texture' : ''}.`);
 }
 
 /** What the model prints at when it comes in: its own size when it says it is in millimetres (or a sensible size in its unit), else 150 mm tall. */
@@ -414,7 +429,7 @@ function defaultScale(model: ImportedModel): { scale: number; note?: string } {
   const target = 150;
   const k = target / Math.max(1e-9, z1 - z0 > big * 0.05 ? z1 - z0 : big);
   const real = height >= 1000 ? `${(height / 1000).toFixed(2)} m` : `${height.toFixed(height < 10 ? 2 : 0)} mm`;
-  return { scale: k, note: `It is ${real} tall in its file${mmFile && model.units !== 'mm' ? ' (taking its numbers as millimetres)' : ''}, so it was sized to ${target} mm tall. Set the size on Open step.` };
+  return { scale: k, note: `It is ${real} tall in its file${mmFile && model.units !== 'mm' ? ' (taking its numbers as millimetres)' : ''}, so it was sized to ${target} mm tall. Set the size under Resize on Model.` };
 }
 
 /** Puts the model at its print size and turn, standing on the plate, centred. `changed`: the person changed it (not only shown again). */
@@ -434,6 +449,7 @@ function applyTransform(changed = true) {
   $<HTMLInputElement>('size-height').value = ht.toFixed(1);
   $<HTMLInputElement>('size-width').value = w.toFixed(1);
   $('size-info').textContent = `${w.toFixed(1)} × ${d.toFixed(1)} × ${ht.toFixed(1)} mm (width × depth × height).`;
+  viewTools?.sync();
   smarts?.moved();
   const brushMax = Math.max(1, Math.min(50, Math.round(Math.max(w, d, ht) / 4)));
   $<HTMLInputElement>('brush').max = String(brushMax);
@@ -476,6 +492,12 @@ function resize(axis: 'height' | 'width') {
 }
 $('size-height').addEventListener('change', () => resize('height'));
 $('size-width').addEventListener('change', () => resize('width'));
+/** The size typed over the view (Resize): set in the Model tab's box, which sizes it. */
+function resizeTo(axis: 'height' | 'width', mm: number) {
+  const box = $<HTMLInputElement>(axis === 'height' ? 'size-height' : 'size-width');
+  box.value = String(mm);
+  box.dispatchEvent(new Event('change', { bubbles: true }));
+}
 
 const QUARTER: Record<string, number[]> = {
   x: [1, 0, 0, 0, 0, -1, 0, 1, 0],
@@ -501,7 +523,7 @@ $('view-fit').onclick = () => stage.frame(cut.frameBox() ?? new THREE.Box3().set
 function lookFrom(view: ViewName) {
   stage.frame(cut.frameBox() ?? new THREE.Box3().setFromObject(stage.content), VIEWS[view]);
 }
-for (const b of $('views').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => lookFrom(b.dataset.view as ViewName);
+for (const b of $('views').querySelectorAll<HTMLButtonElement>('button[data-view]')) b.onclick = () => lookFrom(b.dataset.view as ViewName);
 /** The numeric keypad's views, as Blender has them: 1 front, 3 right, 7 top (with Ctrl the opposite side), 0 the slanted view. */
 const NUMPAD_VIEWS: Record<string, [ViewName, ViewName]> = { Numpad1: ['front', 'back'], Numpad3: ['right', 'left'], Numpad7: ['top', 'top'], Numpad0: ['iso', 'iso'] };
 
@@ -593,6 +615,7 @@ const USE_LABEL: Record<Use, string> = { texture: 'Its texture', colour: 'Its co
 let choosingFor = -1;
 function renderMaterials() {
   const box = $('materials');
+  renderMaterialPick();
   if (!loaded) { box.replaceChildren(h('p', { class: 'small muted' }, 'Open a model first.')); return; }
   const l = loaded;
   // the colour textures the file lists for the model (docs/INTERCHANGE.md §4.5): any of them for any material
@@ -653,6 +676,35 @@ function textureMenu(i: number, name: string, listed: TextureRef[], unsure: Text
   return select;
 }
 
+/** The material picked on Texture's Advanced part (its texture chosen there). */
+let pickedMaterial = 0;
+/** Texture, Advanced: the materials as a list to pick one from. */
+function renderMaterialPick() {
+  const list = $('tex-pick');
+  const choose = $<HTMLButtonElement>('tex-pick-choose');
+  if (!loaded) { list.replaceChildren(h('li', { class: 'small muted' }, 'Open a model first.')); choose.disabled = true; return; }
+  const l = loaded;
+  pickedMaterial = Math.max(0, Math.min(pickedMaterial, l.model.materials.length - 1));
+  list.replaceChildren(...l.model.materials.map((m, i) => {
+    const pic = l.pictures[i];
+    const on = i === pickedMaterial;
+    const li = h('li', { role: 'option', 'aria-selected': String(on), tabindex: on ? '0' : '-1', class: on ? 'selected' : '' },
+      h('i', { class: 'pick-swatch', style: { background: m.colour ? hex(m.colour) : 'var(--panel-2)' } }),
+      h('span', { class: 'pick-name' }, m.name, h('small', null, pic ? `${m.texture?.name ?? 'texture'}, ${pic.width} × ${pic.height}` : m.texture ? `${m.texture.name}: not found` : 'No texture')));
+    const pick = () => { pickedMaterial = i; renderMaterialPick(); (list.children[i] as HTMLElement | undefined)?.focus(); };
+    li.addEventListener('click', pick);
+    li.addEventListener('keydown', (e) => {
+      const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : -1;
+      if (to >= 0 && to < l.model.materials.length) { e.preventDefault(); pickedMaterial = to; renderMaterialPick(); (list.children[to] as HTMLElement | undefined)?.focus(); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); }
+    });
+    return li;
+  }));
+  choose.disabled = false;
+  choose.textContent = l.pictures[pickedMaterial] ? 'Choose another texture…' : 'Choose its texture…';
+}
+$('tex-pick-choose').onclick = () => { if (loaded) void chooseTexture(pickedMaterial); };
+
 async function chooseTexture(i: number) {
   choosingFor = i;
   if (desktop) {
@@ -706,10 +758,10 @@ function renderPlan() {
   const ids = plan?.mixing ? planNames(plan.entries) : [];
   box.replaceChildren(...colours.map((c, i) => h('span', { class: 'plan-colour', title: ids[i] ? `${ids[i]}, shown as ${hex(c).toUpperCase()}` : '' }, h('i', { style: { background: hex(c) } }), ids[i] || hex(c).toUpperCase())));
   $('plan-info').textContent = plan?.mixing
-    ? `${plural(colours.length, 'colour mix', 'colour mixes')} of cyan, magenta, yellow, black and white from Prepare texture (recipes from Bambu Studio); smallest feature ${plan.settings.feature} mm. Save it as a Bambu mixing 3MF (P3C). Changing the count above goes back to a plain palette.`
+    ? `${plural(colours.length, 'colour mix', 'colour mixes')} of cyan, magenta, yellow, black and white from Paint custom texture (recipes from Bambu Studio); smallest feature ${plan.settings.feature} mm. Save it as a Bambu mixing 3MF (P3C). Changing the count above goes back to a plain palette.`
     : plan
-    ? `${plural(colours.length, 'colour')} from Prepare texture; smallest feature ${plan.settings.feature} mm. Changing the count above chooses afresh.`
-    : 'The colours are chosen from the textures, by how much of the model each covers. Prepare texture shows them and lets you change them.';
+    ? `${plural(colours.length, 'colour')} from Paint custom texture; smallest feature ${plan.settings.feature} mm. Changing the count above chooses afresh.`
+    : 'The colours are chosen from the textures, by how much of the model each covers. Paint custom texture, on Advanced, shows them and lets you change them.';
 }
 
 function setCount(v: number, fromPlan = false) {
@@ -729,7 +781,7 @@ $('prepare-texture').onclick = async () => {
     .filter((t, i) => t.picture && l.use[i] === 'texture');
   const initial = plan ?? { settings: { ...DEFAULT_SETTINGS, colours: num('tex-count') }, entries: [] };
   const got = await prepareTexture(jobs, textures, initial, l.textured);
-  if (!got) { status('Prepare texture: nothing changed.'); return; }
+  if (!got) { status('Paint custom texture: nothing changed.'); return; }
   plan = got;
   setCount(planPalette(got.entries).length, true);
   renderPlan();
@@ -766,12 +818,12 @@ async function paintFromTextures() {
     const secs = (performance.now() - t0) / 1000;
     const total = r.faceMaterial.length;
     let text = `Painted in ${plural(r.palette.length, plan?.mixing ? 'colour mix' : 'colour', plan?.mixing ? 'colour mixes' : 'colours')}: ${plural(r.splitFaces, 'triangle')} of ${total.toLocaleString()} split where colours meet, into ${plural(r.leaves, 'piece')} (${secs.toFixed(1)} s).`;
-    if (r.leaves > MANY_LEAVES) text += ` That is a lot of paint for a slicer to read; a bigger smallest feature (Prepare texture) makes less.`;
+    if (r.leaves > MANY_LEAVES) text += ` That is a lot of paint for a slicer to read; a bigger smallest feature (Paint custom texture) makes less.`;
     if (r.unpainted) text += ` ${plural(r.unpainted, 'triangle')} had nothing to paint from and took colour 1.`;
     if (r.notes.length) text += ' ' + r.notes.join(' ');
     $('paint-result').textContent = text;
     const replaced = handWork || stampsGone ? ` It replaced ${handWork ? 'the paint that was on it' : ''}${handWork && stampsGone ? ' and ' : ''}${stampsGone ? plural(stampsGone, 'stamp') : ''}: Undo brings ${handWork && !stampsGone ? 'it' : 'them'} back.` : '';
-    status((plan?.mixing ? 'Painted from the textures in colour mixes. Save it as a Bambu mixing 3MF (P3C), or touch it up on Colour → Paint.' : `Painted from the textures. Save it as a painted 3MF, or touch it up on Colour → Paint.`) + replaced);
+    status((plan?.mixing ? 'Painted from the textures in colour mixes. Save it as a Bambu mixing 3MF (P3C), or touch it up on Paint.' : `Painted from the textures. Save it as a painted 3MF, or touch it up on Paint.`) + replaced);
     texturePaintEdits = paintEdits;
   } catch (e) {
     status(e instanceof Cancelled ? 'Painting stopped.' : `Painting from the textures failed: ${errorText(e)}`);
@@ -919,6 +971,7 @@ function restoreWork(w: WorkState) {
 const atWork = (w: WorkState) => (paint ?? null) === w.cur.paint && (paint?.position ?? null) === w.head;
 
 function undoAny() {
+  backToEdited();
   const top = shapeUndo.at(-1);
   if (top && (atWork(top.after) || !paint?.canUndo)) {
     shapeUndo.pop();
@@ -930,6 +983,7 @@ function undoAny() {
   if (paint?.undo()) { takePalette(); updatePaintInfo(); } else status('Nothing to undo.');
 }
 function redoAny() {
+  backToEdited();
   const top = shapeRedo.at(-1);
   if (top && (atWork(top.before) || !paint?.canRedo)) {
     shapeRedo.pop();
@@ -1033,16 +1087,25 @@ for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) 
 };
 holdToCompare($('finish-compare'));
 $('finish-back').onclick = () => void workFromOriginal();
+// Original | Edited under the view: Original shows the original to compare (until Edited, or any change)
+$('show-original').onclick = () => { if (finishedSlot() && !latched) { compare(true, true); status('Showing the original, as opened.'); } };
+$('show-edited').onclick = () => { if (comparing) { compare(false); status('Showing the edited model, the one painted and saved.'); } };
 
 /**
- * Comparing: while held, the model as opened is shown in place of the
- * watertight one, which stays the one painted and saved (nothing else
- * changes, so nothing can be painted on the original by mistake).
+ * Comparing: the model as opened is shown in place of the edited one, which
+ * stays the one painted and saved (nothing else changes, so nothing can be
+ * painted on the original by mistake). Held (Hold to compare), it lasts
+ * while the button is down; latched (Original under the view), until Edited
+ * is pressed or something would change the model.
  */
 let comparing = false;
-function compare(on: boolean) {
+/** Original is pressed under the view: the compare stays until Edited or a change */
+let latched = false;
+function compare(on: boolean, latch = false) {
+  if (!on) latched = false;
   if (on && (!loaded || !other || shown !== 'finished')) return;
-  if (on === comparing) return;
+  if (on && latch) latched = true;
+  if (on === comparing) { renderShowBar(); return; }
   comparing = on;
   const o = other;
   if (o) {
@@ -1059,23 +1122,44 @@ function compare(on: boolean) {
   if (on) { loaded!.textured.object.visible = false; if (paint) { paint.object.visible = false; paint.showBrush(null, 0); } }
   view.classList.toggle('comparing', on);
   $('compare-note').classList.toggle('hidden', !on);
+  $('compare-note').textContent = latched
+    ? 'The original, as opened, to compare: nothing can be changed on it. Edited goes back to the edited model.'
+    : 'The original, as opened. Let go to see the edited model again.';
+  renderShowBar();
   if (on) stage.render(); else setLook(look);
+}
+/** Lets go of a compare that is held, not one latched by Original. */
+function releaseHold() { if (!latched) compare(false); }
+/** Before a change while the original is shown to compare: the edited model shown again, and said so. */
+function backToEdited(): boolean {
+  if (!comparing) return false;
+  compare(false);
+  status('Back to the edited model: the original is only for comparing, so changes go on the edited model.');
+  return true;
 }
 /** A button that shows the original while it is held down (by the mouse, a finger, or Space or Enter). */
 function holdToCompare(b: HTMLElement) {
   b.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); compare(true); } });
   b.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); compare(true); } });
-  b.addEventListener('keyup', () => compare(false));
-  b.addEventListener('blur', () => compare(false));
+  b.addEventListener('keyup', releaseHold);
+  b.addEventListener('blur', releaseHold);
 }
-for (const ev of ['pointerup', 'pointercancel', 'blur'] as const) window.addEventListener(ev, () => compare(false));
+for (const ev of ['pointerup', 'pointercancel', 'blur'] as const) window.addEventListener(ev, releaseHold);
+// a change asked for in the panels or with the tools over the view (not going to another tab or opening a fold)
+// goes back to the edited model first, so it is seen where it lands
+for (const id of ['panel-body', 'view-tools', 'rtab-history']) for (const ev of ['click', 'change'] as const) $(id).addEventListener(ev, (e) => {
+  if (!latched) return;
+  const t = e.target as HTMLElement;
+  if (t.closest('summary, [role="tab"], .tool-button, #finish-compare, #view-look') || !t.closest('button, input, select, textarea, label')) return;
+  backToEdited();
+}, { capture: true });
 
-/** The watertight model put away (asking first), so the original is the one worked on again. */
+/** The edited model put away (asking first), so the original is the one worked on again. */
 async function workFromOriginal() {
   if (!loaded || !other || shown !== 'finished' || jobs.busy) return;
   const lost = finishedWorkLost();
-  const text = `The watertight model is put away${lost ? ` with what you did on it (${lost})` : ''}. You can then pose, clean or change the original, and Make watertight makes it again. Undo brings the watertight model back.`;
-  if (!(await ask('Work from the original?', text, 'Work from the original', 'work-original'))) return;
+  const text = `The edited model is put away${lost ? ` with what you did on it (${lost})` : ''}. You can then pose, repair or change the original, and Make watertight makes it again. Undo brings the edited model back.`;
+  if (!(await ask('Start from original?', text, 'Start from original', 'work-original'))) return;
   if (!loaded || !other || shown !== 'finished') return;
   const before = workNow();
   compare(false);
@@ -1088,11 +1172,11 @@ async function workFromOriginal() {
   edited();
   renderFinish();
   updateButtons();
-  recordStep('working from the original', before);
-  status('Working on the original again: the watertight model is put away. Shape → Watertight makes it again, or Undo brings it back.');
+  recordStep('starting from the original', before);
+  status('Working on the original again: the edited model is put away. Make watertight on Repair makes it again, or Undo brings it back.');
 }
 
-/** The original: the one shown, or the one put aside while the watertight one is. */
+/** The original: the one shown, or the one put aside while the edited one is. */
 const originalSlot = (): Loaded | null => (shown === 'original' ? loaded : other?.loaded ?? null);
 
 function renderFinish() {
@@ -1112,9 +1196,9 @@ function renderFinish() {
   const stale = changed || finishInfo.request !== JSON.stringify(finishSettings());
   $('finish-stale').classList.toggle('hidden', !stale);
   $('finish-stale').textContent = changed
-    ? 'The original changed since this was made (its size, turn or paint): make it again to take that in.'
+    ? 'The original changed since this was made (its size, rotation or paint): make it again to take that in.'
     : 'Made with other settings than these: make it again to see the change.';
-  if (finishedWork) $('finish-stale').textContent += ' What you did on the watertight model itself would be lost.';
+  if (finishedWork) $('finish-stale').textContent += ' What you did on the edited model itself would be lost.';
   const f = shown === 'finished' ? loaded : other?.loaded;
   const P = f?.model.mesh.positions;
   let size = '';
@@ -1170,7 +1254,7 @@ async function runFinish() {
   if (!loaded || jobs.busy) return;
   // it is made again from the original: what was done on the watertight model goes
   const lost = finishedWorkLost();
-  if (lost && !(await ask('Make it watertight again?', `The watertight model is made again from the original, so what you did on the watertight model is replaced: ${lost}. Undo brings it back.`, 'Make it again', 'finish-again'))) return;
+  if (lost && !(await ask('Make it watertight again?', `The edited model is made again from the original, so what you did on the edited model is replaced: ${lost}. Undo brings it back.`, 'Make it again', 'finish-again'))) return;
   if (!loaded || jobs.busy) return;
   const before = workNow();
   // it is always made from the original
@@ -1207,11 +1291,11 @@ async function runFinish() {
     recipePanel?.watertight();
     recordStep('making it watertight', before);
     const secs = (performance.now() - t0) / 1000;
-    status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This is the model you paint and save now; hold Opened above the view to compare with the original.`);
+    status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This edited model is the one you paint and save now; Original under the view shows the original to compare.`);
   } catch (e) {
     status(e instanceof Cancelled ? 'Making it watertight stopped.' : `It couldn't be made watertight: ${errorText(e)}`);
   } finally {
-    // the watertight model made before stays the one worked on
+    // the edited model made before stays the one worked on
     if (shown === 'original' && other) show('finished');
     progress(null);
     updateButtons();
@@ -1290,7 +1374,7 @@ const reliefTab: ReliefTab = new ReliefTab({
   target: () => (loaded ? { id: loaded.id, model: loaded.model, paint, stamps: stamps.stackOf(paint), watertight: shown === 'finished' } : null),
   hasWatertight: () => !!finishedSlot(),
   showWatertight: () => { show('finished'); reliefTab.render(); },
-  goFinish: () => setTab('finish'),
+  goFinish: () => setTab('repair'),
   palette: () => palette,
   nameOf,
   replace: (m, what) => {
@@ -1318,7 +1402,7 @@ const reliefTab: ReliefTab = new ReliefTab({
     const on: ReliefOn = shown;
     const last = stepsOn(on).pop();
     if (!last) return false;
-    if (!last.before) { status(`That step is too far back to undo; Back to the ${on === 'finished' ? 'watertight model' : 'model as opened'} still works.`); return false; }
+    if (!last.before) { status(`That step is too far back to undo; Back to the ${on === 'finished' ? 'edited model' : 'model as opened'} still works.`); return false; }
     const work = workNow();
     reliefSteps.splice(reliefSteps.indexOf(last), 1);
     hideModel(false);
@@ -1342,7 +1426,6 @@ const reliefTab: ReliefTab = new ReliefTab({
     recordStep('going back before the relief', work);
     return true;
   },
-  openModel: async (model, name) => { await openModel(model, name); },
   hideModel,
   status,
   progress,
@@ -1379,7 +1462,8 @@ const tools = new PaintTools({
 const sources = new SourceControl({
   stage, view, status, progress: (text, fraction) => progress(text, fraction),
   model: () => (loaded && shown === 'original' ? loaded : null),
-  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'Pose and Clean change the original, and the watertight model is made from it: use Work from the original on Shape → Watertight first, then make it watertight again.' : null),
+  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'Pose, Repair and Elements change the original, and the edited model is made from it: use Start from original on History first, then make it watertight again.' : null),
+  original: () => originalSlot()?.source ?? null,
   session: () => (loaded && shown === 'original' ? (loaded.source ??= freshSession(loaded.model, loaded.original)) : null),
   paint: () => (paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null),
   apply: (model, p, faceMap) => replaceModel(model, p, faceMap),
@@ -1487,51 +1571,68 @@ function onPaintChange() {
 
 function setLook(l: 'original' | 'painted') {
   look = l;
-  if (loaded) loaded.textured.object.visible = l === 'original';
-  if (paint) paint.object.visible = l === 'painted';
+  // while the original is shown to compare, the edited model stays hidden (compare(false) shows it as `look` says)
+  if (!comparing) {
+    if (loaded) loaded.textured.object.visible = l === 'original';
+    if (paint) paint.object.visible = l === 'painted';
+  }
   renderViewBar();
   stage.render();
   lookPanel.schedule();
 }
 /**
- * The chain over the view: what was done to the model, in order (opened,
- * posed or cleaned, relief on it, made watertight, relief on that). The
- * links of the model shown are marked: it is the one painted and saved.
- * A link of the other model shows that one.
+ * Model steps on History: what was done to the model, in order (opened,
+ * posed, repaired, remeshed, made watertight, remeshed again), the steps of
+ * the model worked on marked. The Repair steps (each with its ×) and the
+ * Remesh steps (with Undo last) are lists of their own tabs, kept here.
  */
 function renderChain() {
-  const box = $('chain');
-  box.classList.toggle('hidden', !loaded);
-  if (!loaded) return;
-  const orig = shown === 'original' ? loaded : other?.loaded ?? null;
+  const orig = originalSlot();
   const fin = finishedSlot();
   const src = orig?.source?.state;
-  const links: { text: string; on: boolean; go: 'original' | 'finished'; title: string; stale?: boolean }[] = [];
   const onOrig = shown === 'original';
-  links.push({ text: 'Opened', on: onOrig, go: 'original', title: 'The model as opened, with the Open step\'s size and turn' });
-  if (src && isPosed(src.pose)) links.push({ text: 'Posed', on: onOrig, go: 'original', title: 'Posed on Shape → Pose' });
-  if (src && (src.clean.steps.length || src.clean.partsOff.length)) links.push({ text: `Cleaned (${plural(src.clean.steps.length + (src.clean.partsOff.length ? 1 : 0), 'step')})`, on: onOrig, go: 'original', title: 'Cleaned on Shape → Clean' });
-  const ro = stepsOn('original').length;
-  if (ro) links.push({ text: `Relief (${ro})`, on: onOrig, go: 'original', title: 'Relief made on the model as opened (Detail step)' });
-  if (fin) {
-    const stale = !!finishInfo && (finishInfo.from !== changes || finishInfo.request !== JSON.stringify(finishSettings()));
-    links.push({ text: 'Watertight', on: !onOrig, go: 'finished', title: stale ? 'Made before the latest changes: make it again on Shape → Watertight' : 'Made on Shape → Watertight', stale });
-    const rf = stepsOn('finished').length;
-    if (rf) links.push({ text: `Relief (${rf})`, on: !onOrig, go: 'finished', title: 'Relief made on the watertight model (Detail step)' });
-  }
-  const nodes: Node[] = [];
-  links.forEach((k, i) => {
-    if (i) nodes.push(h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→'));
-    // the original's links, before a watertight model: held down, they show it to compare
-    const comparable = !k.on && !!fin && k.go === 'original';
-    const b = h('button', {
-      type: 'button', class: `link${k.on ? ' on' : ''}${k.stale ? ' stale' : ''}${comparable ? ' compare' : ''}`, 'data-go': k.go,
-      title: k.on ? `${k.title}. This is the model you paint and save.` : `${k.title}. Hold it down to compare; Work from the original on Shape → Watertight to change it.`,
-    }, k.text);
-    if (comparable) holdToCompare(b);
-    nodes.push(b);
-  });
-  box.replaceChildren(...nodes);
+  const mark = (id: string, show: boolean, current: boolean, info?: string) => {
+    const li = $(id);
+    li.classList.toggle('hidden', !show);
+    li.classList.toggle('current', show && current && !!loaded);
+    if (info !== undefined) $(`${id}-info`).textContent = info;
+  };
+  mark('ms-opened', true, onOrig, loaded ? (orig ? `${orig.model.name}, ${orig.model.format}` : '') : 'Nothing open yet.');
+  mark('ms-posed', !!src && isPosed(src.pose), onOrig);
+  const steps = src?.clean.steps.length ?? 0, off = src?.clean.partsOff.length ?? 0;
+  mark('ms-clean', !!loaded, onOrig, steps || off ? [steps ? plural(steps, 'step') : '', off ? `${plural(off, 'part')} left out` : ''].filter(Boolean).join(', ') : '');
+  const ro = stepsOn('original').length, rf = stepsOn('finished').length;
+  mark('ms-relief-original', ro > 0, onOrig, onOrig ? '' : plural(ro, 'step'));
+  const stale = !!finishInfo && (finishInfo.from !== changes || finishInfo.request !== JSON.stringify(finishSettings()));
+  mark('ms-watertight', !!fin, !onOrig, fin ? `the edited model${stale ? ', out of date: make it again on Repair' : ''}` : '');
+  $('ms-watertight').classList.toggle('stale', !!fin && stale);
+  mark('ms-relief-finished', !!fin && rf > 0, !onOrig, onOrig ? plural(rf, 'step') : '');
+  // the Remesh steps of the model shown, under its own Remesh line
+  const applied = $('relief-applied');
+  const at = $(onOrig ? 'ms-relief-original' : 'ms-relief-finished');
+  if (applied.parentElement !== at) at.append(applied);
+  applied.classList.toggle('hidden', !(onOrig ? ro : rf));
+  cleanTab.renderLists();
+  reliefTab.renderApplied();
+  // comparing with the original, and starting from it again, once there is an edited model
+  for (const id of ['finish-compare', 'finish-back']) $<HTMLButtonElement>(id).disabled = !fin || !loaded;
+  $('compare-info').textContent = !loaded ? 'Open a model first.'
+    : fin ? 'The original is kept to compare with. Start from original puts the edited model away, to pose, repair or change the original; Make watertight makes it again.'
+    : 'Make watertight on Repair makes the edited model; the original is kept to compare with.';
+}
+
+/** Original | Edited under the view: which is shown. */
+function renderShowBar() {
+  const fin = !!loaded && !!finishedSlot();
+  $('show-which').classList.toggle('hidden', !loaded);
+  const orig = !fin || comparing;
+  const o = $<HTMLButtonElement>('show-original'), e = $<HTMLButtonElement>('show-edited');
+  o.classList.toggle('active', orig);
+  o.setAttribute('aria-pressed', String(orig));
+  e.classList.toggle('active', !orig);
+  e.setAttribute('aria-pressed', String(!orig));
+  e.disabled = !fin;
+  o.title = fin ? 'Show the model as opened, to compare: nothing can be changed on it while it shows' : 'The model as opened, the one you work on until Make watertight makes the edited model';
 }
 
 /** The bar under the view: Textured, Untextured, Vertex colours (when the model has them) and Painted (when painted). */
@@ -1540,9 +1641,11 @@ function renderViewBar() {
   const shownAs = look === 'painted' ? 'painted' : surface === 'textured' ? 'original' : surface;
   for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) {
     b.classList.toggle('active', b.dataset.look === shownAs);
+    b.setAttribute('aria-pressed', String(b.dataset.look === shownAs));
     if (b.dataset.look === 'vertex') b.disabled = !loaded?.model.vertexColours;
     if (b.dataset.look === 'painted') b.disabled = !paint;
   }
+  renderShowBar();
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.onclick = () => {
   const want = b.dataset.look!;
@@ -1605,11 +1708,15 @@ function updateButtons() {
   if (!pieces && exportWhat === 'pieces') setExportWhat('model');
   const what = $<HTMLButtonElement>('export-what-pieces');
   what.disabled = !pieces;
-  what.title = pieces ? 'Every piece of the cut model: each in its own file in a new folder, or all in one file' : 'Cut it first (Print → Cut)';
+  what.title = pieces ? 'Every piece of the cut model: each in its own file in a new folder, or all in one file' : 'Cut it first (on Cut)';
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateMixExport();
-  renderSteps();
+  // the tools over the view need a model
+  for (const id of ['tool-resize', 'tool-rotate', 'tool-flip', 'tool-mirror']) $<HTMLButtonElement>(id).disabled = !has;
+  if (!has) viewTools?.close();
+  renderTabs();
   renderChain();
+  renderShowBar();
   updateHistory();
   recipePanel?.update();
 }
@@ -1745,40 +1852,36 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => { if (spaceHeld) { spaceHeld = false; setMouse(); } });
 
 // ---------- tabs ----------
-/** The five steps in work order, and the parts of each (the old tabs), first the one a step opens on. */
-const STEPS: Record<string, string[]> = { open: ['model'], shape: ['pose', 'clean', 'finish'], colour: ['textures', 'paint'], detail: ['relief'], print: ['print', 'cut'] };
-const stepOf = (name: string) => Object.keys(STEPS).find((k) => STEPS[k].includes(name)) ?? 'open';
-/** the part last shown in each step, to go back to it */
-const lastOf: Record<string, string> = {};
-/** Whether the model open has a skeleton to pose (the Pose part shows only then). */
+/** The left panel's tabs, in order (Pose shows only for a model with a skeleton). */
+const TABS = ['model', 'pose', 'repair', 'textures', 'paint', 'relief', 'cut', 'print'];
+/** Tabs that were two before Repair took them in, as projects and older code name them. */
+const TAB_NAMES: Record<string, string> = { clean: 'repair', finish: 'repair' };
+/** Whether the model open has a skeleton to pose (the Pose tab shows only then). */
 const rigged = () => !!loaded && !!(loaded.source?.base.rig ?? loaded.model.rig);
-function renderSteps() {
-  const step = stepOf(tab);
-  for (const x of document.querySelectorAll<HTMLButtonElement>('#steps button')) x.classList.toggle('active', x.dataset.step === step);
-  for (const x of document.querySelectorAll<HTMLButtonElement>('#subtabs button')) {
-    x.classList.toggle('active', x.dataset.tab === tab);
-    x.classList.toggle('hidden', x.dataset.step !== step || (x.dataset.tab === 'pose' && !rigged() && tab !== 'pose'));
+function renderTabs() {
+  for (const x of document.querySelectorAll<HTMLButtonElement>('#tabs button[data-tab]')) {
+    const on = x.dataset.tab === tab;
+    x.classList.toggle('active', on);
+    x.setAttribute('aria-selected', String(on));
+    x.tabIndex = on ? 0 : -1;
+    x.classList.toggle('hidden', x.dataset.tab === 'pose' && !rigged() && tab !== 'pose');
   }
-  $('subtabs').classList.toggle('hidden', STEPS[step].length < 2);
 }
-function setStep(step: string) {
-  const parts = STEPS[step];
-  const first = step === 'shape' && !rigged() ? 'clean' : parts[0];
-  setTab(lastOf[step] && (lastOf[step] !== 'pose' || rigged()) ? lastOf[step] : first);
-}
-function setTab(name: string) {
+function setTab(want: string) {
+  const name = TAB_NAMES[want] ?? (TABS.includes(want) ? want : 'model');
   if (name !== tab) $('panel').scrollTop = 0;
   tab = name;
-  lastOf[stepOf(name)] = name;
-  renderSteps();
-  for (const t of ['model', 'pose', 'clean', 'finish', 'cut', 'textures', 'paint', 'relief', 'print']) $(`tab-${t}`).classList.toggle('hidden', t !== name);
-  if (name === 'finish') renderFinish();
+  renderTabs();
+  for (const t of TABS) $(`tab-${t}`).classList.toggle('hidden', t !== name);
+  if (name === 'repair') renderFinish();
   if (name !== 'textures') photoTool.close();
-  reliefTab.setActive(name === 'relief');
+  reliefTab.setActive(name === 'relief', name === 'print');
   smarts?.setTab(name);
   cut.setActive(name === 'cut');
   poseTab.setActive(name === 'pose');
-  cleanTab.setActive(name === 'clean');
+  // the Repair tab picks faces on the model; the Model tab lists its parts (Elements)
+  cleanTab.setActive(name === 'repair');
+  if (name === 'model') cleanTab.renderLists();
   if (name === 'paint' && loaded) { ensurePaint(); setLook('painted'); renderPalette(); updatePaintInfo(); }
   if (name !== 'paint') { paint?.showBrush(null, 0); clearCorners(); }
   tools.setShown(name === 'paint');
@@ -1788,8 +1891,8 @@ function setTab(name: string) {
   drawOverlay();
   stage.render();
 }
-for (const b of document.querySelectorAll<HTMLButtonElement>('#subtabs button')) b.onclick = () => setTab(b.dataset.tab!);
-for (const b of document.querySelectorAll<HTMLButtonElement>('#steps button')) b.onclick = () => setStep(b.dataset.step!);
+for (const b of document.querySelectorAll<HTMLButtonElement>('#tabs button[data-tab]')) b.onclick = () => setTab(b.dataset.tab!);
+arrowKeys($('tabs'));
 
 // ---------- paint tools ----------
 type Tool = 'brush' | 'bucket' | 'corners' | 'text' | 'image' | 'pick' | 'extra' | 'measure';
@@ -2554,9 +2657,19 @@ async function save(name: string, parts: Uint8Array[]): Promise<boolean> {
 
 async function thumbnail(): Promise<Uint8Array | null> {
   if (!$<HTMLInputElement>('export-thumb').checked) return null;
-  const was = look;
-  if (paint) setLook('painted');
-  try { return await stage.thumbnail(512); } finally { setLook(was); }
+  return unCompared(async () => {
+    const was = look;
+    if (paint) setLook('painted');
+    try { return await stage.thumbnail(512); } finally { setLook(was); }
+  });
+}
+/** `make` run with the edited model shown, not the original shown to compare (the picture is drawn at once, so the view doesn't flicker). */
+async function unCompared<T>(make: () => Promise<T>): Promise<T> {
+  const was = comparing, held = latched;
+  if (was) compare(false);
+  const pending = make();
+  if (was) compare(true, held);
+  return pending;
 }
 
 // ---------- the whole model, or each piece of it cut ----------
@@ -2641,8 +2754,8 @@ function updateMixExport() {
   $('export-3mf').classList.toggle('primary', !ok);
   $('export-mix-layer-row').classList.toggle('hidden', !mixing);
   b.title = ok ? 'A Bambu Studio project for the P3C: the five spools, then a mixed filament per colour (the whole model)'
-    : notMixes.length ? `${which} a colour mix (added, matched or renamed since): remove ${notMixes.length === 1 ? 'it' : 'them'}, or choose mixes again in Prepare texture, to save for colour mixing`
-    : 'Paint the model in colour mixes first: Colour → From textures, Prepare texture, Colour mixing (CMYK + white)';
+    : notMixes.length ? `${which} a colour mix (added, matched or renamed since): remove ${notMixes.length === 1 ? 'it' : 'them'}, or choose mixes again in Paint custom texture, to save for colour mixing`
+    : 'Paint the model in colour mixes first: Texture, Advanced, Paint custom texture, Colour mixing (CMYK + white)';
   if (wasMixing && !ok && loaded && paint && notMixes.length) status(`${which} a colour mix, so the Bambu mixing 3MF (P3C) can't be saved until ${notMixes.length === 1 ? 'it is' : 'they are'} removed or made mixes again.`);
   wasMixing = ok;
 }
@@ -2767,7 +2880,7 @@ interface PageState {
 }
 
 /** The panels whose inputs a project keeps (the Cut tab's own are kept with each cut). */
-const inputRoots = () => [$('tab-paint'), $('tab-textures'), $('tab-finish'), $('tab-relief'), $('export-panel')];
+const inputRoots = () => [$('tab-paint'), $('tab-textures'), $('tab-finish'), $('tab-relief'), $('thickness-step'), $('export-panel')];
 const NOT_KEPT = new Set(['autosave']);
 
 function pageState(): PageState {
@@ -2843,6 +2956,9 @@ function projectNow(thumbnail: Uint8Array | null): Project {
 
 /** A picture of the work for the library and the project: its paint when it has any. The view never shows the paint for it. */
 async function projectThumbnail(): Promise<Uint8Array | null> {
+  return unCompared(projectPicture);
+}
+async function projectPicture(): Promise<Uint8Array | null> {
   const flip = !!paint && !!loaded && look !== 'painted';
   if (flip) { paint!.object.visible = true; loaded!.textured.object.visible = false; }
   // the picture is drawn before the first wait in it, so the view is as it was before it is shown again
@@ -3026,7 +3142,7 @@ async function openProject(p: Project) {
   closeModel();
   const o = await slotOf(p.original, 0.1, 0.5);
   const f = p.finished ? await slotOf(p.finished, 0.6, 0.3) : null;
-  // the models before their relief, for the Detail step's Back
+  // the models before their relief, for Remesh's Back
   const ob = p.original.relief?.before ? await slotOf(p.original.relief.before, 0.9, 0.02) : null;
   const fb = p.finished?.relief?.before ? await slotOf(p.finished.relief.before, 0.92, 0.02) : null;
   progress('Showing it…', 0.95);
@@ -3042,7 +3158,7 @@ async function openProject(p: Project) {
     pm?.relief?.steps.forEach((what, i) => reliefSteps.push({ what, on, before: i === 0 ? before : null }));
     if (slot && pm?.relief?.inlays) reliefTab.setInlays(slot.loaded.id, pm.relief.inlays);
   }
-  // what was done on its watertight model before it was saved isn't known: making it again asks first
+  // what was done on its edited model before it was saved isn't known: making it again asks first
   finishedWork = f ? 1 : 0;
   faceMapCache = null;
   setLook(o.look);
@@ -3058,7 +3174,7 @@ async function openProject(p: Project) {
   plan = page.plan ?? null;
   if (plan) setCount(planPalette(plan.entries).length, true);
   finishInfo = f && page.finishInfo ? { request: page.finishInfo.request, out: page.finishInfo.out, triangles: page.finishInfo.triangles, before: page.finishInfo.before, from: page.finishInfo.stale ? -1 : changes } : null;
-  // with a watertight model, that is the one worked on (older projects may have saved the original shown)
+  // with an edited model, that is the one worked on (older projects may have saved the original shown)
   if (other) show('finished');
   active = Math.max(0, Math.min(palette.length - 1, page.active ?? 1));
   if (p.cut) cut.restore(p.cut); else cut.reset();
@@ -3086,7 +3202,7 @@ async function openProject(p: Project) {
   sources.reset();
   poseTab.reset();
   reliefTab.setState(page.relief);
-  setTab(page.tab && ['model', 'pose', 'clean', 'finish', 'cut', 'textures', 'paint', 'relief', 'print'].includes(page.tab) ? page.tab : 'model');
+  setTab(page.tab ?? 'model');
   if (page.tool) setTool(page.tool);
   if (page.camera?.position?.length === 3 && page.camera.target?.length === 3) {
     stage.camera.position.fromArray(page.camera.position);
@@ -3174,7 +3290,7 @@ async function mirrorShown(axis: Axis) {
   // the Pose and Clean tabs make the model again from it as imported, unmirrored: mirroring keeps their work as it is now
   const src = loaded.source, rigged = !!(src?.base.rig ?? loaded.model.rig);
   if ((src && !untouched(src.state)) || rigged) {
-    if (!(await ask('Mirror the model?', 'Mirroring keeps the model as it is posed and cleaned now. Afterwards its pose and Clean steps can no longer be changed or taken away, unless you undo the mirror.', 'Mirror', 'mirror-keep'))) return;
+    if (!(await ask('Mirror the model?', 'Mirroring keeps the model as it is posed and repaired now. Afterwards its pose and Repair steps can no longer be changed or taken away, unless you undo the mirror.', 'Mirror', 'mirror-keep'))) return;
     if (!loaded || jobs.busy) return;
   }
   const l = loaded, R = l.turn;
@@ -3256,9 +3372,24 @@ smarts = installPrintSmarts({
   model3mf: async (name) => (await model3mf(name)).parts,
   save,
   setTab,
+  openSection,
   status,
   progress,
 });
+
+// ---------- the frame: folds, side panels, the right panel's and Texture's tabs, the tools and axes over the view (shell.ts, axes.ts) ----------
+// the sections print-smarts.ts made are folds too
+foldSections($('tab-print'));
+setupPanels();
+const showRight = tabList($('right-tabs'), 'rtab');
+showRight('export');
+const showTexture = tabList($('tex-subtabs'), 'sub');
+showTexture('basic');
+viewTools = setupViewTools({ resize: resizeTo });
+const axes = new AxisGizmo(stage, document.getElementById('axes') as unknown as SVGSVGElement);
+const drawn = stage.onFrame;
+stage.onFrame = () => { drawn?.(); axes.update(); };
+axes.update();
 
 // ---------- start ----------
 setTab('model');
@@ -3272,7 +3403,9 @@ renderProject();
   sources, poseTab, cleanTab,
   get shown() { return shown; }, get project() { return project; }, library,
   /** the model put aside (the original, while the watertight one is worked on), and whether it is shown to compare */
-  get other() { return other; }, get comparing() { return comparing; },
+  get other() { return other; }, get comparing() { return comparing; }, get latched() { return latched; },
+  /** the History or Export tab of the right panel, the Basic or Advanced part of Texture */
+  showRight, showTexture,
   /** Paint from photos */
   photoTool,
   /** the stamps kept as stamps, and the Measure tool */

@@ -11,13 +11,6 @@
   <div id="app" class="app">
     <header class="top">
       <div class="title"><h1>Model Workshop</h1><span class="subtitle" id="subtitle">get 3D models ready to print</span></div>
-      <nav class="tabs steps segmented" id="steps" aria-label="Steps">
-        <button data-step="open" class="active" title="Open a model or project, and set its size"><span class="n">1</span>Open</button>
-        <button data-step="shape" title="Pose it, clean it up and make it watertight"><span class="n">2</span>Shape</button>
-        <button data-step="colour" title="Colour it from its textures or by hand, with your filaments"><span class="n">3</span>Colour</button>
-        <button data-step="detail" title="Optional: raised and sunk colours, texture relief, displacement and simplifying"><span class="n">4</span>Detail</button>
-        <button data-step="print" title="Turn it, check it, cut it into pieces, plan colour changes and plates"><span class="n">5</span>Print</button>
-      </nav>
       <div class="top-actions">
         <button id="library" title="Saved projects and autosaves" aria-label="Library">Library</button>
         <button id="formats" title="What a model file must hold for textures, relief and posing (INTERCHANGE.md)">Formats</button>
@@ -30,21 +23,25 @@
     </header>
     <main class="main">
       <aside id="panel" class="side left" aria-label="Settings">
-        <nav class="subtabs segmented" id="subtabs" aria-label="Parts of this step">
-          <button data-tab="model" data-step="open" class="active">Model</button>
-          <button data-tab="pose" data-step="shape" id="pose-tab-button" title="Pose a model that has a skeleton">Pose</button>
-          <button data-tab="clean" data-step="shape" id="clean-tab-button" title="Remove hidden parts and faces, thin sheets; repair holes">Clean</button>
-          <button data-tab="finish" data-step="shape" id="finish-tab-button" title="Make it one closed solid, with a base or hollowed">Watertight</button>
-          <button data-tab="textures" data-step="colour" id="textures-tab-button" title="Colour it from its textures, a photo or a generated picture">From textures</button>
-          <button data-tab="paint" data-step="colour" id="paint-tab-button" title="Paint by hand, with stamps and text">Paint</button>
-          <button data-tab="relief" data-step="detail" id="relief-tab-button">Relief</button>
-          <button data-tab="print" data-step="print" id="print-tab-button" title="Colour changes, print checks and plates">Checks and plan</button>
-          <button data-tab="cut" data-step="print" id="cut-tab-button" title="Cut it into pieces that fit the bed, with pegs or keys">Cut</button>
-        </nav>
+        <div class="panel-head">
+          <nav class="tab-strip" id="tabs" role="tablist" aria-label="Tabs">
+            <button type="button" role="tab" data-tab="model" id="model-tab-button" aria-controls="tab-model" aria-selected="true" class="active" title="Open a model, its elements, size and orientation">Model</button>
+            <button type="button" role="tab" data-tab="pose" id="pose-tab-button" aria-controls="tab-pose" aria-selected="false" title="Pose a model that has a skeleton">Pose</button>
+            <button type="button" role="tab" data-tab="repair" id="repair-tab-button" aria-controls="tab-repair" aria-selected="false" title="Repair the surface and make it one closed solid">Repair</button>
+            <button type="button" role="tab" data-tab="textures" id="textures-tab-button" aria-controls="tab-textures" aria-selected="false" title="Colour it from its textures, a photo or a generated picture">Texture</button>
+            <button type="button" role="tab" data-tab="paint" id="paint-tab-button" aria-controls="tab-paint" aria-selected="false" title="Paint by hand, with stamps and text">Paint</button>
+            <button type="button" role="tab" data-tab="relief" id="relief-tab-button" aria-controls="tab-relief" aria-selected="false" title="Refine, displace and simplify the mesh; raise colours and textures into relief">Remesh</button>
+            <button type="button" role="tab" data-tab="cut" id="cut-tab-button" aria-controls="tab-cut" aria-selected="false" title="Cut it into pieces that fit the bed, with pegs or keys">Cut</button>
+            <button type="button" role="tab" data-tab="print" id="print-tab-button" aria-controls="tab-print" aria-selected="false" title="The printer, colour changes, print checks and plates">Print Review</button>
+          </nav>
+          <button type="button" class="icon collapse" id="panel-collapse" aria-controls="panel-body" aria-expanded="true" aria-label="Hide the settings panel" title="Hide the settings panel"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
+          <span class="rail-label" aria-hidden="true">Settings</span>
+        </div>
+        <div class="panel-body" id="panel-body">
         <!-- ============ Model ============ -->
-        <section id="tab-model" class="tab">
-          <div class="step">
-            <h2><span class="n">1</span>Open a model</h2>
+        <section id="tab-model" class="tab" role="tabpanel" aria-labelledby="model-tab-button">
+          <div class="step" data-fold="model-open">
+            <h2>Open a model</h2>
             <label class="file" id="open-model">
               <input type="file" id="model-file" multiple />
               <span><b>Choose a model</b> or drop it, or its whole folder, on the view<br /><span class="muted small" id="model-kinds">glTF, GLB, OBJ, FBX, DAE, 3DS, PLY, PSK, STL, 3MF</span></span>
@@ -56,43 +53,36 @@
             <p id="model-info" class="small muted">Choose the model with its textures (select them together), or the folder they are in, so the textures are found.</p>
             <ul id="model-notes" class="notes"></ul>
           </div>
-          <div class="step">
-            <h2><span class="n">2</span>Print size</h2>
+          <div class="step" data-fold="model-elements">
+            <h2>Elements</h2>
+            <p id="elements-note" class="small muted">Open a model first.</p>
+            <ul id="clean-parts" class="cut-list part-list"></ul>
+            <p id="clean-parts-none" class="small muted hidden">It is all one part.</p>
+          </div>
+          <div class="step" data-fold="model-resize">
+            <h2>Resize</h2>
             <div class="field"><span>Height</span><span class="val"><input type="number" id="size-height" min="1" max="2000" step="1" value="100" disabled /><span class="unit">mm</span></span></div>
             <div class="field"><span>Width</span><span class="val"><input type="number" id="size-width" min="1" max="2000" step="1" value="100" disabled /><span class="unit">mm</span></span></div>
             <p id="size-info" class="small muted"></p>
-            <span class="field-label">Turn the model</span>
-            <div class="row turn">
-              <button id="turn-x" disabled title="A quarter turn round the X axis">Round X</button>
-              <button id="turn-y" disabled title="A quarter turn round the Y axis">Round Y</button>
-              <button id="turn-z" disabled title="A quarter turn round the Z axis (up)">Round Z</button>
-            </div>
-            <div class="row"><button id="turn-reset" disabled>As it came</button></div>
-            <p class="small muted">It always stands on the plate. Paint stays where it is when the model is turned or resized.</p>
           </div>
-          <div class="step" id="litho-step">
-            <details class="more" id="litho-more">
-              <summary>Or make a lithophane from a picture</summary>
-              <p class="small muted">A picture as a plate that shows it when lit from behind. It opens as a model of its own.</p>
-              <div class="field"><span>Picture</span><input type="file" id="relief-litho-file" accept="image/*,.dds,.tga" /></div>
-              <div class="field"><span>Width</span><span class="val"><input type="number" id="relief-litho-width" min="5" max="500" step="5" value="100" /><span class="unit">mm</span></span></div>
-              <div class="field"><span>Thinnest</span><span class="val"><input type="number" id="relief-litho-thin" min="0.2" max="10" step="0.1" value="0.8" /><span class="unit">mm</span></span></div>
-              <div class="field"><span>Thickest</span><span class="val"><input type="number" id="relief-litho-thick" min="0.3" max="20" step="0.1" value="3" /><span class="unit">mm</span></span></div>
-              <div class="field"><span>Frame</span><span class="val"><input type="number" id="relief-litho-border" min="0" max="30" step="0.5" value="3" /><span class="unit">mm</span></span></div>
-              <div class="field"><span>Detail</span><span class="val"><input type="number" id="relief-litho-step" min="0.05" max="2" step="0.05" value="0.25" /><span class="unit">mm</span></span></div>
-              <div class="field"><span>Shape</span><select id="relief-litho-shape" aria-label="Shape"><option value="flat">Flat</option><option value="curved">Curved</option></select></div>
-              <div class="field"><span>Curved round</span><span class="val"><input type="number" id="relief-litho-arc" min="10" max="359" step="10" value="120" /><span class="unit">°</span></span></div>
-              <label class="check"><input type="checkbox" id="relief-litho-invert" /><span>Negative (light is thick)</span></label>
-              <label class="check"><input type="checkbox" id="relief-litho-colour" /><span>Picture on it for colour layers<small class="block muted">Colour → From textures then paints it in your filaments.</small></span></label>
-              <div class="actions"><button type="button" id="relief-litho-run" class="primary" disabled>Make lithophane</button></div>
-            </details>
+          <div class="step" data-fold="model-orientation">
+            <h2>Orientation</h2>
+            <span class="field-label">Flip</span>
+            <div class="row turn">
+              <button id="turn-x" disabled title="A quarter turn round the X axis">Flip X</button>
+              <button id="turn-y" disabled title="A quarter turn round the Y axis">Flip Y</button>
+              <button id="turn-z" disabled title="A quarter turn round the Z axis (up)">Flip Z</button>
+            </div>
+            <div id="orient-slot"></div>
+            <div class="row"><button id="turn-reset" disabled title="Back to the way up it came in, at its size now">As it came</button></div>
+            <p class="small muted">It always stands on the plate. Paint stays where it is when the model is rotated, flipped or resized.</p>
           </div>
         </section>
 
         <!-- ============ Pose ============ -->
-        <section id="tab-pose" class="tab hidden">
-          <div class="step">
-            <h2><span class="n">1</span>Pose it</h2>
+        <section id="tab-pose" class="tab hidden" role="tabpanel" aria-labelledby="pose-tab-button">
+          <div class="step" data-fold="pose-pose">
+            <h2>Pose it</h2>
             <p id="pose-what" class="small muted">Open a model first.</p>
             <div id="pose-controls" class="hidden">
               <div id="pose-animation-row">
@@ -111,27 +101,27 @@
               <ul id="pose-bones" class="bone-list" aria-label="Bones"></ul>
               <div id="pose-bone" class="hidden">
                 <h3 id="pose-bone-name" class="bone-name"></h3>
-                <div class="slider"><div class="slider-head"><span>Round X</span><span class="val"><input type="number" id="pose-x-num" min="-180" max="180" step="1" /><span class="unit">°</span></span></div><input type="range" id="pose-x" min="-180" max="180" step="1" value="0" /></div>
-                <div class="slider"><div class="slider-head"><span>Round Y</span><span class="val"><input type="number" id="pose-y-num" min="-180" max="180" step="1" /><span class="unit">°</span></span></div><input type="range" id="pose-y" min="-180" max="180" step="1" value="0" /></div>
-                <div class="slider"><div class="slider-head"><span>Round Z</span><span class="val"><input type="number" id="pose-z-num" min="-180" max="180" step="1" /><span class="unit">°</span></span></div><input type="range" id="pose-z" min="-180" max="180" step="1" value="0" /></div>
+                <div class="slider"><div class="slider-head"><span>Rotate X</span><span class="val"><input type="number" id="pose-x-num" min="-180" max="180" step="1" /><span class="unit">°</span></span></div><input type="range" id="pose-x" min="-180" max="180" step="1" value="0" /></div>
+                <div class="slider"><div class="slider-head"><span>Rotate Y</span><span class="val"><input type="number" id="pose-y-num" min="-180" max="180" step="1" /><span class="unit">°</span></span></div><input type="range" id="pose-y" min="-180" max="180" step="1" value="0" /></div>
+                <div class="slider"><div class="slider-head"><span>Rotate Z</span><span class="val"><input type="number" id="pose-z-num" min="-180" max="180" step="1" /><span class="unit">°</span></span></div><input type="range" id="pose-z" min="-180" max="180" step="1" value="0" /></div>
                 <div class="row"><button type="button" id="pose-mirror">Mirror onto the other side</button><button type="button" id="pose-reset-bone">Reset this bone</button></div>
               </div>
               <div class="row">
                 <select id="pose-mirror-side" aria-label="Side to copy"><option value="left">Left side</option><option value="right">Right side</option></select>
-                <button type="button" id="pose-mirror-all" title="Copy every turned bone of that side onto the other, mirrored">Mirror onto the other</button>
+                <button type="button" id="pose-mirror-all" title="Copy every rotated bone of that side onto the other, mirrored">Mirror onto the other</button>
               </div>
               <div class="row"><button type="button" id="pose-reset">Reset every bone</button></div>
-              <p class="small muted">Bones pair up by their names (L_Hand and R_Hand, hand_l and hand_r, Bip01 L Hand, LeftHand). Clean, Finish, Cut and Paint use the model as posed; its paint stays on it.</p>
+              <p class="small muted">Bones pair up by their names (L_Hand and R_Hand, hand_l and hand_r, Bip01 L Hand, LeftHand). Repair, Cut and Paint use the model as posed; its paint stays on it.</p>
             </div>
           </div>
-          <div class="step">
-            <h2><span class="n">2</span>Saved poses</h2>
+          <div class="step" data-fold="pose-saved">
+            <h2>Saved poses</h2>
             <div class="row"><input type="text" id="pose-name" placeholder="Name this pose" aria-label="Pose name" maxlength="80" /><button type="button" id="pose-save">Save</button></div>
             <ul id="pose-saved" class="cut-list"></ul>
             <p id="pose-saved-none" class="small muted">None saved for this skeleton yet. A pose saved here can be used on any model with the same bones.</p>
           </div>
-          <div class="step">
-            <h2><span class="n">3</span>Attached models</h2>
+          <div class="step" data-fold="pose-attached">
+            <h2>Attached models</h2>
             <p class="small muted">A sword in a hand, a lantern on a belt: put another model on a bone and it moves with it. It is a part of the model, painted like the rest.</p>
             <label class="btn file-btn" title="A model to attach to the bone chosen (a GLB keeps its textures inside)"><input type="file" id="attach-file" />Attach a model…</label>
             <ul id="attach-list" class="attach-list"></ul>
@@ -139,21 +129,22 @@
           </div>
         </section>
 
-        <!-- ============ Clean ============ -->
-        <section id="tab-clean" class="tab hidden">
-          <div class="step">
-            <h2><span class="n">1</span>Parts</h2>
-            <p id="clean-what" class="small muted">Open a model first.</p>
-            <ul id="clean-parts" class="cut-list part-list"></ul>
-            <p id="clean-parts-none" class="small muted">It is all one part.</p>
-            <div class="row"><button type="button" id="clean-hidden-parts" title="Parts entirely inside others, like a body under armour">Remove parts hidden inside others</button></div>
-          </div>
-          <div class="step">
-            <h2><span class="n">2</span>Quick clean</h2>
-            <p class="small muted">The usual clean-up in one go: parts hidden inside others and hidden faces removed, small holes filled, duplicate faces dropped. Each becomes a step below that you can take away.</p>
-            <div class="actions"><button type="button" id="clean-quick" class="primary">Quick clean</button></div>
-            <details class="more" id="clean-more">
-              <summary>More: each step by hand, thin sheets, pick and remove, repair</summary>
+        <!-- ============ Repair: the surface repairs (Clean) and Make watertight (Finish) ============ -->
+        <section id="tab-repair" class="tab hidden" role="tabpanel" aria-labelledby="repair-tab-button">
+          <div id="tab-clean">
+            <div class="step" data-fold="repair-quick">
+              <h2>Quick repair</h2>
+              <p id="clean-what" class="small muted">Open a model first.</p>
+              <p class="small muted">The usual repair in one go: parts hidden inside others and hidden faces removed, small holes filled, duplicate faces dropped. Each becomes a step under Model steps on History, where you can take it away.</p>
+              <div class="actions"><button type="button" id="clean-quick" class="primary">Quick repair</button></div>
+            </div>
+            <div class="step" data-fold="repair-hidden-parts">
+              <h2>Remove hidden parts</h2>
+              <p class="small muted">Parts entirely inside others, like a body under armour. To leave out a part you choose, untick it under Elements on Model.</p>
+              <div class="row"><button type="button" id="clean-hidden-parts" title="Parts entirely inside others, like a body under armour">Remove parts hidden inside others</button></div>
+            </div>
+            <div class="step" data-fold="repair-more" data-closed="">
+              <h2>More surface repairs</h2>
               <div class="fold-part">
                 <h3>Hidden faces and thin sheets</h3>
                 <div class="field"><span>Hidden deeper than</span><span class="val"><input type="number" id="clean-depth" min="0" max="1000" step="0.5" value="3" /><span class="unit">mm</span></span></div>
@@ -172,81 +163,76 @@
                 <div class="row"><button type="button" id="clean-remove-picked" disabled>Remove the picked faces</button></div>
               </div>
               <div class="fold-part">
-                <h3>Repair</h3>
+                <h3>Holes, duplicates and flipped faces</h3>
                 <div class="field"><span>Holes up to</span><span class="val"><input type="number" id="clean-hole" min="0.01" max="1000" step="1" value="5" /><span class="unit">mm</span></span></div>
                 <div class="row"><button type="button" id="clean-fill">Fill small holes</button></div>
                 <div class="row"><button type="button" id="clean-dedupe">Drop duplicate faces</button><button type="button" id="clean-fix">Fix flipped faces</button></div>
                 <div class="field"><span>Vertices within</span><span class="val"><input type="number" id="clean-weld" min="0" max="100" step="0.01" value="0.01" /><span class="unit">mm</span></span></div>
                 <div class="row"><button type="button" id="clean-weld-run">Weld vertices</button></div>
               </div>
-            </details>
+            </div>
           </div>
-          <div class="step">
-            <h2><span class="n">3</span>Steps</h2>
-            <p class="small muted">Done in order on the model as imported and posed, again whenever one changes. Take one away with its ×.</p>
-            <ul id="clean-steps" class="cut-list"></ul>
-            <p id="clean-none" class="small muted">No steps yet.</p>
-          </div>
-        </section>
-
-        <!-- ============ Finish ============ -->
-        <section id="tab-finish" class="tab hidden">
-          <div class="step">
-            <h2><span class="n">1</span>Make it watertight</h2>
-            <p id="finish-check" class="small muted">Open a model first.</p>
-            <p class="small muted">Game models are made of parts pushed into each other and open sheets, which slicers print as walls inside it or not at all. This wraps it into one closed solid, keeping its surface, paint and textures as they are.</p>
-            <label class="check"><input type="checkbox" id="finish-bottoms" checked /><span>Close open bottoms<small class="block muted">Openings facing down, like the underside of a game building, capped flat along their outline, and a floor under shells that only close up together. Openings facing sideways or up stay open.</small></span></label>
-            <label class="check"><input type="checkbox" id="finish-hollows" checked /><span>Fill hollows sealed inside it<small class="block muted">Space shut inside, as between a body and a coat over it.</small></span></label>
-            <details class="more" id="finish-more">
-              <summary>More: gaps, loose bits, thickness, hollow, flat bottom</summary>
-              <label class="check"><input type="checkbox" id="finish-gaps" /><span>Close narrow gaps<small class="block muted">Slits between parts, like a sleeve and the arm in it, bridged under the surface.</small></span></label>
-              <div class="field sub" id="finish-gaps-row"><span>Gaps up to</span><span class="val"><input type="number" id="finish-gap-mm" min="0.1" max="20" step="0.25" value="1" /><span class="unit">mm</span></span></div>
-              <label class="check"><input type="checkbox" id="finish-loose" /><span>Remove loose bits<small class="block muted">Separate pieces too small to print on their own.</small></span></label>
-              <div class="field sub" id="finish-loose-row"><span>Smaller than</span><span class="val"><input type="number" id="finish-loose-pct" min="0.1" max="100" step="0.5" value="1" /><span class="unit">% of it</span></span></div>
+          <div id="tab-finish">
+            <div class="step" data-fold="repair-watertight">
+              <h2>Make watertight</h2>
+              <p id="finish-check" class="small muted">Open a model first.</p>
+              <p class="small muted">Game models are made of parts pushed into each other and open sheets, which slicers print as walls inside it or not at all. This wraps it into one closed solid, keeping its surface, paint and textures as they are: the edited model.</p>
+              <label class="check"><input type="checkbox" id="finish-bottoms" checked /><span>Close open bottoms<small class="block muted">Openings facing down, like the underside of a game building, capped flat along their outline, and a floor under shells that only close up together. Openings facing sideways or up stay open.</small></span></label>
+              <label class="check"><input type="checkbox" id="finish-hollows" checked /><span>Fill hollows sealed inside it<small class="block muted">Space shut inside, as between a body and a coat over it.</small></span></label>
               <div class="field"><span>Open surfaces made</span><span class="val"><input type="number" id="finish-sheet" min="0.2" max="20" step="0.2" value="1.2" /><span class="unit">mm thick</span></span></div>
+              <p class="small muted">What is ticked in the sections below is done too.</p>
+              <div class="actions"><button id="finish-run" class="primary" disabled>Make watertight</button></div>
+              <div id="finish-result" class="hidden">
+                <p id="finish-stale" class="small warn hidden">Made from the model as it was before: make it again to take in what changed since.</p>
+                <ul id="finish-stats" class="kv"></ul>
+                <ul id="finish-notes" class="notes info"></ul>
+                <p class="small muted">From here on you paint, stamp and save the edited model. Original under the view shows the model as opened, to compare; to pose, repair or change it, use Start from original on History.</p>
+              </div>
+            </div>
+            <div class="step" data-fold="repair-gaps">
+              <h2>Close narrow gaps</h2>
+              <label class="check"><input type="checkbox" id="finish-gaps" /><span>Close narrow gaps<small class="block muted">Slits between parts, like a sleeve and the arm in it, bridged under the surface when it is made watertight.</small></span></label>
+              <div class="field sub" id="finish-gaps-row"><span>Gaps up to</span><span class="val"><input type="number" id="finish-gap-mm" min="0.1" max="20" step="0.25" value="1" /><span class="unit">mm</span></span></div>
+            </div>
+            <div class="step" data-fold="repair-loose">
+              <h2>Remove loose bits</h2>
+              <label class="check"><input type="checkbox" id="finish-loose" /><span>Remove loose bits<small class="block muted">Separate pieces too small to print on their own, left out when it is made watertight.</small></span></label>
+              <div class="field sub" id="finish-loose-row"><span>Smaller than</span><span class="val"><input type="number" id="finish-loose-pct" min="0.1" max="100" step="0.5" value="1" /><span class="unit">% of it</span></span></div>
+            </div>
+            <div class="step" data-fold="repair-hollow">
+              <h2>Hollow it out</h2>
               <label class="check"><input type="checkbox" id="finish-hollow" /><span>Hollow it out<small class="block muted">Less filament and time for a big model: the outside and its paint stay as they are, the inside is empty.</small></span></label>
+              <div class="field sub" title="How thick the shell is left all round"><span>Walls</span><span class="val"><input type="number" id="finish-hollow-wall" min="0.4" max="20" step="0.2" value="2" /><span class="unit">mm</span></span></div>
               <div id="finish-hollow-rows" class="hidden">
-                <div class="field sub" title="How thick the shell is left all round"><span>Walls</span><span class="val"><input type="number" id="finish-hollow-wall" min="0.4" max="20" step="0.2" value="2" /><span class="unit">mm</span></span></div>
                 <div class="field sub" title="Holes up through the bottom into each hollow, to let resin or air out; 0 for none"><span>Drain holes</span><span class="val"><input type="number" id="finish-drain-holes" min="0" max="8" step="1" value="1" /><span class="unit">each</span></span></div>
                 <div class="field sub"><span>Hole diameter</span><span class="val"><input type="number" id="finish-drain-d" min="0.5" max="20" step="0.5" value="3" /><span class="unit">mm</span></span></div>
               </div>
+            </div>
+            <div class="step" data-fold="repair-flatten">
+              <h2>Cut the bottom flat</h2>
               <label class="check"><input type="checkbox" id="finish-flatten" /><span>Cut the bottom flat<small class="block muted">So uneven feet stand on a flat face.</small></span></label>
               <div class="field sub" id="finish-flatten-row"><span>Cut off</span><span class="val"><input type="number" id="finish-flatten-mm" min="0.1" max="50" step="0.1" value="0.6" /><span class="unit">mm</span></span></div>
-            </details>
-          </div>
-          <div class="step">
-            <h2><span class="n">2</span>Stand it on the plate</h2>
-            <span class="field-label">Base</span>
-            <div class="segmented" id="finish-base" role="group" aria-label="Base">
-              <button type="button" data-base="none" class="active">None</button>
-              <button type="button" data-base="round">Round</button>
-              <button type="button" data-base="square">Square</button>
             </div>
-            <div id="finish-base-rows">
-              <div class="field"><span>Thickness</span><span class="val"><input type="number" id="finish-base-height" min="0.4" max="30" step="0.5" value="3" /><span class="unit">mm</span></span></div>
-              <div class="field"><span>Past the feet</span><span class="val"><input type="number" id="finish-base-margin" min="0" max="50" step="0.5" value="3" /><span class="unit">mm</span></span></div>
-              <p class="small muted">It is painted colour 1; paint it like the rest of the model.</p>
-            </div>
-          </div>
-          <div class="step">
-            <div class="actions"><button id="finish-run" class="primary" disabled>Make watertight</button></div>
-            <div id="finish-result" class="hidden">
-              <div class="actions">
-                <button type="button" id="finish-compare" title="Shows the model as opened while you hold it down">Hold to compare with the original</button>
-                <button type="button" id="finish-back" title="Puts the watertight model away, to pose, clean or change the original; Make watertight makes it again">Work from the original</button>
+            <div class="step" data-fold="repair-base">
+              <h2>Add a base</h2>
+              <div class="segmented" id="finish-base" role="group" aria-label="Base">
+                <button type="button" data-base="none" class="active">None</button>
+                <button type="button" data-base="round">Round</button>
+                <button type="button" data-base="square">Square</button>
               </div>
-              <p id="finish-stale" class="small warn hidden">Made from the model as it was before: make it again to take in what changed since.</p>
-              <ul id="finish-stats" class="kv"></ul>
-              <ul id="finish-notes" class="notes info"></ul>
-              <p class="small muted">From here on you paint, stamp and save the watertight model. The original is kept to compare with; to pose, clean or change it, use Work from the original.</p>
+              <div id="finish-base-rows">
+                <div class="field"><span>Thickness</span><span class="val"><input type="number" id="finish-base-height" min="0.4" max="30" step="0.5" value="3" /><span class="unit">mm</span></span></div>
+                <div class="field"><span>Past the feet</span><span class="val"><input type="number" id="finish-base-margin" min="0" max="50" step="0.5" value="3" /><span class="unit">mm</span></span></div>
+                <p class="small muted">It is painted colour 1; paint it like the rest of the model.</p>
+              </div>
             </div>
           </div>
         </section>
 
         <!-- ============ Cut ============ -->
-        <section id="tab-cut" class="tab hidden">
-          <div class="step">
-            <h2><span class="n">1</span>Place the cuts</h2>
+        <section id="tab-cut" class="tab hidden" role="tabpanel" aria-labelledby="cut-tab-button">
+          <div class="step" data-fold="cut-place">
+            <h2>Place the cuts</h2>
             <p class="small muted">Split the model with planes so it prints in pieces that fit your printer, joined by pegs, dowels, magnets or a key. Drag a plane in the view to slide it, drag its round handle to tilt it, or pick a point on the model to put it there. Each piece comes out watertight, with its paint.</p>
             <p id="cut-what" class="small muted">Open a model first.</p>
             <span class="field-label">Add a cut</span>
@@ -303,8 +289,8 @@
             <label class="check" id="cut-print-dowels-row"><input type="checkbox" id="cut-print-dowels" checked /><span>Make the dowels as pieces too<small class="block muted">Off: holes only, for bought pins or filament of that diameter.</small></span></label>
             <div class="row hidden" id="cut-joint-all-row"><button type="button" id="cut-joint-all" title="Every cut gets this joint and its sizes">Use this joint for every cut</button></div>
           </div>
-          <div class="step">
-            <h2><span class="n">2</span>Cut it</h2>
+          <div class="step" data-fold="cut-run">
+            <h2>Cut it</h2>
             <details>
               <summary>More settings</summary>
               <div class="field" title="The least material kept between a peg, hole, pocket or key and the outside. Where there is no room for it, the cut is left flat there."><span>Wall around joints</span><span class="val"><input type="number" id="cut-wall" min="0.4" max="20" step="0.2" value="1.6" /><span class="unit">mm</span></span></div>
@@ -324,47 +310,66 @@
               </div>
               <ul id="piece-list" class="piece-list"></ul>
               <ul id="cut-notes" class="notes info"></ul>
-              <p class="small muted">To save the pieces, choose Each piece under Save: every piece goes in its own file, laid on a cut face to print.</p>
+              <p class="small muted">To save the pieces, choose Each piece under Export: every piece goes in its own file, laid on a cut face to print.</p>
             </div>
           </div>
         </section>
 
-        <!-- ============ Textures ============ -->
-        <section id="tab-textures" class="tab hidden">
-          <div class="step">
-            <h2><span class="n">1</span>Materials</h2>
-            <div id="materials" class="materials"><p class="small muted">Open a model first.</p></div>
-          </div>
-          <div class="step">
-            <h2><span class="n">2</span>Colours</h2>
-            <div class="slider">
-              <div class="slider-head"><span>Colours</span><span class="val"><input type="number" id="tex-count-num" step="1" min="1" max="16" /></span></div>
-              <input type="range" id="tex-count" min="1" max="16" step="1" value="4" />
+        <!-- ============ Texture ============ -->
+        <section id="tab-textures" class="tab hidden" role="tabpanel" aria-labelledby="textures-tab-button">
+          <div class="sub-strip">
+            <div class="segmented" id="tex-subtabs" role="tablist" aria-label="Texture">
+              <button type="button" role="tab" data-sub="basic" id="tex-sub-basic" aria-controls="tex-basic" aria-selected="true" class="active">Basic</button>
+              <button type="button" role="tab" data-sub="advanced" id="tex-sub-advanced" aria-controls="tex-advanced" aria-selected="false">Advanced</button>
             </div>
-            <div id="plan-colours" class="plan-colours"></div>
-            <p id="plan-info" class="small muted">The colours are chosen from the textures, by how much of the model each covers.</p>
-            <div class="row"><button id="prepare-texture" disabled title="Colours, cleanup and detail, with the texture and the result side by side">Prepare texture…</button></div>
           </div>
-          <div class="step">
-            <h2><span class="n">3</span>Paint the model</h2>
-            <div class="actions">
-              <button id="paint-textures" class="primary" disabled>Paint from textures</button>
+          <div id="tex-basic" role="tabpanel" aria-labelledby="tex-sub-basic">
+            <div class="step" data-fold="tex-materials">
+              <h2>Materials</h2>
+              <div id="materials" class="materials"><p class="small muted">Open a model first.</p></div>
             </div>
-            <p id="paint-result" class="small muted">Each triangle is split where the texture's colours change across it, as the slicers paint, so the model needs no more triangles.</p>
+            <div class="step" data-fold="tex-colours">
+              <h2>Colours</h2>
+              <div class="slider">
+                <div class="slider-head"><span>Colours</span><span class="val"><input type="number" id="tex-count-num" step="1" min="1" max="16" /></span></div>
+                <input type="range" id="tex-count" min="1" max="16" step="1" value="4" />
+              </div>
+              <div id="plan-colours" class="plan-colours"></div>
+              <p id="plan-info" class="small muted">The colours are chosen from the textures, by how much of the model each covers.</p>
+            </div>
+            <div class="step" data-fold="tex-paint">
+              <h2>Paint the model</h2>
+              <div class="actions">
+                <button id="paint-textures" class="primary" disabled>Paint from textures</button>
+              </div>
+              <p id="paint-result" class="small muted">Each triangle is split where the texture's colours change across it, as the slicers paint, so the model needs no more triangles.</p>
+            </div>
           </div>
-          <div class="step">
-            <h2><span class="n">4</span>From a photo or a generated picture</h2>
-            <div class="row">
-              <button id="photo-paint" disabled title="Line photos of the model up with it, then paint what each sees">Paint from a photo…</button>
-              <button id="ai-generate" title="A texture, or a front or side view to project, made from words by a generator you set up">Generate a texture…</button>
+          <div id="tex-advanced" role="tabpanel" aria-labelledby="tex-sub-advanced" class="hidden">
+            <div class="step" data-fold="tex-pick">
+              <h2>Materials</h2>
+              <ul id="tex-pick" class="pick-list" role="listbox" aria-label="Materials"><li class="small muted">Open a model first.</li></ul>
+              <div class="row"><button type="button" id="tex-pick-choose" disabled title="Pick the picture the material chosen above is coloured with">Choose its texture…</button></div>
             </div>
-            <p class="small muted">Photos of the real thing (or concept art) from any side, lined up with the model, paint every part they see; a generated picture can be a texture or a view to project.</p>
+            <div class="step" data-fold="tex-custom">
+              <h2>Paint custom texture</h2>
+              <p class="small muted">Choose the colours, clean-up and detail yourself, with the texture and the result side by side, then paint.</p>
+              <div class="row"><button id="prepare-texture" disabled title="Colours, cleanup and detail, with the texture and the result side by side">Paint custom texture…</button></div>
+            </div>
+            <div class="step" data-fold="tex-photo">
+              <h2>From a photo or a generated picture</h2>
+              <div class="row">
+                <button id="photo-paint" disabled title="Line photos of the model up with it, then paint what each sees">Paint from a photo…</button>
+                <button id="ai-generate" title="A texture, or a front or side view to project, made from words by a generator you set up">Generate a texture…</button>
+              </div>
+              <p class="small muted">Photos of the real thing (or concept art) from any side, lined up with the model, paint every part they see; a generated picture can be a texture or a view to project.</p>
+            </div>
           </div>
         </section>
 
         <!-- ============ Paint ============ -->
-        <section id="tab-paint" class="tab hidden">
-          <div class="step">
+        <section id="tab-paint" class="tab hidden" role="tabpanel" aria-labelledby="paint-tab-button">
+          <div class="step" data-fold="paint-colours">
             <h2>Colours</h2>
             <div id="palette" class="palette"></div>
             <div class="row">
@@ -373,7 +378,7 @@
             </div>
             <p class="small muted">Click a colour to paint with it, or its arrow to change it. Colour 1 is the object's own filament; colour n prints with filament n.</p>
           </div>
-          <div class="step">
+          <div class="step" data-fold="paint-tool">
             <h2>Tool</h2>
             <div class="toolbar" id="paint-tools">
               <button data-tool="brush" class="active" title="Drag to paint (B)">Brush</button>
@@ -519,35 +524,54 @@
               <button id="fill-all" title="Every triangle in the highlighted colour">Fill all</button>
             </div>
           </div>
-          <div class="step" id="stamps-step">
+          <div class="step" id="stamps-step" data-fold="paint-stamps">
             <h2>Stamps</h2>
             <div id="stamps-panel"></div>
           </div>
-          <div class="step">
+          <div class="step" data-fold="paint-paint">
             <h2>Paint</h2>
             <p id="paint-info" class="small muted"></p>
           </div>
-          <div class="step" id="history-step">
-            <h2>History</h2>
-            <p class="small muted">Click a step to go back to it. Painting after going back keeps the steps you left as a branch below, so you can still go to them.</p>
-            <ol id="history" class="history"><li class="muted small">Paint something and each step shows here.</li></ol>
-            <p id="history-info" class="small muted"></p>
-          </div>
         </section>
 
-        <!-- ============ Print (print-tab.ts) ============ -->
-        <section id="tab-relief" class="tab hidden">
+        <!-- ============ Remesh (relief-tab.ts) ============ -->
+        <section id="tab-relief" class="tab hidden" role="tabpanel" aria-labelledby="relief-tab-button">
           <div id="relief-preview" class="step hidden">
             <h2>Preview</h2>
             <p id="relief-preview-text" class="small"></p>
             <div class="actions"><button type="button" id="relief-apply" class="primary">Apply</button><button type="button" id="relief-discard">Discard</button></div>
           </div>
-          <div class="step">
-            <h2><span class="n">1</span>Raise and sink colours</h2>
+          <div class="step" data-fold="remesh-displace">
+            <h2>Refine mesh and Displace</h2>
+            <p class="small muted">The surface evened out (Refine mesh) and moved by the model's own height and normal maps (Displace), as Dark STL does. It works on the model shown: the model as opened, or the edited model once it is made.</p>
+            <label class="check"><input type="checkbox" id="relief-d-mesh-only" /><span>Refine mesh only<small class="block muted">Even out the spacing of its vertices, without moving the surface: no maps needed.</small></span></label>
+            <p id="relief-maps" class="small"></p>
+            <div class="field"><span>Vertices</span><span class="val"><input type="number" id="relief-d-vertices" min="10" max="3000" step="50" value="300" /><span class="unit">thousand</span></span></div>
+            <div class="field"><span>Heights from</span><select id="relief-d-source" aria-label="Heights from"><option value="auto">Height map, else normal map</option><option value="normal">Normal maps</option><option value="height">Height maps</option></select></div>
+            <div class="field"><span>Strength</span><span class="val"><input type="number" id="relief-d-strength" min="0" max="10" step="0.1" value="1" /><span class="unit">×</span></span></div>
+            <details class="more" id="relief-displace-more">
+              <summary>More: smoothing, map depth, detail, simplify</summary>
+              <div class="field" title="How far new vertices bend onto the curved surface the shading describes"><span>Smooth</span><span class="val"><input type="number" id="relief-d-smooth" min="0" max="1" step="0.1" value="0.5" /></span></div>
+              <div class="field" title="For a height map that doesn't say: mid grey to white"><span>Height map depth</span><span class="val"><input type="number" id="relief-d-depth" min="0.01" max="20" step="0.1" value="0.5" /><span class="unit">mm</span></span></div>
+              <label class="check"><input type="checkbox" id="relief-d-detail" checked /><span>Add detail normal maps</span></label>
+              <label class="check"><input type="checkbox" id="relief-d-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
+              <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-d-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
+            </details>
+            <div class="actions"><button type="button" id="relief-displace-run" class="primary" disabled>Preview displace</button></div>
+            <p id="relief-displace-why" class="small"></p>
+          </div>
+          <div class="step" data-fold="remesh-simplify">
+            <h2>Simplify</h2>
+            <p class="small muted">Fewer triangles, keeping paint borders, UV seams and sharp edges.</p>
+            <div class="field"><span>Triangles</span><span class="val"><input type="number" id="relief-simplify-to" min="1" max="5000" step="10" value="100" /><span class="unit">thousand</span></span></div>
+            <div class="actions"><button type="button" id="relief-simplify-run" disabled>Preview simplified</button></div>
+          </div>
+          <div class="step" data-fold="remesh-colours">
+            <h2>Colour-based texture</h2>
             <p class="small muted">Each colour raised (+) or sunk (−) by its height in mm, its walls standing square to the surface in its own colour.</p>
             <div id="relief-need" class="hidden">
-              <p id="relief-need-text" class="small warn">Raised colours and texture relief are made on the watertight model.</p>
-              <div class="actions"><button type="button" id="relief-go-finish">To Shape → Watertight</button></div>
+              <p id="relief-need-text" class="small warn">Colour-based texture and Bump mesh are made on the edited model.</p>
+              <div class="actions"><button type="button" id="relief-go-finish">To Repair</button></div>
             </div>
             <div id="relief-colours"></div>
             <p id="relief-stamps-note" class="small muted"></p>
@@ -559,8 +583,8 @@
             </details>
             <div class="actions"><button type="button" id="relief-colours-run" class="primary" disabled>Make relief</button></div>
           </div>
-          <div class="step">
-            <h2><span class="n">2</span>Texture</h2>
+          <div class="step" data-fold="remesh-bump">
+            <h2>Bump mesh</h2>
             <p class="small muted">A pattern laid over the surface and made real: knurling for grip, stone, wood, leather…</p>
             <div class="field"><span>Pattern</span><select id="relief-pattern" aria-label="Pattern"></select></div>
             <div class="field hidden" id="relief-pattern-file-row"><span>Picture</span><input type="file" id="relief-pattern-file" accept="image/*,.dds,.tga" /></div>
@@ -579,71 +603,91 @@
               <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-texture-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
               <label class="check"><input type="checkbox" id="relief-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
             </details>
-            <p id="relief-texture-need" class="small warn hidden">Made on the watertight model too (see step 1).</p>
-            <div class="actions"><button type="button" id="relief-texture-run" class="primary" disabled>Preview texture</button></div>
+            <p id="relief-texture-need" class="small warn hidden">Made on the edited model too (see Colour-based texture).</p>
+            <div class="actions"><button type="button" id="relief-texture-run" class="primary" disabled>Preview bump mesh</button></div>
           </div>
-          <div class="step">
-            <h2><span class="n">3</span>Mesh and Displace</h2>
-            <p class="small muted">The surface evened out (Mesh) and moved by the model's own height and normal maps (Displace), as Dark STL does. It works on the model as opened, or on the watertight model when that is shown.</p>
-            <label class="check"><input type="checkbox" id="relief-d-mesh-only" /><span>Mesh only<small class="block muted">Even out the spacing of its vertices, without moving the surface: no maps needed.</small></span></label>
-            <p id="relief-maps" class="small"></p>
-            <div class="field"><span>Vertices</span><span class="val"><input type="number" id="relief-d-vertices" min="10" max="3000" step="50" value="300" /><span class="unit">thousand</span></span></div>
-            <div class="field"><span>Heights from</span><select id="relief-d-source" aria-label="Heights from"><option value="auto">Height map, else normal map</option><option value="normal">Normal maps</option><option value="height">Height maps</option></select></div>
-            <div class="field"><span>Strength</span><span class="val"><input type="number" id="relief-d-strength" min="0" max="10" step="0.1" value="1" /><span class="unit">×</span></span></div>
-            <details class="more" id="relief-displace-more">
-              <summary>More: smoothing, map depth, detail, simplify</summary>
-              <div class="field" title="How far new vertices bend onto the curved surface the shading describes"><span>Smooth</span><span class="val"><input type="number" id="relief-d-smooth" min="0" max="1" step="0.1" value="0.5" /></span></div>
-              <div class="field" title="For a height map that doesn't say: mid grey to white"><span>Height map depth</span><span class="val"><input type="number" id="relief-d-depth" min="0.01" max="20" step="0.1" value="0.5" /><span class="unit">mm</span></span></div>
-              <label class="check"><input type="checkbox" id="relief-d-detail" checked /><span>Add detail normal maps</span></label>
-              <label class="check"><input type="checkbox" id="relief-d-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
-              <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-d-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
-            </details>
-            <div class="actions"><button type="button" id="relief-displace-run" class="primary" disabled>Preview displace</button></div>
-            <p id="relief-displace-why" class="small"></p>
-          </div>
-          <div class="step">
-            <h2><span class="n">4</span>Simplify and check</h2>
-            <div class="field"><span>Triangles</span><span class="val"><input type="number" id="relief-simplify-to" min="1" max="5000" step="10" value="100" /><span class="unit">thousand</span></span></div>
-            <div class="actions"><button type="button" id="relief-simplify-run" disabled>Preview simplified</button></div>
+          <p class="small muted tab-note">What was applied is listed under Model steps on History, with Undo last.</p>
+        </section>
+
+        <!-- ============ Print Review (print-tab.ts puts the printer, colour changes, checks and plate first) ============ -->
+        <section id="tab-print" class="tab hidden" role="tabpanel" aria-labelledby="print-tab-button">
+          <div class="step" id="thickness-step" data-fold="print-thickness">
+            <h2>Wall thickness</h2>
+            <p class="small muted">The model's walls coloured by how thick they are: red under the thinnest wall set, amber up to twice it.</p>
             <div class="field"><span>Thinnest wall</span><span class="val"><input type="number" id="relief-min-wall" min="0.1" max="20" step="0.1" value="1.2" /><span class="unit">mm</span></span></div>
             <div class="actions"><button type="button" id="relief-thickness-run" disabled>Show thickness</button></div>
             <p id="relief-thickness-info" class="small"></p>
           </div>
-          <div class="step">
-            <h2>Applied</h2>
-            <ol id="relief-history" class="small"></ol>
-            <div class="actions"><button type="button" id="relief-undo" disabled>Undo last</button><button type="button" id="relief-restart" disabled>Back to the watertight model</button></div>
+          <div class="step" id="look-step" data-fold="print-look">
+            <h2>How it will look</h2>
+            <p class="small muted">Smooth shading, each filament's finish, layer lines, and what is too thin to print, shown in the view.</p>
+            <div class="row"><button type="button" id="view-look" aria-pressed="false" title="How the print will look: smooth shading, each filament's look, layer lines, and what is too thin to print">How the print will look…</button></div>
           </div>
         </section>
-        <section id="tab-print" class="tab hidden"></section>
+        </div>
       </aside>
 
       <div id="stage" class="stage">
         <canvas id="overlay"></canvas>
         <div id="look-panel" class="look-panel hidden" role="dialog" aria-label="How it will look"></div>
         <div class="stage-tools">
-          <div class="tool-group">
+          <div class="tool-group model-tools" id="view-tools" role="toolbar" aria-label="Model tools">
+            <div class="pop-wrap">
+              <button type="button" id="tool-resize" class="tool-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-resize" title="Resize the model" disabled>Resize</button>
+              <div class="popover hidden" id="pop-resize" role="dialog" aria-label="Resize">
+                <div class="field"><span>Height</span><span class="val"><input type="number" id="pop-size-height" min="1" max="2000" step="1" value="100" aria-label="Height" /><span class="unit">mm</span></span></div>
+                <div class="field"><span>Width</span><span class="val"><input type="number" id="pop-size-width" min="1" max="2000" step="1" value="100" aria-label="Width" /><span class="unit">mm</span></span></div>
+                <p class="small muted" id="pop-size-info"></p>
+              </div>
+            </div>
+            <div class="pop-wrap">
+              <button type="button" id="tool-rotate" class="tool-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-rotate" title="Rotate the model by any angle" disabled>Rotate</button>
+              <div class="popover hidden" id="pop-rotate" role="dialog" aria-label="Rotate">
+                <div class="row turn-any">
+                  <span class="val"><input type="number" id="pop-turn-angle" min="-360" max="360" step="1" value="15" aria-label="Angle" /><span class="unit">°</span></span>
+                  <button type="button" id="pop-turn-x" title="Rotate round X by the angle">X</button>
+                  <button type="button" id="pop-turn-y" title="Rotate round Y by the angle">Y</button>
+                  <button type="button" id="pop-turn-z" title="Rotate round Z (up) by the angle">Z</button>
+                </div>
+                <div class="row"><button type="button" id="pop-turn-free" aria-pressed="false" title="Rings in the view: drag one to rotate the model round that axis (5° steps)">Rotate in the view</button></div>
+              </div>
+            </div>
+            <div class="pop-wrap">
+              <button type="button" id="tool-flip" class="tool-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-flip" title="A quarter turn round X, Y or Z" disabled>Flip</button>
+              <div class="popover hidden" id="pop-flip" role="dialog" aria-label="Flip">
+                <div class="row">
+                  <button type="button" id="pop-flip-x" title="A quarter turn round the X axis">Flip X</button>
+                  <button type="button" id="pop-flip-y" title="A quarter turn round the Y axis">Flip Y</button>
+                  <button type="button" id="pop-flip-z" title="A quarter turn round the Z axis (up)">Flip Z</button>
+                </div>
+              </div>
+            </div>
+            <div class="pop-wrap">
+              <button type="button" id="tool-mirror" class="tool-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-mirror" title="Mirror the model, its paint with it" disabled>Mirror</button>
+              <div class="popover hidden" id="pop-mirror" role="dialog" aria-label="Mirror">
+                <div class="row">
+                  <button type="button" id="pop-mirror-x" title="Mirror across X: left becomes right">Left–right</button>
+                  <button type="button" id="pop-mirror-y" title="Mirror across Y: front becomes back">Front–back</button>
+                  <button type="button" id="pop-mirror-z" title="Mirror across Z: the top becomes the bottom">Up–down</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="tool-group view-nav">
             <button id="view-move" class="icon" aria-pressed="false" title="Move the view: drag to slide it across (H). You can also hold Space and drag, or drag with the middle mouse button." aria-label="Move the view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 1.5v13M1.5 8h13M8 1.5 6 3.5M8 1.5l2 2M8 14.5l-2-2M8 14.5l2-2M1.5 8l2-2M1.5 8l2 2M14.5 8l-2-2M14.5 8l-2 2"/></svg></button>
-            <button id="view-look" aria-pressed="false" title="How the print will look: smooth shading, each filament's look, layer lines, and what is too thin to print">Look</button>
             <button id="view-fit" class="icon" title="Fit the model in view (F)" aria-label="Fit in view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/></svg></button>
-          </div>
-          <div class="tool-group views" id="views" role="group" aria-label="Look from">
-            <button data-view="iso" title="From the front right, above (numpad 0)">Iso</button>
-            <button data-view="front" title="From the front (numpad 1)">Front</button>
-            <button data-view="back" title="From the back (Ctrl + numpad 1)">Back</button>
-            <button data-view="left" title="From the left (Ctrl + numpad 3)">Left</button>
-            <button data-view="right" title="From the right (numpad 3)">Right</button>
-            <button data-view="top" title="From above (numpad 7)">Top</button>
+            <span class="sep" aria-hidden="true"></span>
+            <div class="views" id="views" role="group" aria-label="Look from">
+              <button data-view="iso" title="From the front right, above (numpad 0)">Iso</button>
+              <button data-view="front" title="From the front (numpad 1)">Front</button>
+              <button data-view="back" title="From the back (Ctrl + numpad 1)">Back</button>
+              <button data-view="left" title="From the left (Ctrl + numpad 3)">Left</button>
+              <button data-view="right" title="From the right (numpad 3)">Right</button>
+              <button data-view="top" title="From above (numpad 7)">Top</button>
+            </div>
           </div>
         </div>
-        <nav class="chain hidden" id="chain" aria-label="What was done to the model, in order"></nav>
-        <p class="compare-note hidden" id="compare-note">The original, as opened. Let go to see the watertight model again.</p>
-        <div class="view-bar tool-group segmented look hidden" id="look" role="group" aria-label="Show the model">
-          <button data-look="original" class="active" title="The model in its own textures and colours (as each material is set on Colour → From textures)">Textured</button>
-          <button data-look="untextured" title="The bare shape, in plain grey: to see its form without the textures">Untextured</button>
-          <button data-look="vertex" title="The colours stored on the model's vertices">Vertex colours</button>
-          <button data-look="painted" title="The paint, as the slicer will print it">Painted</button>
-        </div>
+        <p class="compare-note hidden" id="compare-note">The original, as opened. Let go to see the edited model again.</p>
         <div id="empty" class="empty">
           <div>
             <h2>Drop a model here</h2>
@@ -655,14 +699,77 @@
           <div class="progress-text"><span id="progress-text">Working…</span><button id="progress-stop" class="icon">Stop</button></div>
           <div class="progress-bar"><div id="progress-bar"></div></div>
         </div>
-        <p id="status" class="status">Open a model to start.</p>
+        <svg id="axes" class="axes" viewBox="-44 -44 88 88" width="88" height="88" role="img" aria-label="Axes: X red, Y green, Z blue (up)">
+          <g data-axis="x" class="axis axis-x"><line x1="0" y1="0" x2="30" y2="0" /><circle cx="30" cy="0" r="8" /><text x="30" y="0">X</text></g>
+          <g data-axis="y" class="axis axis-y"><line x1="0" y1="0" x2="0" y2="0" /><circle cx="0" cy="0" r="8" /><text x="0" y="0">Y</text></g>
+          <g data-axis="z" class="axis axis-z"><line x1="0" y1="0" x2="0" y2="-30" /><circle cx="0" cy="-30" r="8" /><text x="0" y="-30">Z</text></g>
+        </svg>
+        <div class="stage-bottom">
+          <p id="status" class="status">Open a model to start.</p>
+          <div class="view-bars">
+            <div class="tool-group segmented show-which hidden" id="show-which" role="group" aria-label="Show">
+              <span class="bar-label" aria-hidden="true">Show</span>
+              <button type="button" id="show-original" aria-pressed="true" class="active" title="The model as opened. Once there is an edited model, this shows the original to compare, and nothing can be changed on it">Original</button>
+              <button type="button" id="show-edited" aria-pressed="false" disabled title="The edited model (made by Make watertight on Repair): the one you paint and save">Edited</button>
+            </div>
+            <div class="view-bar tool-group segmented look hidden" id="look" role="group" aria-label="Show the model">
+              <button data-look="original" class="active" title="The model in its own textures and colours (as each material is set on Texture)">Textured</button>
+              <button data-look="untextured" title="The bare shape, in plain grey: to see its form without the textures">Untextured</button>
+              <button data-look="vertex" title="The colours stored on the model's vertices">Vertex colours</button>
+              <button data-look="painted" title="The paint, as the slicer will print it">Painted</button>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <aside class="side right" aria-label="Export">
+      <aside class="side right" id="right" aria-label="History and export">
+        <div class="panel-head">
+          <button type="button" class="icon collapse" id="right-collapse" aria-controls="right-body" aria-expanded="true" aria-label="Hide the history and export panel" title="Hide the history and export panel"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+          <nav class="segmented right-tabs" id="right-tabs" role="tablist" aria-label="History and export">
+            <button type="button" role="tab" data-rtab="history" id="history-tab-button" aria-controls="rtab-history" aria-selected="false">History</button>
+            <button type="button" role="tab" data-rtab="export" id="export-tab-button" aria-controls="rtab-export" aria-selected="true" class="active">Export</button>
+          </nav>
+          <span class="rail-label" aria-hidden="true">History · Export</span>
+        </div>
+        <div class="panel-body" id="right-body">
+        <section id="rtab-history" class="rtab hidden" role="tabpanel" aria-labelledby="history-tab-button">
+          <div class="group-static" id="compare-group">
+            <div class="actions compare-actions">
+              <button type="button" id="finish-compare" disabled title="Shows the model as opened while you hold it down">Hold to compare with the original</button>
+              <button type="button" id="finish-back" disabled title="Puts the edited model away, to pose, repair or change the original; Make watertight makes it again">Start from original</button>
+            </div>
+            <p id="compare-info" class="small muted">Make watertight on Repair makes the edited model; the original is kept to compare with.</p>
+          </div>
+          <div class="group-static" id="model-steps-group">
+            <h3 class="panel-title">Model steps</h3>
+            <ol id="model-steps" class="model-steps">
+              <li id="ms-opened"><span class="ms-head"><b>Opened</b><small id="ms-opened-info" class="muted"></small></span></li>
+              <li id="ms-posed" class="hidden"><span class="ms-head"><b>Posed</b><small class="muted">on Pose</small></span></li>
+              <li id="ms-clean"><span class="ms-head"><b>Repairs</b><small id="ms-clean-info" class="muted"></small></span>
+                <ul id="clean-steps" class="cut-list"></ul>
+                <p id="clean-none" class="small muted">None yet: Quick repair and the other surface repairs on Repair add them here.</p>
+              </li>
+              <li id="ms-relief-original" class="hidden"><span class="ms-head"><b>Remesh</b><small id="ms-relief-original-info" class="muted"></small></span></li>
+              <li id="ms-watertight" class="hidden"><span class="ms-head"><b>Made watertight</b><small id="ms-watertight-info" class="muted"></small></span></li>
+              <li id="ms-relief-finished" class="hidden"><span class="ms-head"><b>Remesh</b><small id="ms-relief-finished-info" class="muted"></small></span></li>
+            </ol>
+            <div id="relief-applied" class="relief-applied hidden">
+              <ol id="relief-history" class="small"></ol>
+              <div class="actions"><button type="button" id="relief-undo" disabled>Undo last</button><button type="button" id="relief-restart" disabled>Back to the edited model</button></div>
+            </div>
+          </div>
+          <div class="group-static" id="history-step">
+            <h3 class="panel-title">Paint history</h3>
+            <p class="small muted">Click a step to go back to it. Painting after going back keeps the steps you left as a branch below, so you can still go to them.</p>
+            <ol id="history" class="history"><li class="muted small">Paint something and each step shows here.</li></ol>
+            <p id="history-info" class="small muted"></p>
+          </div>
+        </section>
+        <section id="rtab-export" class="rtab" role="tabpanel" aria-labelledby="export-tab-button">
         <div class="group-static" id="project-panel">
           <h3 class="panel-title">Project</h3>
           <div class="export">
-            <button class="export-btn" id="project-save" disabled title="Ctrl+S">Save to library<small>Everything as it is, to open again: the model and its textures, the watertight model, the cuts, the paint and the settings (Ctrl+S)</small></button>
+            <button class="export-btn" id="project-save" disabled title="Ctrl+S">Save to library<small>Everything as it is, to open again: the model and its textures, the edited model, the cuts, the paint and the settings (Ctrl+S)</small></button>
           </div>
           <div class="row project-row">
             <button id="project-save-as" disabled title="Save to the library as a new project (Ctrl+Shift+S)">Save as…</button>
@@ -682,7 +789,7 @@
           <div class="field stack"><span>Name</span><input type="text" id="export-name" value="model" /></div>
           <div class="segmented export-what" id="export-what" role="group" aria-label="What to save">
             <button type="button" data-what="model" class="active" title="The model shown, in one file">Whole model</button>
-            <button type="button" data-what="pieces" id="export-what-pieces" disabled title="Cut it first (Print → Cut)">Each piece</button>
+            <button type="button" data-what="pieces" id="export-what-pieces" disabled title="Cut it first (on Cut)">Each piece</button>
           </div>
           <label class="check hidden" id="export-flat-row" title="Each piece turned so its biggest flat cut face (without pegs or a tongue on it) lies on the plate, centred; dowels stand on end"><input type="checkbox" id="export-flat" checked /><span>Lay the pieces flat to print<small class="block muted">Off: they keep their place in the model.</small></span></label>
           <label class="check hidden" id="export-one-row" title="One file with every piece as an object of its own, set side by side on the plate 5 mm apart"><input type="checkbox" id="export-one" /><span>All in one file<small class="block muted">Each piece its own object, side by side on the plate. Off: a file per piece in a new folder.</small></span></label>
@@ -708,6 +815,8 @@
         <div class="group-static">
           <h3 class="panel-title">Filaments</h3>
           <ol id="filaments" class="filaments"><li class="muted small">Nothing painted yet.</li></ol>
+        </div>
+        </section>
         </div>
       </aside>
     </main>

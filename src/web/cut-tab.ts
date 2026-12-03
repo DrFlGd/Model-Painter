@@ -360,8 +360,8 @@ export class CutTab {
     this.planes.set(this.cuts, this.selected, b?.size ?? 100);
     this.applyShow();
     $('cut-what').textContent = !s ? 'Open a model first.'
-      : s.watertight ? 'It cuts the watertight model (Shape → Watertight), keeping its paint.'
-      : 'It cuts the original, made solid first as Make watertight does (open surfaces made as thick as set on Shape → Watertight). Make it watertight there first to fill hollows or add a base.';
+      : s.watertight ? 'It cuts the edited model (made watertight on Repair), keeping its paint.'
+      : 'It cuts the original, made solid first as Make watertight does (open surfaces made as thick as set on Repair). Make it watertight there first to fill hollows or add a base.';
     for (const btn of $('cut-add').querySelectorAll<HTMLButtonElement>('button')) btn.disabled = !s;
     this.renderEditor();
     this.renderList();
@@ -468,7 +468,7 @@ export class CutTab {
     const r = this.result, s = this.host.source();
     if (!r || !s) return null;
     if (r.key !== s.key) return r.watertight !== s.watertight
-      ? `Cut from the ${r.watertight ? 'watertight model' : 'original'}, not the one shown: cut again to cut this one.`
+      ? `Cut from the ${r.watertight ? 'edited model' : 'original'}, not the one shown: cut again to cut this one.`
       : 'The model changed since it was cut (its size or turn): cut again to take that in.';
     if (r.edits !== s.edits) return 'The paint changed since it was cut: cut again to carry it onto the pieces.';
     if (r.request !== JSON.stringify(this.request())) return 'Cut with other planes or joints than these: cut again to see the change.';
@@ -538,7 +538,7 @@ export class CutTab {
       const secs = (performance.now() - t0) / 1000;
       const pieces = out.pieces.filter((p) => p.kind === 'piece').length, dowels = out.pieces.length - pieces;
       const skipped = out.joints.reduce((a, j) => a + j.skipped, 0);
-      this.host.status(`Cut into ${plural(pieces, 'piece')}${dowels ? ` and ${plural(dowels, 'dowel')}` : ''} in ${secs.toFixed(1)} s${skipped ? `; ${plural(skipped, 'place')} left flat (see Print → Cut)` : ''}. Save › Each piece writes them out.`);
+      this.host.status(`Cut into ${plural(pieces, 'piece')}${dowels ? ` and ${plural(dowels, 'dowel')}` : ''} in ${secs.toFixed(1)} s${skipped ? `; ${plural(skipped, 'place')} left flat (see Cut)` : ''}. Each piece under Export writes them out.`);
       return true;
     } catch (e) {
       this.host.status(e instanceof Cancelled ? 'Cutting stopped.' : `It couldn't be cut: ${errorText(e)}`);
