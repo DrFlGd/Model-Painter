@@ -206,11 +206,25 @@ below in their old order.
    speckled dab). **Eraser** (E) paints colour 1, the object's own filament.
    With a pen, pressing harder paints bigger, up to the radius.
 
-   **Symmetry** paints every copy at once: mirrored across X, Y or Z (any of
-   them together), and turned round an axis in 2 to 24 copies, through the
-   middle of the model or a point you pick. It works for the brush, Fill,
-   Corners, Line, Shape, Band and Pattern. Stamps (text, pictures, icons and
-   emoji, which stay movable until you bake them) are not mirrored yet.
+   **Symmetry** (with the tool's settings) paints both sides at once: Off, or
+   mirrored across X (left and right), Y (front and back) or Z, about the
+   model's middle, with a box to move the plane in mm; the plane shows in the
+   view and the status bar says "Symmetry: X". What the brush paints at a
+   point is painted where the mirror image of that point meets the surface
+   (the nearest surface facing the mirrored way); where the model has no
+   surface there, nothing is painted on that side. Shift+click adds a mirror
+   to the others; More symmetry turns copies round an axis (2 to 24) through
+   the middle or a point you pick. It works for the brush, Fill (each way it
+   spreads), Corners, Line, Shape and Band, each stroke or click one undo
+   step. Text and pictures are not mirrored (mirrored text reads backwards).
+
+   **Side by side** (under the view, beside Wireframe and Overhangs) splits
+   the view with a divider: the model in its own textures on the left, its
+   paint on the right, from the same camera, to see how the paint matches the
+   game texture. Drag the divider to wipe between them, double-click it for
+   the middle, or move it with the arrow keys on its handle. You can paint on
+   either side. It is there for a model with textures once something is
+   painted.
 
    **Protect** a colour (the chips under the palette) and no tool paints over
    it (stamps are the exception for now: they sit on top until baked); **Paint only on** a colour and the tools change that colour and

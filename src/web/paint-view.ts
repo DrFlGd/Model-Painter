@@ -100,11 +100,16 @@ vec3 shade(vec3 base, float look, vec3 view, vec3 world, vec3 smoothN) {
   return c;
 }`;
 
+/** How many of the brush's mirrored rings (symmetry) are drawn. */
+const MIRROR_RINGS = 4;
+
 const FRAGMENT = /* glsl */ `
 uniform vec4 brush;
+uniform vec4 mirrors[${MIRROR_RINGS}];
 uniform vec3 brushColour;
 uniform float highlight;
 uniform float pickColour;
+uniform float ringOnly;
 varying vec3 vColour;
 varying float vFinish;
 varying vec3 vView;
@@ -112,6 +117,22 @@ varying vec3 vWorld;
 varying vec3 vNormal;
 ${SHADE}
 void main() {
+  // drawn over another look (side by side): only the brush's rings
+  if (ringOnly > 0.5) {
+    float px = length(fwidth(vWorld)) * 1.2;
+    float a = brush.w > 0.0 ? 1.0 - smoothstep(0.0, px, abs(length(vWorld - brush.xyz) - brush.w)) : 0.0;
+    vec3 rc = vec3(1.0, 0.72, 0.29);
+    for (int i = 0; i < ${MIRROR_RINGS}; i++) {
+      vec4 m = mirrors[i];
+      if (m.w <= 0.0) continue;
+      float r = 1.0 - smoothstep(0.0, px, abs(length(vWorld - m.xyz) - m.w));
+      if (r > a) { a = r; rc = vec3(0.35, 0.66, 1.0); }
+    }
+    if (a < 0.5) discard;
+    gl_FragColor = vec4(rc, 1.0);
+    #include <colorspace_fragment>
+    return;
+  }
   vec3 c = shade(vColour, vFinish, vView, vWorld, vNormal);
   if (brush.w > 0.0) {
     float d = length(vWorld - brush.xyz);
@@ -120,6 +141,15 @@ void main() {
     float inside = step(d, brush.w);
     c = mix(c, mix(c, brushColour, 0.25), inside * highlight);
     c = mix(c, vec3(1.0, 0.72, 0.29), ring);
+    // where symmetry paints the same dab: the ring in the selection's blue
+    for (int i = 0; i < ${MIRROR_RINGS}; i++) {
+      vec4 m = mirrors[i];
+      if (m.w <= 0.0) continue;
+      float e = length(vWorld - m.xyz);
+      float r = 1.0 - smoothstep(0.0, px, abs(e - m.w));
+      c = mix(c, mix(c, brushColour, 0.25), step(e, m.w) * highlight);
+      c = mix(c, vec3(0.35, 0.66, 1.0), r);
+    }
   }
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
@@ -209,7 +239,7 @@ export class PaintView extends PaintModel {
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.DoubleSide,
       uniforms: {
-        palette: { value: this.paletteColours }, brush: { value: new THREE.Vector4(0, 0, 0, 0) }, brushColour: { value: new THREE.Color() }, highlight: { value: 1 }, pickColour: { value: 0 },
+        palette: { value: this.paletteColours }, brush: { value: new THREE.Vector4(0, 0, 0, 0) }, mirrors: { value: Array.from({ length: MIRROR_RINGS }, () => new THREE.Vector4(0, 0, 0, 0)) }, brushColour: { value: new THREE.Color() }, highlight: { value: 1 }, pickColour: { value: 0 }, ringOnly: { value: 0 },
         finish: { value: this.finishes }, smoothNormals: { value: 0 }, layerHeight: { value: 0 },
       },
     });
@@ -266,12 +296,28 @@ export class PaintView extends PaintModel {
     }
   }
 
-  /** The brush's ring on the surface (radius 0 hides it). */
-  showBrush(at: THREE.Vector3 | null, radius: number, colour?: RGB): void {
+  /** The brush's ring on the surface (radius 0 hides it), and where symmetry paints the same dab (`mirrored`: the first few). */
+  showBrush(at: THREE.Vector3 | null, radius: number, colour?: RGB, mirrored: ArrayLike<number>[] = []): void {
     const u = this.material.uniforms;
+    (u.mirrors.value as THREE.Vector4[]).forEach((m, i) => { const p = at ? mirrored[i] : undefined; if (p) m.set(p[0], p[1], p[2], radius); else m.set(0, 0, 0, 0); });
     if (!at) { (u.brush.value as THREE.Vector4).set(0, 0, 0, 0); return; }
     (u.brush.value as THREE.Vector4).set(at.x, at.y, at.z, radius);
     if (colour) (u.brushColour.value as THREE.Color).setRGB(colour[0] / 255, colour[1] / 255, colour[2] / 255, THREE.SRGBColorSpace);
+  }
+
+  /**
+   * Draws only the brush's rings (over another look of the model, as side by
+   * side's textured half), pulled a hair forward so they win over it; false
+   * puts the paint back. Returns whether there is a ring to draw.
+   */
+  ringsOnly(on: boolean): boolean {
+    const m = this.material;
+    m.uniforms.ringOnly.value = on ? 1 : 0;
+    m.polygonOffset = on;
+    m.polygonOffsetFactor = on ? -1 : 0;
+    m.polygonOffsetUnits = on ? -4 : 0;
+    this.object.children[0].visible = !on; // the backing
+    return (m.uniforms.brush.value as THREE.Vector4).w > 0;
   }
 
   /** After the mesh's vertices moved (the model turned or scaled): the paint stays on its triangles. */

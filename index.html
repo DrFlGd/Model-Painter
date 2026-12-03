@@ -57,6 +57,7 @@
               <button type="button" role="menuitemradio" data-press="show-original" data-check="pressed" aria-checked="false">Original</button>
               <button type="button" role="menuitemradio" data-press="show-edited" data-check="pressed" aria-checked="false">Edited</button>
             </div>
+            <button type="button" role="menuitemcheckbox" data-press="aid-side-by-side" data-check="pressed" aria-checked="false">Side by side: textures and paint</button>
             <div class="menu-sep" role="separator"></div>
             <button type="button" role="menuitemcheckbox" data-press="panel-collapse" data-check="expanded" aria-checked="true">Settings panel</button>
             <button type="button" role="menuitemcheckbox" data-press="right-collapse" data-check="expanded" aria-checked="true">Scene and Export panel</button>
@@ -889,6 +890,7 @@
             <div class="view-bar tool-group segmented view-aids hidden" id="view-aids" role="group" aria-label="Display aids">
               <button type="button" id="aid-wireframe" aria-pressed="false" data-icon="wireframe" title="Wireframe: every triangle's edges drawn over the model, however it is shown"><span class="bar-name">Wireframe</span></button>
               <button type="button" id="aid-overhangs" aria-pressed="false" data-icon="overhang" title="Overhangs: each face shaded by how far it leans out over empty space, green to red past the overhang set on Print Review (red needs support)"><span class="bar-name">Overhangs</span></button>
+              <button type="button" id="aid-side-by-side" aria-pressed="false" data-icon="sideBySide" disabled title="Side by side: the model in its textures on the left, its paint on the right, split by a divider you drag"><span class="bar-name">Side by side</span></button>
             </div>
           </div>
         </div>

@@ -1,0 +1,11 @@
+/* Side by side (side-by-side.ts): the divider over the view, its handle and the two sides' labels */
+.split { position: absolute; inset: 0; z-index: 1; pointer-events: none; --split: 50%; }
+.split-line { position: absolute; top: 0; bottom: 0; left: var(--split); width: 16px; margin-left: -8px; cursor: ew-resize; pointer-events: auto; touch-action: none; }
+.split-line::before { content: ''; position: absolute; top: 0; bottom: 0; left: 7px; width: 2px; background: var(--text); box-shadow: 0 0 0 1px var(--view); }
+.split.dragging .split-line::before, .split-line:hover::before { background: var(--accent); }
+.split-handle { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: grid; place-items: center; width: 24px; height: 40px; min-height: 0; padding: 0; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text-2); cursor: ew-resize; box-shadow: var(--shadow); }
+.split-handle:hover, .split.dragging .split-handle { color: var(--text); border-color: var(--accent); }
+.split-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.split-label { position: absolute; top: 14px; padding: 4px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--text); font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: var(--shadow); }
+.split-label-left { right: calc(100% - var(--split) + 14px); }
+.split-label-right { left: calc(var(--split) + 14px); }

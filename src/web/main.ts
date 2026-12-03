@@ -81,6 +81,7 @@ import type { Rail } from './rail.ts';
 import { AxisGizmo } from './axes.ts';
 import { ViewCube } from './view-cube.ts';
 import { DisplayAids } from './display-aids.ts';
+import { SideBySide } from './side-by-side.ts';
 import { ScenePanel } from './scene-panel.ts';
 import type { BadgeGo, SceneFacts } from './scene-badges.ts';
 import { bed, onPrinter } from './printer.ts';
@@ -273,6 +274,7 @@ function renderStats() {
 
 /** Wireframe and Overhangs under the view, and the Scene tab on the right, once the page is set up */
 let aids: DisplayAids | null = null;
+let sideBySide: SideBySide | null = null;
 let scenePanel: ScenePanel | null = null;
 /** the model (id and version) the last Thin walls check on Print Review was run on */
 let wallsAt = '';
@@ -1996,6 +1998,7 @@ const tools = new PaintTools({
   stepAside: () => setTool('extra'),
   painted: () => { updatePaintInfo(); updateHistory(); },
   paletteChanged: () => { takePalette(); renderPalette(); updatePaintInfo(); updateHistory(); },
+  symmetryChanged: () => { renderHint(); updateHover(); },
 });
 
 // ---------- posing and cleaning ----------
@@ -2196,9 +2199,12 @@ function renderViewBar() {
   $('look').classList.toggle('hidden', !loaded);
   $('view-aids').classList.toggle('hidden', !loaded);
   const shownAs = look === 'painted' ? 'painted' : surface === 'textured' ? 'original' : surface;
+  // side by side shows both: the textures and the paint
+  const both = !!sideBySide?.enabled;
   for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) {
-    b.classList.toggle('active', b.dataset.look === shownAs);
-    b.setAttribute('aria-pressed', String(b.dataset.look === shownAs));
+    const on = both ? b.dataset.look === 'original' || b.dataset.look === 'painted' : b.dataset.look === shownAs;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
     if (b.dataset.look === 'vertex') b.disabled = !loaded?.model.vertexColours;
     if (b.dataset.look === 'painted') b.disabled = !paint;
   }
@@ -2206,6 +2212,8 @@ function renderViewBar() {
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.onclick = () => {
   const want = b.dataset.look!;
+  // one look chosen: that look alone, not side by side
+  if (sideBySide?.enabled) sideBySide.setOn(false);
   if (want === 'painted') { setLook('painted'); return; }
   const next = want === 'original' ? 'textured' : (want as 'untextured' | 'vertex');
   if (next !== surface) {
@@ -2218,6 +2226,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.
 
 function updatePaintInfo() {
   historyPanel.changed();
+  sideBySide?.update();
   markPainted();
   lookPanel.apply();
   if (!$('look-panel').classList.contains('hidden')) lookPanel.renderFinishes();
@@ -2276,6 +2285,7 @@ function updateButtons() {
   renderTabs();
   renderStats();
   renderHint();
+  sideBySide?.update();
   renderChain();
   renderShowBar();
   updateHistory();
@@ -2407,13 +2417,17 @@ function renderHint() {
   const turnLeft = 'Left drag: turn the view · Right or middle drag: move it · Scroll: zoom';
   const extra = tool === 'extra' ? document.querySelector<HTMLElement>('#paint-tools-more button.active')?.dataset.tool : undefined;
   const paintHint = PAINT_HINTS[extra ?? tool];
-  $('view-hint').textContent = !loaded ? 'Ctrl+O: open a model · Or drop a model, its folder or a project on the view'
+  // the symmetry on, for the tool in use: a marker in front ("Symmetry: X")
+  const sym = tab === 'paint' && loaded && !moving() && tools.symmetryApplies() ? tools.symmetryLabel() : '';
+  const marker = sym ? h('span', { class: 'hint-marker', id: 'symmetry-marker' }, `Symmetry: ${sym}`) : null;
+  const text = !loaded ? 'Ctrl+O: open a model · Or drop a model, its folder or a project on the view'
     : moving() ? 'Drag: move the view · Scroll: zoom · Esc or H: stop moving'.replace(moveOn ? '' : ' · Esc or H: stop moving', '')
     : tab === 'cut' ? 'Drag a plane: slide it · Drag its round handle: tilt it · Left drag elsewhere: turn the view · Right drag: move it · Scroll: zoom'
-    : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}`
+    : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`
     : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
     : tab === 'model' && selectTool.selecting() ? 'Click: select · Shift: add · Alt: take away · Left drag: turn the view · Right drag: move it · Scroll: zoom'
-    : `${turnLeft} · F: fit`;
+    : `${turnLeft} · F: fit${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`;
+  $('view-hint').replaceChildren(...(marker ? [marker] : []), text);
 }
 function setMoveOn(on: boolean) { moveOn = on; setMouse(); }
 $('view-move').onclick = () => setMoveOn(!moveOn);
@@ -2613,7 +2627,8 @@ function updateHover() {
     if (!paint || !picker || tab !== 'paint') return;
     if (tool === 'brush' && hover && !orbiting) {
       const hit = picker.hit(stage.camera, hover[0], hover[1], stage.width, stage.height);
-      paint.showBrush(hit ? hit.point : null, brushRadius(), palette[active]);
+      // with symmetry, a ring too where the mirrored dab lands
+      paint.showBrush(hit ? hit.point : null, brushRadius(), palette[active], hit ? tools.otherSides(hit, brushRadius()) : []);
     } else paint.showBrush(null, 0);
     drawOverlay();
     stage.render();
@@ -3991,7 +4006,7 @@ const axes = new AxisGizmo(stage, document.getElementById('axes') as unknown as 
 // the view cube in the corner, its faces the Look from buttons (view-cube.ts)
 const viewCube = new ViewCube(stage, $('views'));
 const drawn = stage.onFrame;
-stage.onFrame = () => { drawn?.(); axes.update(); viewCube.update(); aids?.refresh(); renderStats(); };
+stage.onFrame = () => { drawn?.(); axes.update(); viewCube.update(); aids?.refresh(); sideBySide?.refresh(); renderStats(); };
 axes.update();
 viewCube.update();
 // Wireframe and Overhangs beside the ways to show the model (display-aids.ts)
@@ -4001,6 +4016,23 @@ aids = new DisplayAids({
   mesh: () => (loaded && !comparing && stage.content.visible ? loaded.model.mesh : null),
   status,
 }, $<HTMLButtonElement>('aid-wireframe'), $<HTMLButtonElement>('aid-overhangs'));
+// Side by side beside them: the textures left of a divider, the paint right of it (side-by-side.ts)
+sideBySide = new SideBySide({
+  stage,
+  textured: () => (loaded && !comparing ? loaded.textured.object : null),
+  painted: () => (paint && !comparing ? paint.object : null),
+  unavailable: () => (!loaded ? 'open a model first.'
+    : !loaded.pictures.some(Boolean) ? 'this model has no textures to compare the paint with.'
+    : !paint || (!paint.paintedFaces && !paint.codes.size) ? 'nothing is painted yet. Paint it (on Texture, or by hand) to compare the paint with the textures.' : ''),
+  blocked: () => (comparing ? 'the original is shown to compare' : !stage.content.visible ? 'the cut pieces show' : ''),
+  rings: (on) => !!paint && paint.ringsOnly(on) && on,
+  wantTextures: () => {
+    if (surface !== 'textured') { surface = 'textured'; if (loaded) loaded.textured.setLooks(looks(loaded)); }
+    renderViewBar();
+  },
+  changed: () => { renderViewBar(); renderHint(); stage.render(); },
+  status,
+}, $<HTMLButtonElement>('aid-side-by-side'), $('stage'));
 // the Scene tab on the right: the parts, the model's numbers and badges, the history (scene-panel.ts)
 scenePanel = new ScenePanel({ facts: sceneFacts, go: goFix });
 cleanTab.onParts = (n) => scenePanel?.parts(n);
@@ -4036,6 +4068,8 @@ renderProject();
   photoTool,
   /** the stamps kept as stamps, and the Measure tool */
   stamps, measurer,
+  /** Side by side under the view */
+  get sideBySide() { return sideBySide; },
   open: (src: FileSource) => openSource(src),
   /** the project file of the work open */
   projectFile: () => projectBytes(null),
