@@ -267,6 +267,7 @@ const anyPaintSource = () => !!loaded && loaded.use.some((u, i) => u !== 'none' 
 
 /** Puts away the model open and the one made watertight from it, before another opens. */
 function closeModel() {
+  compare(false);
   dropOther();
   if (loaded) { stage.content.remove(loaded.textured.object); loaded.textured.dispose(); }
   if (paint) { stage.content.remove(paint.object); paint.dispose(); paint = null; }
@@ -784,6 +785,7 @@ function dropOther() { dropSlot(other); other = null; }
 
 /** Shows the original or the watertight model. */
 function show(which: 'original' | 'finished') {
+  compare(false);
   if (which === shown || !loaded || !other) return;
   switching = true;
   try { swap(which); } finally { switching = false; }
@@ -870,7 +872,64 @@ for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) 
   for (const x of $('finish-base').querySelectorAll('button')) x.classList.toggle('active', x === b);
   showFinishRows(); saveFinishSettings(); renderFinish();
 };
-for (const b of $('finish-show').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => show(b.dataset.show as 'original' | 'finished');
+holdToCompare($('finish-compare'));
+$('finish-back').onclick = () => void workFromOriginal();
+
+/**
+ * Comparing: while held, the model as opened is shown in place of the
+ * watertight one, which stays the one painted and saved (nothing else
+ * changes, so nothing can be painted on the original by mistake).
+ */
+let comparing = false;
+function compare(on: boolean) {
+  if (on && (!loaded || !other || shown !== 'finished')) return;
+  if (on === comparing) return;
+  comparing = on;
+  const o = other;
+  if (o) {
+    const painted = !!o.paint && o.look === 'painted';
+    if (on) {
+      stage.content.add(o.loaded.textured.object);
+      o.loaded.textured.object.visible = !painted;
+      if (o.paint) { stage.content.add(o.paint.object); o.paint.object.visible = painted; }
+    } else {
+      stage.content.remove(o.loaded.textured.object);
+      if (o.paint) stage.content.remove(o.paint.object);
+    }
+  }
+  if (on) { loaded!.textured.object.visible = false; if (paint) { paint.object.visible = false; paint.showBrush(null, 0); } }
+  view.classList.toggle('comparing', on);
+  $('compare-note').classList.toggle('hidden', !on);
+  if (on) stage.render(); else setLook(look);
+}
+/** A button that shows the original while it is held down (by the mouse, a finger, or Space or Enter). */
+function holdToCompare(b: HTMLElement) {
+  b.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); compare(true); } });
+  b.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); compare(true); } });
+  b.addEventListener('keyup', () => compare(false));
+  b.addEventListener('blur', () => compare(false));
+}
+for (const ev of ['pointerup', 'pointercancel', 'blur'] as const) window.addEventListener(ev, () => compare(false));
+
+/** The watertight model put away (asking first), so the original is the one worked on again. */
+async function workFromOriginal() {
+  if (!loaded || !other || shown !== 'finished' || jobs.busy) return;
+  const lost = finishedWorkLost();
+  const text = `The watertight model is put away${lost ? `, and what you did on it is lost: ${lost}` : ''}. You can then pose, clean or change the original, and Make watertight makes it again.`;
+  if (!(await ask('Work from the original?', text, 'Work from the original', 'work-original'))) return;
+  if (!loaded || !other || shown !== 'finished') return;
+  compare(false);
+  show('original');
+  dropOther();
+  dropRelief('finished');
+  finishInfo = null;
+  finishedWork = 0;
+  changes++;
+  edited();
+  renderFinish();
+  updateButtons();
+  status('Working on the original again: the watertight model is put away. Shape → Watertight makes it again.');
+}
 
 /** The original: the one shown, or the one put aside while the watertight one is. */
 const originalSlot = (): Loaded | null => (shown === 'original' ? loaded : other?.loaded ?? null);
@@ -888,7 +947,6 @@ function renderFinish() {
   const box = $('finish-result');
   box.classList.toggle('hidden', !finishInfo);
   if (!finishInfo) return;
-  for (const b of $('finish-show').querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('active', b.dataset.show === shown);
   const changed = finishInfo.from !== changes;
   const stale = changed || finishInfo.request !== JSON.stringify(finishSettings());
   $('finish-stale').classList.toggle('hidden', !stale);
@@ -981,10 +1039,12 @@ async function runFinish() {
     finishedWork = 0;
     recipePanel?.watertight();
     const secs = (performance.now() - t0) / 1000;
-    status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This is the model painted and saved now; Original on Shape → Watertight goes back.`);
+    status(`Watertight in ${secs.toFixed(1)} s: ${plural(model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This is the model you paint and save now; hold Opened above the view to compare with the original.`);
   } catch (e) {
     status(e instanceof Cancelled ? 'Making it watertight stopped.' : `It couldn't be made watertight: ${errorText(e)}`);
   } finally {
+    // the watertight model made before stays the one worked on
+    if (shown === 'original' && other) show('finished');
     progress(null);
     updateButtons();
   }
@@ -1134,7 +1194,7 @@ const tools = new PaintTools({
 const sources = new SourceControl({
   stage, view, status, progress: (text, fraction) => progress(text, fraction),
   model: () => (loaded && shown === 'original' ? loaded : null),
-  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'The watertight model is shown: show the original (on Shape → Watertight) to pose or clean it.' : null),
+  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'Pose and Clean change the original, and the watertight model is made from it: use Work from the original on Shape → Watertight first, then make it watertight again.' : null),
   session: () => (loaded && shown === 'original' ? (loaded.source ??= freshSession(loaded.model, loaded.original)) : null),
   paint: () => (paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null),
   apply: (model, p, faceMap) => replaceModel(model, p, faceMap),
@@ -1273,11 +1333,14 @@ function renderChain() {
   const nodes: Node[] = [];
   links.forEach((k, i) => {
     if (i) nodes.push(h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→'));
-    nodes.push(h('button', {
-      type: 'button', class: `link${k.on ? ' on' : ''}${k.stale ? ' stale' : ''}`, 'data-go': k.go,
-      title: k.on ? `${k.title}. Shown now: this is the model painted and saved.` : `${k.title}. Click to show it (it is then the one painted and saved).`,
-      onclick: () => { if (!k.on && fin) { show(k.go); updateButtons(); } },
-    }, k.text));
+    // the original's links, before a watertight model: held down, they show it to compare
+    const comparable = !k.on && !!fin && k.go === 'original';
+    const b = h('button', {
+      type: 'button', class: `link${k.on ? ' on' : ''}${k.stale ? ' stale' : ''}${comparable ? ' compare' : ''}`, 'data-go': k.go,
+      title: k.on ? `${k.title}. This is the model you paint and save.` : `${k.title}. Hold it down to compare; Work from the original on Shape → Watertight to change it.`,
+    }, k.text);
+    if (comparable) holdToCompare(b);
+    nodes.push(b);
   });
   box.replaceChildren(...nodes);
 }
@@ -1358,10 +1421,6 @@ function updateButtons() {
   updateMixExport();
   renderSteps();
   renderChain();
-  // the Save buttons write the model shown: say so while the original is shown beside a watertight one
-  const which = $('export-which');
-  which.classList.toggle('hidden', !(has && shown === 'original' && other));
-  which.textContent = 'Saves the original model shown now, not the watertight one: click Watertight under Show on Shape → Watertight to save that.';
   updateHistory();
   recipePanel?.update();
 }
@@ -2810,7 +2869,8 @@ async function openProject(p: Project) {
   plan = page.plan ?? null;
   if (plan) setCount(planPalette(plan.entries).length, true);
   finishInfo = f && page.finishInfo ? { request: page.finishInfo.request, out: page.finishInfo.out, triangles: page.finishInfo.triangles, before: page.finishInfo.before, from: page.finishInfo.stale ? -1 : changes } : null;
-  if (p.shown === 'finished' && other) show('finished');
+  // with a watertight model, that is the one worked on (older projects may have saved the original shown)
+  if (other) show('finished');
   active = Math.max(0, Math.min(palette.length - 1, page.active ?? 1));
   if (p.cut) cut.restore(p.cut); else cut.reset();
   if (page.stamp?.layers.length) {
@@ -3014,6 +3074,8 @@ renderProject();
   get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, get names() { return names; }, get plan() { return plan; }, stage, jobs, cut, tools,
   sources, poseTab, cleanTab,
   get shown() { return shown; }, get project() { return project; }, library,
+  /** the model put aside (the original, while the watertight one is worked on), and whether it is shown to compare */
+  get other() { return other; }, get comparing() { return comparing; },
   /** Paint from photos */
   photoTool,
   /** the stamps kept as stamps, and the Measure tool */
