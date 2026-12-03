@@ -200,6 +200,8 @@ export class PaintModel {
   private open = new Map<number, PaintNode>();
   /** more state kept in the undo steps that change it (the stamps) */
   extra: UndoState | null = null;
+  /** the model's part of every triangle (its faceGroup), when known: a whole part fills up to its edge */
+  groups: ArrayLike<number> | null = null;
 
   constructor(mesh: IndexedMesh) {
     this.mesh = mesh;
@@ -882,9 +884,10 @@ export class PaintModel {
     return told(changed);
   }
 
-  /** Every triangle joined to `face` across edges: the piece of the model it belongs to. */
+  /** Every triangle joined to `face` across edges, in the same part of the model when its parts are known: the piece of the model it belongs to. */
   part(face: number): Uint32Array {
     const adj = this.faceAdjacency;
+    const G = this.groups && this.groups.length === this.count ? this.groups : null;
     const seen = new Uint8Array(this.count);
     const out: number[] = [];
     const stack = [face];
@@ -894,7 +897,7 @@ export class PaintModel {
       out.push(f);
       for (let k = 0; k < 3; k++) {
         const g = adj[f * 3 + k];
-        if (g >= 0 && !seen[g]) { seen[g] = 1; stack.push(g); }
+        if (g >= 0 && !seen[g] && (!G || G[g] === G[face])) { seen[g] = 1; stack.push(g); }
       }
     }
     return Uint32Array.from(out);

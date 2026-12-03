@@ -301,7 +301,7 @@ export class ReliefTab {
     if (w && area !== 'all') {
       const opts: [string, string][] = area === 'colour' ? palette.map((_, i) => [String(i), this.host.nameOf(i)])
         : area === 'material' ? w.model.materials.map((m, i) => [String(i), m.name])
-          : [...new Set(Array.from(w.model.faceGroup))].sort((a, b) => a - b).map((g) => [String(g), `Part ${g + 1}`]);
+          : [...new Set(Array.from(w.model.faceGroup))].sort((a, b) => a - b).map((g) => [String(g), w.model.groupNames?.[g] || `Part ${g + 1}`]);
       which.replaceChildren(...opts.map(([v, t]) => h('option', { value: v }, t)));
       if (opts.some(([v]) => v === prev)) which.value = prev;
     }
