@@ -4,10 +4,11 @@
 // faces keeps its stable id (clean/steps.ts) and each vertex the vertex it
 // came from, so paint can follow the faces when any of it changes
 // (clean/paint.ts) and a bone being turned can be shown without cleaning
-// again (`previewPositions`). Pure.
+// again (`previewPositions`). Parts made by a step are named with the
+// model's own (`groupNames`), so whatever reads parts reads them too. Pure.
 
 import type { ImportedModel } from './model.ts';
-import { applyClean, cleanMeshOf, emptyClean, faceIds, type CleanMesh, type CleanState, type StepRow } from './clean/steps.ts';
+import { applyClean, cleanMeshOf, emptyClean, faceIds, partNames, type CleanMesh, type CleanState, type StepRow } from './clean/steps.ts';
 import type { Progress } from './clean/finders.ts';
 import { attachPart, holderOf, placeMatrix, type Attachment } from './pose/attach.ts';
 import { boneWorld, emptyPose, isPosed, skinMatrices, skinPositions, type Pose, type Rig } from './pose/rig.ts';
@@ -122,7 +123,7 @@ export function buildWorking(base: ImportedModel, state: SourceState, options: {
   const positions = posedPositions(joined, base.rig, state.pose);
   const input = cleanMeshOf({ ...joined, positions });
   const { mesh, rows } = applyClean(input, state.clean, { scale: options.scale, progress: options.progress });
-  const model = workingModel(base, joined, mesh);
+  const model = workingModel(base, joined, mesh, partNames(base.groupNames, state.clean.steps));
   if (joined.paint) {
     const from: PaintFaces = { ids: input.ids, perm: input.perm };
     model.paint = { ...(base.paint ?? { palette: [] }), ...carryPaint(from, joined.paint, mesh, mesh) };
@@ -130,10 +131,10 @@ export function buildWorking(base: ImportedModel, state: SourceState, options: {
   return { model, faces: { ids: mesh.ids, perm: mesh.perm, donor: mesh.donor }, vsrc: mesh.vsrc, rows, joined };
 }
 
-function workingModel(base: ImportedModel, joined: Joined, mesh: CleanMesh): ImportedModel {
-  const { rig: _rig, paint: _paint, ...rest } = base;
+function workingModel(base: ImportedModel, joined: Joined, mesh: CleanMesh, groupNames: string[] | undefined): ImportedModel {
+  const { rig: _rig, paint: _paint, groupNames: _names, ...rest } = base;
   return {
-    ...rest,
+    ...rest, ...(groupNames ? { groupNames } : {}),
     mesh: { positions: mesh.positions, triangles: mesh.triangles },
     uvs: mesh.uvs, vertexColours: mesh.vertexColours, faceMaterial: mesh.faceMaterial, faceGroup: mesh.faceGroup,
     materials: joined.materials, notes: [...base.notes, ...joined.notes],

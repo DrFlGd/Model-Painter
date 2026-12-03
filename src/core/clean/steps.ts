@@ -16,6 +16,12 @@
 // - `dedupe`: the same triangle twice (either way round) kept once.
 // - `weld`: vertices within `distance_mm` of each other merged.
 // - `fix_normals`: faces turned the same way in each surface, outwards on a closed one.
+// - `part`: faces (`faces`) made a part of their own: given the part `group`
+//   (a number above the model's own parts, chosen when the step is made), and
+//   its name `name`. Their ids stay, so later steps and paint find them; taken
+//   away, they are in the parts they came from again. A made part left out
+//   (its group in `partsOff`) is taken out right after the step that makes it.
+// - `keep`: every face but those named (`faces`) taken out.
 // Dark STL's `transform` step is the Model tab's size and turn here.
 //
 // Millimetres are on the print. A step keeps `scale`, the print's
@@ -25,8 +31,9 @@
 import { duplicateFaces, edgeComponents, orientationFlips, topologyOf, UnionFind } from './topology.ts';
 import { findHiddenFaces, findHiddenParts, findHoles, findSheets, type Progress } from './finders.ts';
 import { KdTree } from './spatial.ts';
+import { ATTACH_PART } from '../pose/attach.ts';
 
-export const OPS = ['remove', 'fill_holes', 'dedupe', 'weld', 'fix_normals'] as const;
+export const OPS = ['remove', 'fill_holes', 'dedupe', 'weld', 'fix_normals', 'part', 'keep'] as const;
 export const REMOVE_KINDS = ['hidden_parts', 'hidden_faces', 'sheets', 'selection'] as const;
 export type CleanOpName = (typeof OPS)[number];
 export type RemoveKind = (typeof REMOVE_KINDS)[number];
@@ -48,13 +55,16 @@ export interface CleanOp {
   sheet_kinds?: SheetKind[];
   size_mm?: number;
   distance_mm?: number;
+  /** `part`: the part the faces are put in, and its name */
+  group?: number;
+  name?: string;
   /** the print's millimetres per unit of the model when the step was made */
   scale?: number;
 }
 
 /** What the Clean tab keeps for a model: the parts left out and the steps. */
 export interface CleanState {
-  /** parts (face groups) switched off */
+  /** parts (face groups) switched off: the model's own, and parts made by a `part` step */
   partsOff: number[];
   steps: CleanOp[];
 }
@@ -154,6 +164,19 @@ export function idCount(data: Record<string, number[]> | null | undefined): numb
 
 // ---------- the list ----------
 
+/** Face ids as a step keeps them, checked: by part, an even number of whole numbers each. */
+function facesOf(raw: unknown): Record<string, number[]> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const faces: Record<string, number[]> = {};
+  for (const [p, runs] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(runs) && runs.length % 2 === 0) faces[String(p)] = runs.map((x) => Math.trunc(Number(x)) || 0);
+  }
+  return faces;
+}
+
+/** The longest name a made part keeps. */
+export const PART_NAME_MAX = 80;
+
 function num(value: unknown, fallback: number, lo: number, hi: number): number {
   const v = typeof value === 'string' && value.trim() !== '' ? Number(value) : typeof value === 'number' ? value : NaN;
   return Number.isFinite(v) ? Math.min(Math.max(v, lo), hi) : fallback;
@@ -168,18 +191,24 @@ export function checkOp(raw: unknown): CleanOp {
   if (kind === 'remove') {
     const k: RemoveKind = REMOVE_KINDS.includes(op.kind as RemoveKind) ? (op.kind as RemoveKind) : 'selection';
     out.kind = k;
-    if (op.faces && typeof op.faces === 'object' && !Array.isArray(op.faces)) {
-      const faces: Record<string, number[]> = {};
-      for (const [p, runs] of Object.entries(op.faces as Record<string, unknown>)) {
-        if (Array.isArray(runs) && runs.length % 2 === 0) faces[String(p)] = runs.map((x) => Math.trunc(Number(x)) || 0);
-      }
-      out.faces = faces;
-    } else if (k === 'selection') throw new Error('a selection removed names its faces');
+    const faces = facesOf(op.faces);
+    if (faces) out.faces = faces;
+    else if (k === 'selection') throw new Error('a selection removed names its faces');
     if (op.depth_mm !== undefined && op.depth_mm !== null) out.depth_mm = num(op.depth_mm, 0, 0, 1000);
     if (op.thickness_mm !== undefined && op.thickness_mm !== null) out.thickness_mm = num(op.thickness_mm, 0, 0, 1000);
     if (op.parts !== undefined && op.parts !== null) out.parts = Math.trunc(num(op.parts, 0, 0, 1e9));
     if (op.regions !== undefined && op.regions !== null) out.regions = Math.trunc(num(op.regions, 0, 0, 1e9));
     if (Array.isArray(op.sheet_kinds)) out.sheet_kinds = op.sheet_kinds.filter((s): s is SheetKind => s === 'open' || s === 'two-sided' || s === 'thin');
+  } else if (kind === 'part' || kind === 'keep') {
+    const faces = facesOf(op.faces);
+    if (!faces) throw new Error(`a ${kind === 'part' ? 'part made' : 'selection kept'} names its faces`);
+    out.faces = faces;
+    if (kind === 'part') {
+      const group = Number(op.group);
+      if (!Number.isInteger(group) || group < 0 || group >= ATTACH_PART) throw new Error(`a part made needs its part number: ${JSON.stringify(raw)}`);
+      out.group = group;
+      out.name = (typeof op.name === 'string' ? op.name : '').replace(/\s+/g, ' ').trim().slice(0, PART_NAME_MAX) || `Part ${group + 1}`;
+    }
   } else if (kind === 'fill_holes') out.size_mm = num(op.size_mm, 5, 0.01, 10000);
   else if (kind === 'dedupe') out.distance_mm = num(op.distance_mm, 0.01, 0, 10);
   else if (kind === 'weld') out.distance_mm = num(op.distance_mm, 0.01, 0, 100);
@@ -204,6 +233,43 @@ export function crc32(text: string): number {
 
 /** The part the faces a step adds are given ids in: the same whatever else is in the list. */
 export const addedPart = (op: CleanOp) => ADDED_PART + (crc32(canonical(op)) % (1 << 19));
+
+// ---------- parts made by a step ----------
+
+/** A part a `part` step makes: its number, its name and the step's place in the list. */
+export interface MadePart { group: number; name: string; step: number }
+
+/** The parts the steps make, in order (a part made twice: its last step). */
+export function madeParts(steps: readonly CleanOp[]): MadePart[] {
+  const at = new Map<number, MadePart>();
+  steps.forEach((op, step) => { if (op.op === 'part' && op.group !== undefined) at.set(op.group, { group: op.group, name: op.name ?? `Part ${op.group + 1}`, step }); });
+  return [...at.values()];
+}
+
+/**
+ * The number a new made part gets: one past every part of the model as it
+ * came (its own, not those of models attached to it) and every part the
+ * steps make, so it is the same whatever is left out or posed.
+ */
+export function nextPartGroup(faceGroup: ArrayLike<number>, steps: readonly CleanOp[]): number {
+  let top = -1;
+  for (let f = 0; f < faceGroup.length; f++) if (faceGroup[f] < ATTACH_PART && faceGroup[f] > top) top = faceGroup[f];
+  for (const op of steps) if (op.op === 'part' && op.group !== undefined && op.group > top) top = op.group;
+  return top + 1;
+}
+
+/** The parts' names with the made parts' added (by part number, '' for one without a name); undefined when none has a name. */
+export function partNames(names: readonly string[] | undefined, steps: readonly CleanOp[]): string[] | undefined {
+  const made = madeParts(steps);
+  if (!made.length) return names ? names.slice() : undefined;
+  const out = names ? names.slice() : [];
+  for (const p of made) {
+    while (out.length < p.group) out.push('');
+    out[p.group] = p.name;
+  }
+  for (let i = 0; i < out.length; i++) if (typeof out[i] !== 'string') out[i] = '';
+  return out;
+}
 
 /** A short key naming the parts left out and the steps. */
 export function cleanKey(state: CleanState): string {
@@ -416,7 +482,7 @@ function found(m: CleanMesh, op: CleanOp, unitsPerMm: number): Int32Array {
 
 const REMOVED: Record<RemoveKind, string> = {
   hidden_parts: 'Parts hidden inside others', hidden_faces: 'Faces hidden inside other parts',
-  sheets: 'Thin sheets', selection: 'Faces picked in the view',
+  sheets: 'Thin sheets', selection: 'Faces selected on the model',
 };
 const g = (x: number) => String(Number(x.toPrecision(6)));
 
@@ -428,12 +494,14 @@ export function stepLabel(op: CleanOp): string {
     if (op.kind === 'sheets' && op.thickness_mm !== undefined) label += `, under ${g(op.thickness_mm)} mm`;
     return label;
   }
+  if (op.op === 'part') return `Part made: ${op.name ?? `Part ${(op.group ?? 0) + 1}`}`;
+  if (op.op === 'keep') return 'Only the selected faces kept';
   return {
     fill_holes: `Small holes filled (up to ${g(op.size_mm ?? 5)} mm across)`,
     dedupe: 'Duplicate two-sided sheets dropped (one side kept)',
     weld: `Vertices welded (within ${g(op.distance_mm ?? 0.01)} mm)`,
     fix_normals: 'Flipped faces turned the right way',
-  }[op.op as Exclude<CleanOpName, 'remove'>];
+  }[op.op as Exclude<CleanOpName, 'remove' | 'part' | 'keep'>];
 }
 
 const n = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
@@ -486,6 +554,29 @@ export function applyClean(input: CleanMesh, state: CleanState, options: CleanOp
       const what = op.kind === 'hidden_parts' ? 'part' : op.kind === 'sheets' ? 'sheet' : null;
       row.text = !removed ? (wanted ? 'nothing to remove now (its parts may be switched off)' : 'nothing found to remove')
         : what ? `removed ${n(pieces, what)}, ${n(removed, 'face')}` : `removed ${n(removed, 'face')}`;
+    } else if (op.op === 'part') {
+      // the faces named put in the part, the rest as they were; the part taken out at once when it is left out
+      const want = new Set(decodeIds(op.faces));
+      const group = op.group ?? 0;
+      const faceGroup = m.faceGroup.slice();
+      let made = 0;
+      for (let f = 0; f < faceGroup.length; f++) if (want.has(m.ids[f])) { faceGroup[f] = group; made++; }
+      m = { ...m, faceGroup };
+      const off = made > 0 && state.partsOff.includes(group);
+      if (off) m = keepFaces(m, Uint8Array.from(faceGroup, (g) => (g === group ? 0 : 1)));
+      row.faces_made = made;
+      row.wanted = idCount(op.faces);
+      row.text = !made ? 'none of its faces are here now (their parts may be left out)' : `${n(made, 'face')}${off ? ', left out under Elements' : ''}`;
+    } else if (op.op === 'keep') {
+      const want = new Set(decodeIds(op.faces));
+      const keep = Uint8Array.from(m.ids, (id) => (want.has(id) ? 1 : 0));
+      let kept = 0;
+      for (const x of keep) kept += x;
+      const removed = keep.length - kept;
+      m = keepFaces(m, keep);
+      row.faces_removed = removed;
+      row.wanted = idCount(op.faces);
+      row.text = removed ? `removed ${n(removed, 'face')}, kept ${n(kept, 'face')}` : 'nothing else to remove';
     } else if (op.op === 'fill_holes') {
       const r = fillHoles(m, (op.size_mm ?? 5) * unitsPerMm, addedPart(op));
       m = r.mesh;

@@ -25,7 +25,7 @@
       <aside id="panel" class="side left" aria-label="Settings">
         <div class="panel-head">
           <nav class="tab-strip" id="tabs" role="tablist" aria-label="Tabs">
-            <button type="button" role="tab" data-tab="model" id="model-tab-button" aria-controls="tab-model" aria-selected="true" class="active" title="Open a model, its elements, size and orientation">Model</button>
+            <button type="button" role="tab" data-tab="model" id="model-tab-button" aria-controls="tab-model" aria-selected="true" class="active" title="Open a model, its elements, select faces, its size and orientation">Model</button>
             <button type="button" role="tab" data-tab="pose" id="pose-tab-button" aria-controls="tab-pose" aria-selected="false" title="Pose a model that has a skeleton">Pose</button>
             <button type="button" role="tab" data-tab="repair" id="repair-tab-button" aria-controls="tab-repair" aria-selected="false" title="Repair the surface and make it one closed solid">Repair</button>
             <button type="button" role="tab" data-tab="textures" id="textures-tab-button" aria-controls="tab-textures" aria-selected="false" title="Colour it from its textures, a photo or a generated picture">Texture</button>
@@ -58,6 +58,45 @@
             <p id="elements-note" class="small muted">Open a model first.</p>
             <ul id="clean-parts" class="cut-list part-list"></ul>
             <p id="clean-parts-none" class="small muted hidden">It is all one part.</p>
+          </div>
+          <div class="step" data-fold="model-select" id="select-step">
+            <h2>Select</h2>
+            <p id="select-note" class="small muted">Open a model first.</p>
+            <span class="field-label">A click selects</span>
+            <div class="segmented radios" id="select-mode" role="radiogroup" aria-label="A click selects">
+              <label title="The face clicked; drag to select every face the pointer passes"><input type="radio" name="select-mode" id="select-mode-face" value="face" /><span>Face</span></label>
+              <label title="The faces joined to it across edges bending less than the angle"><input type="radio" name="select-mode" id="select-mode-surface" value="surface" checked /><span>Surface</span></label>
+              <label title="Everything joined to it"><input type="radio" name="select-mode" id="select-mode-piece" value="piece" /><span>Piece</span></label>
+              <label title="Every face of its material"><input type="radio" name="select-mode" id="select-mode-material" value="material" /><span>Material</span></label>
+              <label title="The whole part it is in"><input type="radio" name="select-mode" id="select-mode-part" value="part" /><span>Part</span></label>
+            </div>
+            <p id="select-mode-info" class="small muted"></p>
+            <div id="select-surface-rows">
+              <div class="field"><span>Edges bending less than</span><span class="val"><input type="number" id="clean-angle" min="0" max="180" step="5" value="30" /><span class="unit">°</span></span></div>
+              <span class="field-label">Compare with</span>
+              <div class="segmented radios" id="select-compare" role="radiogroup" aria-label="Compare with">
+                <label title="Every face within the angle of the face clicked: it cannot creep round a curve"><input type="radio" name="select-compare" id="select-compare-clicked" value="clicked" checked /><span>The face clicked</span></label>
+                <label title="Each face within the angle of the face beside it: it follows a curve"><input type="radio" name="select-compare" id="select-compare-neighbour" value="neighbour" /><span>The neighbour</span></label>
+              </div>
+              <label class="check"><input type="checkbox" id="select-stop-material" checked /><span>Stop at another material</span></label>
+              <label class="check"><input type="checkbox" id="select-stop-seams" /><span>Stop at UV seams<small class="block muted">Where the two faces' texture coordinates differ along the edge they share.</small></span></label>
+            </div>
+            <div id="select-piece-rows" class="hidden">
+              <div class="field"><span>Vertices joined within</span><span class="val"><input type="number" id="select-join" min="0" max="10" step="0.01" value="0.01" /><span class="unit">mm</span></span></div>
+            </div>
+            <div class="row"><button type="button" id="clean-pick" aria-pressed="false">Select on the model</button><button type="button" id="clean-pick-clear" disabled>Clear</button></div>
+            <div class="row">
+              <button type="button" id="select-grow" title="Add the faces touching the selection: one ring of neighbours" disabled>Grow</button>
+              <button type="button" id="select-shrink" title="Take off the faces at the selection's edge" disabled>Shrink</button>
+              <button type="button" id="select-invert" title="Select every face not selected, and none of those that are">Invert</button>
+            </div>
+            <p id="clean-picked" class="small muted"></p>
+            <div class="row">
+              <button type="button" id="clean-remove-picked" title="Take the selected faces off the model" disabled>Remove</button>
+              <button type="button" id="select-make-part" title="Make the selected faces a part of their own, listed under Elements" disabled>Make it a part</button>
+              <button type="button" id="select-keep" title="Take every face off the model but those selected" disabled>Keep only this</button>
+            </div>
+            <p class="small muted">Each is a step under Model steps on History, where you can take it away. The faces that remain keep their textures, UVs and maps, so Refine mesh and Displace on Remesh work on them as before.</p>
           </div>
           <div class="step" data-fold="model-resize">
             <h2>Resize</h2>
@@ -154,14 +193,7 @@
                 <ul id="clean-sheets" class="cut-list part-list"></ul>
                 <div class="row"><button type="button" id="clean-remove-sheets" disabled>Remove the ticked sheets</button></div>
               </div>
-              <div class="fold-part">
-                <h3>Pick and remove</h3>
-                <p class="small muted">Click the model to pick the faces joined to the one clicked across edges bending less than the angle. Shift adds, Alt takes away.</p>
-                <div class="field"><span>Edges bending less than</span><span class="val"><input type="number" id="clean-angle" min="0" max="180" step="5" value="30" /><span class="unit">°</span></span></div>
-                <div class="row"><button type="button" id="clean-pick">Pick faces</button><button type="button" id="clean-pick-clear">Clear</button></div>
-                <p id="clean-picked" class="small muted"></p>
-                <div class="row"><button type="button" id="clean-remove-picked" disabled>Remove the picked faces</button></div>
-              </div>
+              <p class="small muted fold-part" id="clean-pick-moved">To select faces on the model and remove them, use Select on the Model tab.</p>
               <div class="fold-part">
                 <h3>Holes, duplicates and flipped faces</h3>
                 <div class="field"><span>Holes up to</span><span class="val"><input type="number" id="clean-hole" min="0.01" max="1000" step="1" value="5" /><span class="unit">mm</span></span></div>
@@ -436,7 +468,7 @@
                 <label class="fill-mode"><input type="radio" name="fill-mode" value="colour" checked /><span><b>Same colour</b><small>The connected area in the colour you click, whatever its shape. Repaints one painted area and nothing else.</small></span></label>
                 <label class="fill-mode"><input type="radio" name="fill-mode" value="crease" /><span><b>Up to creases</b><small>That colour, stopping at edges sharper than the angle below.</small></span></label>
                 <label class="fill-mode"><input type="radio" name="fill-mode" value="flat" /><span><b>Flat area</b><small>That colour, stopping where the surface turns more than the angle below from where you click. For a face with rounded edges.</small></span></label>
-                <label class="fill-mode"><input type="radio" name="fill-mode" value="part" /><span><b>Whole part</b><small>Every triangle joined to the one you click, whatever its colour: a strap, a gem, a separate piece.</small></span></label>
+                <label class="fill-mode"><input type="radio" name="fill-mode" value="part" /><span><b>Whole part</b><small>Every triangle joined to the one you click in its part, whatever its colour: a strap, a gem, a separate piece, a part made under Select on Model.</small></span></label>
               </div>
               <div class="slider" id="bucket-angle-row">
                 <div class="slider-head"><span id="bucket-angle-label">Stop at edges sharper than</span><span class="val"><input type="number" id="bucket-angle-num" step="5" min="5" max="180" /><span class="unit">°</span></span></div>

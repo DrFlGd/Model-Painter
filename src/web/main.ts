@@ -55,6 +55,7 @@ import { carryStamps, mirrorStamps, readStamp, type StampKind, type StampLayer a
 import { freshSession, projectOf, sessionFromProject, SourceControl, type SourceSession } from './source.ts';
 import { PoseTab } from './pose-tab.ts';
 import { CleanTab } from './clean-tab.ts';
+import { SelectTool } from './select-tool.ts';
 import { ReliefTab, type ReliefState } from './relief-tab.ts';
 import type { FinishedModel } from '../core/finish-map.ts';
 import type { FacePaint } from '../core/clean/paint.ts';
@@ -457,6 +458,7 @@ function applyTransform(changed = true) {
   modelChanged();
   poseTab.moved();
   cleanTab.moved();
+  selectTool.moved();
   const w = hi[0] - lo[0], d = hi[1] - lo[1], ht = hi[2] - lo[2];
   stage.setPlate(Math.max(w, d));
   $<HTMLInputElement>('size-height').value = ht.toFixed(1);
@@ -1782,6 +1784,7 @@ function makeSlot(m: FinishedModel, o: { name: string; format: string; materials
   let fp: PaintView | null = null, fpick: Picker | null = null;
   if (m.paint) {
     fp = new PaintView(model.mesh, o.palette, o.names);
+    fp.groups = model.faceGroup;
     fp.restore(m.paint.colour, m.paint.codes);
     fp.onChange = onPaintChange;
     fpick = new Picker(stage.renderer, fp);
@@ -1953,6 +1956,8 @@ const sources = new SourceControl({
 });
 const poseTab = new PoseTab(sources);
 const cleanTab = new CleanTab(sources);
+// Select on Model: faces picked on the original, removed or made a part (select-tool.ts)
+const selectTool = new SelectTool(sources, { moving: () => moving(), mouseChanged: () => setMouse() });
 
 /** the work before the Pose or Clean tab makes the model again, for Undo */
 let poseCleanBefore: { what: string; work: WorkState | null } | null = null;
@@ -2033,6 +2038,7 @@ function previewModel(positions: Float32Array) {
 function ensurePaint() {
   if (paint || !loaded) return;
   paint = new PaintView(loaded.model.mesh, palette, names);
+  paint.groups = loaded.model.faceGroup;
   paint.object.visible = look === 'painted';
   paint.onChange = onPaintChange;
   stage.content.add(paint.object);
@@ -2100,6 +2106,7 @@ function renderChain() {
   if (applied.parentElement !== at) at.append(applied);
   applied.classList.toggle('hidden', !(onOrig ? ro : rf));
   cleanTab.renderLists();
+  selectTool.render();
   reliefTab.renderApplied();
   // comparing with the original, and starting from it again, once there is an edited model
   for (const id of ['finish-compare', 'finish-back']) $<HTMLButtonElement>(id).disabled = !fin || !loaded;
@@ -2302,7 +2309,9 @@ let spaceHeld = false;
 const moving = () => moveOn || spaceHeld;
 function setMouse() {
   const slide = moving();
-  stage.controls.mouseButtons = tab === 'paint'
+  // Face under Select on Model: a left drag selects the faces it passes, as a brush paints
+  const selecting = tab === 'model' && selectTool.dragSelects();
+  stage.controls.mouseButtons = tab === 'paint' || selecting
     ? { LEFT: (slide ? THREE.MOUSE.PAN : null) as THREE.MOUSE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }
     : { LEFT: slide ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
   view.classList.toggle('moving', slide);
@@ -2313,6 +2322,8 @@ function setMouse() {
     : slide ? 'Drag: move the view · Scroll: zoom'
     : tab === 'cut' ? 'Drag a plane: slide it · Drag its handle: tilt it · Left elsewhere: turn · Right: move · Scroll: zoom'
     : tab === 'paint' ? 'Left: paint · Right: turn · Middle, Shift + right or Space + drag: move · Scroll: zoom'
+    : selecting ? 'Left: select faces · Right: turn · Middle or Space + drag: move · Scroll: zoom'
+    : tab === 'model' && selectTool.selecting() ? 'Click: select · Left drag: turn · Right or middle: move · Scroll: zoom'
     : 'Left: turn · Right or middle: move · Scroll: zoom';
   if (slide) { paint?.showBrush(null, 0); stage.render(); } else updateHover();
 }
@@ -2370,6 +2381,7 @@ function setTab(want: string) {
   poseTab.setActive(name === 'pose');
   // the Repair tab picks faces on the model; the Model tab lists its parts (Elements)
   cleanTab.setActive(name === 'repair');
+  selectTool.setActive(name === 'model');
   if (name === 'model') cleanTab.renderLists();
   if (name === 'paint' && loaded) { ensurePaint(); setLook('painted'); renderPalette(); updatePaintInfo(); }
   if (name !== 'paint') { paint?.showBrush(null, 0); clearCorners(); }
@@ -3598,6 +3610,7 @@ async function slotOf(pm: ProjectModel, at: number, span: number): Promise<Slot>
   const named = colours.map((_, i) => pm.names?.[i] ?? '');
   if (pm.paint) {
     p = new PaintView(l.model.mesh, colours, named);
+    p.groups = l.model.faceGroup;
     p.restore(pm.paint.faceMaterial, pm.paint.codes);
     if (pm.stamps?.records.length) {
       const view = p;
@@ -3900,7 +3913,7 @@ if (desktop) $('subtitle').textContent = 'get 3D models ready to print';
 renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
   get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, get names() { return names; }, get plan() { return plan; }, get materialPlans() { return materialPlans; }, get mixUsed() { return mixUsed; }, get pickedMaterial() { return pickedMaterial; }, stage, jobs, cut, tools,
-  sources, poseTab, cleanTab,
+  sources, poseTab, cleanTab, selectTool,
   get shown() { return shown; }, get project() { return project; }, library,
   /** the model put aside (the original, while the watertight one is worked on), and whether it is shown to compare */
   get other() { return other; }, get comparing() { return comparing; }, get latched() { return latched; },

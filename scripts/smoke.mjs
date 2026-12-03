@@ -24,7 +24,8 @@
 // and one material painted on its own (smoke-texture.mjs). Last, the Remesh tab: colours raised
 // and sunk (an inlay saved by Split by colour), undone, knurling,
 // simplifying, and the walls measured on Print Review; Refine mesh by both
-// methods, and Displace with its choices per material (smoke-remesh.mjs). Run with
+// methods, and Displace with its choices per material (smoke-remesh.mjs). Then Select on Model: faces selected by a
+// click (a face, a surface, a piece, a material, a part), removed, made a part, kept alone (smoke-select.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -38,6 +39,7 @@ import { smokePicture } from './smoke-picture.mjs';
 import { smokeMixing } from './smoke-mixing.mjs';
 import { smokeTexture } from './smoke-texture.mjs';
 import { smokeRemesh } from './smoke-remesh.mjs';
+import { smokeSelect } from './smoke-select.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
@@ -365,7 +367,7 @@ await page.goto(url);
   check(!(await page.$('#steps')) && !(await page.$('#chain')) && !(await page.$('#subtabs')), 'no steps in the header, chain over the view or second row of tabs');
   const numbered = await page.$$eval('#panel h2', (hs) => hs.filter((h) => /^\s*\d/.test(h.textContent)).length);
   const sections = await page.evaluate(() => [...document.querySelectorAll('#tab-model details.section > summary h2')].map((h) => h.textContent).join(', '));
-  check(numbered === 0 && sections === 'Open a model, Elements, Resize, Orientation', `the Model tab's sections fold, unnumbered: ${sections}`);
+  check(numbered === 0 && sections === 'Open a model, Elements, Select, Resize, Orientation', `the Model tab's sections fold, unnumbered: ${sections}`);
   check(await page.isVisible('#export-3mf') && await page.isHidden('#export-stl') && await page.isHidden('#export-mixing'), 'one main Save button, the other formats folded, mixing only for a mixing palette');
   check(await page.isDisabled('#tool-resize') && await page.isDisabled('#tool-flip') && await page.isHidden('#show-which'), 'the tools over the view wait for a model, and so does Original | Edited');
 }
@@ -2144,6 +2146,9 @@ await smokeTexture({ page, check, open, out, unzip });
   // no lithophane maker in the app any more (core/lithophane.ts and its worker job stay, with their unit test)
   check(!(await page.$('#relief-litho-run')) && !(await page.$('#litho-more')), 'no lithophane maker on any tab');
 }
+
+// Select on the Model tab: each way a click selects, and the selection removed, made a part or kept alone (smoke-select.mjs)
+await smokeSelect({ page, check, open, out, png });
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();
