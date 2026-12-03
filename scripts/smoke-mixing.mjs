@@ -1,8 +1,9 @@
-// Colour mixing in the built app (called from smoke.mjs): Prepare texture's
-// Colour mixing (CMYK + white) choosing from the built-in recipes, then from
-// a made-up recipe file in Bambu Studio's format given to Load recipes…, the
-// cube painted in those mixes and saved as a Bambu mixing 3MF (P3C), and the
-// project saved and opened again with its mixes.
+// Colour mixing in the built app (called from smoke.mjs): Paint custom
+// texture's Colour mixing (CMYK + white), on Texture's Advanced part, choosing
+// from the built-in recipes, then from a made-up recipe file in Bambu Studio's
+// format given to Load recipes…, the cube's material painted in those mixes
+// and saved as a Bambu mixing 3MF (P3C), and the project saved and opened
+// again with its mixes. (Colour mixing chosen on Basic: smoke-texture.mjs.)
 
 import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -64,10 +65,10 @@ export async function smokeMixing({ page, check, open, out, unzip }) {
   check(['M70-Y30', 'C55-Y45', 'C75-M25', 'Y5-W95'].every((id) => mixes.includes(id)), `the loaded recipes are chosen from, one for each colour of the texture: ${mixes.join(', ')}`);
   check(await page.isVisible('#tex-mix-builtin'), 'with a way back to the built-in recipes');
   await page.click('#tex-paint');
-  await page.waitForFunction(() => /Painted in|failed/.test(document.getElementById('paint-result').textContent + document.getElementById('status').textContent), null, { timeout: 60000 });
-  const painted = await page.evaluate(() => ({ names: window.modelPainter.names, palette: window.modelPainter.palette.length, mixing: !!window.modelPainter.plan?.mixing, codes: window.modelPainter.paint.codes.size }));
+  await page.waitForFunction(() => /painted in|was not painted|failed/i.test(document.getElementById('tex-custom-result').textContent + document.getElementById('status').textContent), null, { timeout: 60000 });
+  const painted = await page.evaluate(() => ({ names: window.modelPainter.names, palette: window.modelPainter.palette.length, mixing: !!window.modelPainter.mixUsed && !!window.modelPainter.materialPlans.get(0)?.mixing, codes: window.modelPainter.paint.codes.size }));
   check(painted.mixing && painted.names.length === painted.palette && painted.names.every((n) => ID.test(n)) && painted.codes > 0, `the cube is painted in the mixes, each colour named for its recipe: ${JSON.stringify(painted)}`);
-  check(/colour mix/.test(await page.textContent('#plan-info')), `the Textures tab says so: ${await page.textContent('#plan-info')}`);
+  check(/colour mix/.test(await page.textContent('#tex-custom-result')) && (await page.textContent('#tex-pick li[data-material="0"] .pick-state')) === 'Painted', `the Texture tab says so: ${await page.textContent('#tex-custom-result')}`);
   check(!(await page.isDisabled('#export-mixing')), 'Bambu mixing 3MF (P3C) can be saved');
 
   // saved as a P3C project
@@ -89,12 +90,12 @@ export async function smokeMixing({ page, check, open, out, unzip }) {
   check(/P3C mixing\.3mf: a Bambu Studio project for the P3C at 0\.16 mm/.test(await page.textContent('#export-info')), `the Save panel says what it is: ${await page.textContent('#export-info')}`);
 
   // a project keeps the mixes
-  const before = await page.evaluate(() => JSON.stringify({ names: window.modelPainter.names, palette: window.modelPainter.palette, mixing: window.modelPainter.plan?.mixing }));
+  const before = await page.evaluate(() => JSON.stringify({ names: window.modelPainter.names, palette: window.modelPainter.palette, mixing: window.modelPainter.mixUsed, plan: window.modelPainter.materialPlans.get(0)?.mixing }));
   const bytes = await page.evaluate(async () => Array.from(await window.modelPainter.projectFile()));
   await open(['cube.ply']);
   await page.evaluate(async (b) => { await window.modelPainter.openProject(Uint8Array.from(b), 'mixing.mpaint'); }, bytes);
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
-  const after = await page.evaluate(() => JSON.stringify({ names: window.modelPainter.names, palette: window.modelPainter.palette, mixing: window.modelPainter.plan?.mixing }));
+  const after = await page.evaluate(() => JSON.stringify({ names: window.modelPainter.names, palette: window.modelPainter.palette, mixing: window.modelPainter.mixUsed, plan: window.modelPainter.materialPlans.get(0)?.mixing }));
   check(after === before && !(await page.isDisabled('#export-mixing')), `a project opened again keeps its mixes and their recipes${after === before ? '' : `: ${before} / ${after}`}`);
   // more mixes than a slicer's 16 colours come back too (they were cut to 16, and the P3C printed the rest as colour 1)
   const many = await page.evaluate(async () => {

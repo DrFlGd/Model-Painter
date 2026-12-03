@@ -228,6 +228,39 @@ test('stamps: placed, moved, hidden, reordered, undone and baked, the paint unde
   assert.ok(Math.abs((areas(paint).get(2) ?? 0) - hand) < 0.5, 'removing the blue leaves the hand paint');
 });
 
+test('stamps: those on triangles painted again go, the paint left as it is; the others stay stamps; undo brings them back', () => {
+  const paint = new PaintModel(plate());
+  const stack = new StampStack(paint);
+  const put = (x: number, y: number, colour: number) => {
+    const n = nearest(paint.mesh, [x, y, 0]);
+    const r = makeStamp(paint, { name: `s${colour}`, kind: 'picture', layers: [box(4, colour)], width: 8, angle: 0, mode: 'projection', face: n.face, weights: n.weights, up: [0, 1, 0], look: [0, 0, -1] });
+    stack.add(r);
+    return r;
+  };
+  const left = put(-15, 0, 1), right = put(15, 0, 2);
+  const under = stack.under;
+  // the left half of the plate painted again (as one material is): only the left stamp lies on it
+  const chosen = new Uint8Array(paint.count);
+  const T = paint.mesh.triangles, P = paint.mesh.positions;
+  for (let f = 0; f < paint.count; f++) if (P[T[f * 3] * 3] + P[T[f * 3 + 1] * 3] + P[T[f * 3 + 2] * 3] < 0) chosen[f] = 1;
+  const before = areas(paint);
+  paint.snapshot('Paint custom texture');
+  assert.equal(stack.dropOn(chosen), 1);
+  assert.deepEqual(stack.records.map((r) => r.id), [right.id]);
+  assert.deepEqual([...areas(paint)], [...before], 'the paint is left as it is');
+  for (const f of stack.under.keys()) assert.ok(stack.footprint(right).includes(f), 'the paint under the stamps is kept only under the stamp kept');
+  assert.ok(stack.under.size > 0 && stack.under.size < under.size);
+  // the right stamp still moves as a stamp, its paint under it kept
+  stack.remove(right.id);
+  assert.ok(!areas(paint).has(2));
+  paint.undo(); // the remove
+  paint.undo(); // the drop
+  assert.deepEqual(stack.records.map((r) => r.id), [left.id, right.id]);
+  assert.equal(stack.under.size, under.size);
+  // nothing of it on the faces: nothing forgotten, no step
+  assert.equal(stack.dropOn(new Uint8Array(paint.count)), 0);
+});
+
 test('stamps: carried onto a model made from it, they stay stamps where they were, the paint under them kept', () => {
   const paint = new PaintModel(plate(30, 30));
   const stack = new StampStack(paint);

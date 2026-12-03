@@ -578,6 +578,25 @@ export class StampStack implements UndoState {
     this.written.clear();
   }
 
+  /**
+   * Forgets, in the step under way, the stamps lying on any triangle `faces`
+   * marks with 1 (shown or hidden), the paint left as it is: what drop()
+   * does for a change to the whole paint, for a change to those triangles
+   * alone (one material painted again from its texture). The other stamps
+   * stay stamps, with the paint under them. Returns how many were forgotten.
+   */
+  dropOn(faces: ArrayLike<number>): number {
+    const gone = this.records.filter((r) => Array.prototype.some.call(this.footprint(r), (f: number) => !!faces[f]));
+    if (!gone.length) return 0;
+    this.paint.rememberExtra();
+    this.records = this.records.filter((r) => !gone.includes(r));
+    // the paint under the stamps kept only where a stamp kept lies
+    const still = new Set<number>();
+    for (const r of this.records) for (const f of this.footprint(r)) still.add(f);
+    for (const f of [...this.base.keys()]) if (!still.has(f)) { this.base.delete(f); this.written.delete(f); }
+    return gone.length;
+  }
+
   /** Gives every colour another (`map[old] = new`), after the paint's own remap in the same step. */
   remap(map: ArrayLike<number>): void {
     if (!this.records.length && !this.base.size) return;

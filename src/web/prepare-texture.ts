@@ -19,7 +19,10 @@
 // Opened for some materials only (`only`), it shows their textures alone,
 // chooses the colours from them alone and hands back a plan for them, which
 // paints their faces alone. The suggestions and the plan come from
-// texture-plan.ts, which a panel uses without the dialog.
+// texture-plan.ts, which a panel uses without the dialog; the chips, the
+// words about the mixes and the spools are made here for both (colourChips,
+// mixSourceText, spoolList), so the Texture tab's Basic part shows them as
+// the dialog does.
 
 import { dialog, h, hex } from './prepare-image.ts';
 import { reducedPicture, MAX_COLOURS, type Picture, type TextureSettings } from '../core/texpaint.ts';
@@ -43,6 +46,80 @@ export function mixWords(id: string): string {
   if (!r) return id;
   if (r.roles.length === 1) return `${ROLE_NAMES[r.roles[0]].toLowerCase()} on its own`;
   return r.roles.map((role, i) => `${r.weights[i]} % ${ROLE_NAMES[role].toLowerCase()}`).join(', ');
+}
+
+/** Colour mixing as it starts: the default number of mixes from the recipes in use, with their spools. */
+export function defaultMix(): MixPlan {
+  const set = mixRecipes();
+  return { count: DEFAULT_MIXES, pure: false, spools: { ...(set.spools ?? DEFAULT_SPOOLS) }, source: set.name };
+}
+
+/** Where the mixes come from, in words (the dialog's and the Texture tab's). */
+export function mixSourceText(): string {
+  const set = mixRecipes();
+  return `${set.recipes.length} mixes to choose from: ${set.name}. Mix recipes and their colours from Bambu Studio (standard_color_recipes.json), measured with Bambu PLA Palette; your own filaments may print a little differently.`;
+}
+
+/** The five spools as the filaments they are (1 cyan … 5 white), each in its colour. */
+export function spoolList(spools: Spools): HTMLElement {
+  return h('div', { class: 'tex-spools' }, ...ROLES.map((role, i) => h('span', { class: 'tex-spool', title: `${ROLE_NAMES[role]} spool, filament ${i + 1}: ${spools[role].toUpperCase()}` },
+    h('i', { class: 'spool-swatch', style: { background: spools[role] } }), h('span', { class: 'small' }, `${i + 1} ${ROLE_NAMES[role]}`))));
+}
+
+/** What the chips of a plan do: read the entries as they are now, and hand back the entries as a chip changed them. */
+export interface ChipHost {
+  entries: () => ColourEntry[] | null;
+  /** `done`: the change is finished (draw the chips again); false while a colour is still being picked */
+  change: (next: ColourEntry[], done: boolean) => void;
+  /** a picked colour (📌) let go: the dialog's, where clicking the texture picks colours */
+  unpick?: (e: ColourEntry) => void;
+}
+
+/**
+ * A chip per colour of a plan, as Prepare texture shows them and the Texture
+ * tab too: a plain colour with its swatch to change it (and ↺ back to the
+ * suggestion), a colour mix named for its recipe; clicking one leaves it out
+ * or keeps it again.
+ */
+export function colourChips(host: ChipHost): HTMLElement[] {
+  const list = host.entries() ?? [];
+  const toggle = (i: number) => { const now = host.entries(); if (now?.[i]) host.change(keepEntry(now, i, !now[i].keep), true); };
+  const share = (e: ColourEntry) => `${(e.coverage * 100).toFixed(e.coverage < 0.1 ? 1 : 0)} %`;
+  return list.map((e, i) => {
+    const c = e.edited ?? e.rgb;
+    if (e.mix) {
+      // a mix is its recipe: its colour is what it prints, so it isn't changed here
+      return h('span', { class: `chip tex-chip tex-mix ${e.keep ? 'on' : ''} ${e.picked ? 'picked' : ''}`, 'data-mix': e.mix },
+        h('i', { class: 'chip-colour', style: { background: hex(c) } }),
+        h('button', {
+          type: 'button', class: 'chip-toggle', 'aria-pressed': String(e.keep),
+          title: `${e.keep ? 'Leave out' : 'Keep'} ${e.mix}: ${mixWords(e.mix)}, shown as ${hex(c).toUpperCase()}`,
+          onclick: () => toggle(i),
+        }, `${e.picked ? '📌 ' : ''}${e.mix} · ${share(e)}`),
+        e.picked && host.unpick ? h('button', { type: 'button', class: 'chip-reset chip-unpick', title: 'Stop keeping the colour picked here', onclick: () => host.unpick!(e) }, '×') : null);
+    }
+    const colour = h('input', { type: 'color', class: 'chip-colour', value: hex(c), title: 'Change this colour', 'aria-label': `Change colour ${i + 1}` });
+    const label = h('button', {
+      type: 'button', class: 'chip-toggle', 'aria-pressed': String(e.keep),
+      title: `${e.keep ? 'Leave out' : 'Keep'} ${hex(c).toUpperCase()}${e.edited ? ` (suggested ${hex(e.rgb).toUpperCase()})` : ''}`,
+      onclick: () => toggle(i),
+    }, `${e.picked ? '📌 ' : ''}${hex(c).toUpperCase()} · ${share(e)}`);
+    const pick = (done: boolean) => {
+      const now = host.entries();
+      if (!now?.[i]) return;
+      const next = setEntryColour(now, i, parseHex(colour.value));
+      // while the picker is open only this chip's words change; the chips are drawn again when it is done
+      label.textContent = `${e.picked ? '📌 ' : ''}${colour.value.toUpperCase()} · ${share(e)}`;
+      host.change(next, done);
+    };
+    colour.addEventListener('input', () => pick(false));
+    colour.addEventListener('change', () => pick(true));
+    return h('span', { class: `chip tex-chip ${e.keep ? 'on' : ''} ${e.picked ? 'picked' : ''} ${e.edited ? 'edited' : ''}` },
+      colour,
+      label,
+      e.picked && host.unpick ? h('button', { type: 'button', class: 'chip-reset chip-unpick', title: 'Stop keeping this colour: let the colours be chosen without it', onclick: () => host.unpick!(e) }, '×') : null,
+      e.edited ? h('button', { type: 'button', class: 'chip-reset', title: 'Back to the suggested colour', onclick: () => { const now = host.entries(); if (now?.[i]) host.change(setEntryColour(now, i, null), true); } }, '↺') : null);
+  });
 }
 
 function drawPicture(canvas: HTMLCanvasElement, p: Picture) {
@@ -69,10 +146,7 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
     if (forOnly) textures = textures.filter((t) => forOnly.includes(t.material));
     let s: TextureSettings = suggestSettings(initial?.settings);
     let mode: 'palette' | 'mixing' = initial?.mixing ? 'mixing' : 'palette';
-    const recipes0 = mixRecipes();
-    const mix: MixPlan = initial?.mixing
-      ? { ...initial.mixing, spools: { ...initial.mixing.spools } }
-      : { count: DEFAULT_MIXES, pure: false, spools: { ...(recipes0.spools ?? DEFAULT_SPOOLS) }, source: recipes0.name };
+    const mix: MixPlan = initial?.mixing ? { ...initial.mixing, spools: { ...initial.mixing.spools } } : defaultMix();
     let entries: ColourEntry[] | null = initial?.entries.length && sameMaterials(initial.only, forOnly) ? initial.entries.map((e) => ({ ...e })) : null;
     let answer: TexturePlan | null = null;
     let shown = 0;
@@ -135,8 +209,7 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
     const source = h('p', { class: 'small muted', id: 'tex-mix-source' });
     const builtIn = h('button', { type: 'button', id: 'tex-mix-builtin', title: 'Choose from the recipes built in again' }, 'Built-in recipes');
     const showSource = () => {
-      const set = mixRecipes();
-      source.textContent = `${set.recipes.length} mixes to choose from: ${set.name}. Mix recipes and their colours from Bambu Studio (standard_color_recipes.json), measured with Bambu PLA Palette; your own filaments may print a little differently.`;
+      source.textContent = mixSourceText();
       builtIn.classList.toggle('hidden', !recipesLoaded());
     };
     const takeSpools = (sp: Spools | null) => {
@@ -255,30 +328,10 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
 
     function drawChips() {
       if (!entries) { chips.replaceChildren(h('span', { class: 'small muted' }, 'Choosing colours…')); return; }
-      chips.replaceChildren(...entries.map((e, i) => {
-        const c = e.edited ?? e.rgb;
-        if (e.mix) {
-          // a mix is its recipe: its colour is what it prints, so it isn't changed here
-          return h('span', { class: `chip tex-chip tex-mix ${e.keep ? 'on' : ''} ${e.picked ? 'picked' : ''}`, 'data-mix': e.mix },
-            h('i', { class: 'chip-colour', style: { background: hex(c) } }),
-            h('button', {
-              type: 'button', class: 'chip-toggle', 'aria-pressed': String(e.keep),
-              title: `${e.keep ? 'Leave out' : 'Keep'} ${e.mix}: ${mixWords(e.mix)}, shown as ${hex(c).toUpperCase()}`,
-              onclick: () => { entries = keepEntry(entries!, i, !entries![i].keep); drawChips(); redraw(); },
-            }, `${e.picked ? '📌 ' : ''}${e.mix} · ${(e.coverage * 100).toFixed(e.coverage < 0.1 ? 1 : 0)} %`),
-            e.picked ? h('button', { type: 'button', class: 'chip-reset chip-unpick', title: 'Stop keeping the colour picked here', onclick: () => unpickMix(e) }, '×') : null);
-        }
-        const colour = h('input', { type: 'color', class: 'chip-colour', value: hex(c), title: 'Change this colour', 'aria-label': `Change colour ${i + 1}` });
-        colour.addEventListener('input', () => { entries = setEntryColour(entries!, i, parseHex(colour.value)); drawChips(); redraw(); });
-        return h('span', { class: `chip tex-chip ${e.keep ? 'on' : ''} ${e.picked ? 'picked' : ''}` },
-          colour,
-          h('button', {
-            type: 'button', class: 'chip-toggle', 'aria-pressed': String(e.keep),
-            title: `${e.keep ? 'Leave out' : 'Keep'} ${hex(c).toUpperCase()}${e.edited ? ` (suggested ${hex(e.rgb).toUpperCase()})` : ''}`,
-            onclick: () => { entries = keepEntry(entries!, i, !entries![i].keep); drawChips(); redraw(); },
-          }, `${e.picked ? '📌 ' : ''}${hex(c).toUpperCase()} · ${(e.coverage * 100).toFixed(e.coverage < 0.1 ? 1 : 0)} %`),
-          e.picked ? h('button', { type: 'button', class: 'chip-reset chip-unpick', title: 'Stop keeping this colour: let the colours be chosen without it', onclick: () => unpick(e.rgb) }, '×') : null,
-          e.edited ? h('button', { type: 'button', class: 'chip-reset', title: 'Back to the suggested colour', onclick: () => { entries = setEntryColour(entries!, i, null); drawChips(); redraw(); } }, '↺') : null);
+      chips.replaceChildren(...colourChips({
+        entries: () => entries,
+        change: (next, done) => { entries = next; if (done) drawChips(); else paintButton.disabled = !entries.some((e) => e.keep); redraw(); },
+        unpick: (e) => (e.mix ? unpickMix(e) : unpick(e.rgb)),
       }));
       const kept = entries.filter((e) => e.keep).length;
       paintButton.disabled = kept === 0;

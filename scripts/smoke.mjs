@@ -20,7 +20,8 @@
 // body in a coat with a cape repaired on the Repair tab. The cube is painted
 // from a photo of itself, and Generate a picture asks a local generator the
 // test answers (smoke-picture.mjs). The cube is painted in colour mixes and
-// saved for the P3C (smoke-mixing.mjs). Last, the Remesh tab: colours raised
+// saved for the P3C (smoke-mixing.mjs), and the Texture tab's planned colours
+// and one material painted on its own (smoke-texture.mjs). Last, the Remesh tab: colours raised
 // and sunk (an inlay saved by Split by colour), undone, knurling,
 // simplifying, and the walls measured on Print Review. Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
@@ -34,6 +35,7 @@ import { deflateSync, inflateRawSync } from 'node:zlib';
 import { smokeInfra } from './smoke-infra.mjs';
 import { smokePicture } from './smoke-picture.mjs';
 import { smokeMixing } from './smoke-mixing.mjs';
+import { smokeTexture } from './smoke-texture.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
@@ -105,6 +107,13 @@ const obj = ['mtllib cube.mtl', ...C.map((p) => `v ${p.map((v) => v * s).join(' 
   ...QUADS.map((q) => `f ${q.map((v, k) => `${v + 1}/${k + 1}`).join(' ')}`)].join('\n');
 writeFileSync(join(out, 'cube.obj'), obj);
 writeFileSync(join(out, 'cube.mtl'), 'newmtl Body\nKd 1 1 1\nmap_Kd quarters.png\n');
+// for Texture's Advanced part: the cube with two textured materials, three sides each, the second in yellow and purple
+// stripes (left and right halves), to paint one material on its own
+writeFileSync(join(out, 'stripes.png'), png(64, 64, (x) => (x < 32 ? [240, 200, 30, 255] : [120, 40, 160, 255])));
+writeFileSync(join(out, 'two.obj'), ['mtllib two.mtl', ...C.map((p) => `v ${p.map((v) => v * s).join(' ')}`), ...UV.map((t) => `vt ${t.join(' ')}`),
+  'usemtl Body', ...QUADS.slice(0, 3).map((q) => `f ${q.map((v, k) => `${v + 1}/${k + 1}`).join(' ')}`),
+  'usemtl Trim', ...QUADS.slice(3).map((q) => `f ${q.map((v, k) => `${v + 1}/${k + 1}`).join(' ')}`)].join('\n'));
+writeFileSync(join(out, 'two.mtl'), 'newmtl Body\nKd 1 1 1\nmap_Kd quarters.png\nnewmtl Trim\nKd 1 1 1\nmap_Kd stripes.png\n');
 // for the Repair tab: two textured cubes pushed into each other (each its own object) and an open sheet hanging off
 // one (a cape), Y up as OBJ has it: 26 triangles, 4 open edges
 {
@@ -1581,6 +1590,10 @@ await smokePicture({ page, check, open, out });
 
 // colour mixing: Prepare texture choosing colour mixes, recipes loaded from a file, the Bambu mixing 3MF (P3C) and a project keeping them (smoke-mixing.mjs)
 await smokeMixing({ page, check, open, out, unzip });
+
+// the Texture tab: the colours planned on Basic as chips (changed, left out, chosen afresh, in colour mixing too, kept
+// by a project), and Advanced painting one material of two on its own, merged into the paint there (smoke-texture.mjs)
+await smokeTexture({ page, check, open, out, unzip });
 
 // printing: My filaments, the palette matched to the catalogue and undone, the shopping list, a palette suggested;
 // the Print tab's colour-change plan, bands by layer, checks and heatmap; turning by any angle, mirroring, least support

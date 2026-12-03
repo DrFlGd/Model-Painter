@@ -342,11 +342,26 @@
             </div>
             <div class="step" data-fold="tex-colours">
               <h2>Colours</h2>
-              <div class="slider">
+              <div class="segmented radios" id="tex-basic-mode" role="radiogroup" aria-label="How the colours are printed">
+                <label title="A filament per colour, up to 16"><input type="radio" name="tex-basic-mode" id="tex-basic-mode-palette" value="palette" checked /><span>Colours</span></label>
+                <label title="For a printer that mixes cyan, magenta, yellow, black and white: 8 to 64 colours, each a mix of them"><input type="radio" name="tex-basic-mode" id="tex-basic-mode-mixing" value="mixing" /><span>Colour mixing (CMYK + white)</span></label>
+              </div>
+              <div class="slider" id="tex-count-row">
                 <div class="slider-head"><span>Colours</span><span class="val"><input type="number" id="tex-count-num" step="1" min="1" max="16" /></span></div>
                 <input type="range" id="tex-count" min="1" max="16" step="1" value="4" />
               </div>
-              <div id="plan-colours" class="plan-colours"></div>
+              <div class="slider hidden" id="tex-mix-count-row">
+                <div class="slider-head"><span>Colours (mixes)</span><span class="val"><input type="number" id="tex-mix-count-num" step="1" min="8" max="64" /></span></div>
+                <input type="range" id="tex-mix-count" min="8" max="64" step="1" value="32" />
+              </div>
+              <div id="tex-mix-info" class="hidden">
+                <span class="field-label">The spools, filaments 1 to 5</span>
+                <div id="tex-basic-spools"></div>
+                <p id="tex-basic-mix-source" class="small muted"></p>
+              </div>
+              <div id="plan-colours" class="plan-colours" aria-live="polite"></div>
+              <p id="plan-help" class="small muted hidden"></p>
+              <div class="row"><button type="button" id="plan-afresh" disabled title="Forget the changes made to the colours and choose them from the textures again">Choose afresh</button></div>
               <p id="plan-info" class="small muted">The colours are chosen from the textures, by how much of the model each covers.</p>
             </div>
             <div class="step" data-fold="tex-paint">
@@ -360,13 +375,14 @@
           <div id="tex-advanced" role="tabpanel" aria-labelledby="tex-sub-advanced" class="hidden">
             <div class="step" data-fold="tex-pick">
               <h2>Materials</h2>
+              <p class="small muted">One texture at a time: pick a material, then paint it on its own. The paint on the other materials stays as it is.</p>
               <ul id="tex-pick" class="pick-list" role="listbox" aria-label="Materials"><li class="small muted">Open a model first.</li></ul>
-              <div class="row"><button type="button" id="tex-pick-choose" disabled title="Pick the picture the material chosen above is coloured with">Choose its texture…</button></div>
             </div>
             <div class="step" data-fold="tex-custom">
               <h2>Paint custom texture</h2>
-              <p class="small muted">Choose the colours, clean-up and detail yourself, with the texture and the result side by side, then paint.</p>
-              <div class="row"><button id="prepare-texture" disabled title="Colours, cleanup and detail, with the texture and the result side by side">Paint custom texture…</button></div>
+              <p class="small muted">Choose the colours, clean-up and detail for the material picked above, with its texture and the result side by side, then paint it. Its colours join the model's palette.</p>
+              <div class="row"><button id="prepare-texture" disabled title="Colours, cleanup and detail for the material picked, with its texture and the result side by side">Paint custom texture…</button></div>
+              <p id="tex-custom-result" class="small muted"></p>
             </div>
             <div class="step" data-fold="tex-photo">
               <h2>From a photo or a generated picture</h2>
