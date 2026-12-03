@@ -596,7 +596,10 @@ function renderMaterials() {
   if (!loaded) { box.replaceChildren(h('p', { class: 'small muted' }, 'Open a model first.')); return; }
   const l = loaded;
   // the colour textures the file lists for the model (docs/INTERCHANGE.md §4.5): any of them for any material
-  const listed = (l.model.textures ?? []).filter((t) => t.role === 'colour' && t.texture.bytes).map((t) => t.texture);
+  // (those it couldn't tell the role of come after: a skin whose name doesn't say it is a colour texture is among them)
+  const withBytes = (l.model.textures ?? []).filter((t) => t.texture.bytes);
+  const listed = withBytes.filter((t) => t.role === 'colour').map((t) => t.texture);
+  const unsure = withBytes.filter((t) => t.role === 'other').map((t) => t.texture);
   box.replaceChildren(...l.model.materials.map((m, i) => {
     const thumb = h('div', { class: 'material-thumb' });
     const pic = l.pictures[i];
@@ -621,7 +624,7 @@ function renderMaterials() {
       ? h('div', { class: `material-tex ${m.texture.bytes && pic ? '' : 'missing'}` }, m.texture.bytes && pic ? `${m.texture.name}, ${pic.width} × ${pic.height}${m.texture.path && m.texture.path.includes('/') ? ` (${m.texture.path})` : ''}` : `${m.texture.name}: ${m.note ?? 'not found'}`)
       : h('div', { class: 'material-tex' }, m.colour ? `No texture; colour ${hex(m.colour).toUpperCase()}` : 'No texture');
     const note = m.note && pic ? h('div', { class: 'material-tex missing' }, m.note) : null;
-    const choose = listed.length ? textureMenu(i, m.name, listed, pic ? 'Other texture…' : 'Choose texture…')
+    const choose = listed.length + unsure.length ? textureMenu(i, m.name, listed, unsure, pic ? 'Other texture…' : 'Choose texture…')
       : h('button', { type: 'button', title: 'Pick the picture this material is coloured with', onclick: () => chooseTexture(i) }, pic ? 'Other texture…' : 'Choose texture…');
     return h('div', { class: 'material' }, thumb,
       h('div', { class: 'material-name', title: m.name }, m.name),
@@ -631,16 +634,18 @@ function renderMaterials() {
 }
 
 /** A material's other texture: one of the model's listed colour textures, by name, or a picture from a file. */
-function textureMenu(i: number, name: string, listed: TextureRef[], label: string): HTMLSelectElement {
+function textureMenu(i: number, name: string, listed: TextureRef[], unsure: TextureRef[], label: string): HTMLSelectElement {
+  const all = [...listed, ...unsure];
   const select = h('select', { 'aria-label': `Another texture for ${name}`, title: 'Pick the picture this material is coloured with: one the model came with, or one from a file' },
     h('option', { value: '', selected: true }, label),
     ...listed.map((t, k) => h('option', { value: String(k) }, t.name)),
+    ...(unsure.length ? [h('optgroup', { label: 'Other pictures in the file' }, ...unsure.map((t, k) => h('option', { value: String(listed.length + k) }, t.name)))] : []),
     h('option', { value: 'file' }, 'From a file…'));
   select.onchange = () => {
     const v = select.value;
     select.value = '';
     if (v === 'file') { void chooseTexture(i); return; }
-    const t = listed[Number(v)];
+    const t = all[Number(v)];
     if (!t?.bytes) return;
     choosingFor = i;
     void textureFromBytes(t.name, t.bytes);
