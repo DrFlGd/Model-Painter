@@ -17,6 +17,8 @@ export const VIEWS = {
   left: new THREE.Vector3(-1, 0, 0),
   right: new THREE.Vector3(1, 0, 0),
   top: new THREE.Vector3(0, -0.002, 1),
+  /** straight up from under the plate, tipped a hair towards the front, so the front shows at the top */
+  bottom: new THREE.Vector3(0, -0.002, -1),
 } as const;
 export type ViewName = keyof typeof VIEWS;
 
@@ -88,7 +90,13 @@ export class Stage {
   }
 
   setTheme(dark: boolean): void {
-    this.scene.background = new THREE.Color(dark ? 0x16191e : 0xeef0f3);
+    // the view's ground is the theme's --view when it has one
+    let ground: THREE.Color | null = null;
+    try {
+      const v = getComputedStyle(document.documentElement).getPropertyValue('--view').trim();
+      if (/^(#[0-9a-f]{3,8}|rgba?\()/i.test(v)) ground = new THREE.Color(v);
+    } catch { /* the colour below */ }
+    this.scene.background = ground ?? new THREE.Color(dark ? 0x16191e : 0xeef0f3);
     this.plateColours = dark ? [0x2c323b, 0x22272e] : [0xc9ced6, 0xdde1e6];
     this.setPlate(this.plateSize);
     this.render();

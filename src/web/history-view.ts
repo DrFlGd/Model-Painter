@@ -1,5 +1,6 @@
-// The History panel: every undo step of the paint (core/paint-model.ts keeps
-// them as a tree) with its name and a small picture of the model after it.
+// The paint history, under History in the Scene panel: every undo step of the
+// paint (core/paint-model.ts keeps them as a tree) on a timeline, each with an
+// icon for what it did, its name and a small picture of the model after it.
 // Click a step to go back (or forward) to it. Painting after going back
 // starts a branch; the steps left behind stay in the list, indented under the
 // step they branched from, and a click brings them back too. The pictures
@@ -7,6 +8,7 @@
 
 import type { PaintModel } from '../core/paint-model.ts';
 import { h } from './prepare-image.ts';
+import { icon, type IconName } from './icons.ts';
 import './infra.css';
 
 export interface HistoryHost {
@@ -17,6 +19,23 @@ export interface HistoryHost {
   went(): void;
   /** whether a stroke is under way (no pictures then) */
   busy(): boolean;
+}
+
+/** The icon of a paint step, from its name (Brush · colour 3, Fill part · colour 2, Stamp…). */
+export function paintStepIcon(label: string): IconName {
+  const l = label.toLowerCase();
+  if (l === 'start') return 'opened';
+  if (l.startsWith('brush')) return 'brush';
+  if (l.startsWith('fill part') || l.startsWith('whole part')) return 'wholePart';
+  if (l.startsWith('fill')) return 'fill';
+  if (l.startsWith('stamp')) return 'stamp';
+  if (l.startsWith('text')) return 'text';
+  if (l.includes('photo')) return 'photo';
+  if (l.includes('texture')) return 'texture';
+  if (l.startsWith('colour') || l.includes('palette') || l.includes('merge')) return 'spool';
+  if (l.includes('erase') || l.includes('clean')) return 'erase';
+  if (l.includes('band') || l.includes('layer')) return 'layers';
+  return 'paint';
 }
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -69,9 +88,11 @@ export class HistoryPanel {
         title: e.current ? 'The paint as it is now' : e.undone ? `Bring back the paint after this step (${e.depth ? 'a branch left behind' : 'undone'})` : 'Go back to the paint after this step',
         onclick: () => { if (!e.current && paint.goTo(e.id)) { this.host.went(); this.render(); } },
       },
-      e.thumb ? h('img', { src: e.thumb, alt: '', width: '40', height: '40' }) : h('span', { class: 'history-blank' }),
-      h('span', { class: 'history-label' }, i === 0 ? (e.label === 'Start' ? 'Start' : `${e.label} (oldest kept)`) : e.label),
-      h('span', { class: 'history-time small muted' }, time(e.at)));
+      h('span', { class: 'history-icon', 'aria-hidden': 'true' }, icon(paintStepIcon(e.label), 16)),
+      h('span', { class: 'history-text' },
+        h('span', { class: 'history-label' }, i === 0 ? (e.label === 'Start' ? 'Start' : `${e.label} (oldest kept)`) : e.label),
+        h('span', { class: 'history-time small muted' }, e.current ? `now, ${time(e.at)}` : time(e.at))),
+      e.thumb ? h('img', { src: e.thumb, alt: '', width: '32', height: '32' }) : h('span', { class: 'history-blank' }));
       const li = h('li', { class: `${e.current ? 'current' : ''} ${e.undone ? 'undone' : ''} ${e.depth ? 'branch' : ''}`.trim() }, button);
       li.style.setProperty('--depth', String(e.depth));
       return li;

@@ -3,7 +3,7 @@
 // round it; the piece it is in; its material; its part), Shift adding and
 // Alt taking away, grown, shrunk, inverted; what a click would select shown
 // as the pointer moves over the model. The selection is then removed, made a
-// part of its own (listed under Elements), or kept with everything else
+// part of its own (listed in Scene, on the right), or kept with everything else
 // removed: each a step of the clean-up (core/clean/steps.ts), so it can be
 // taken away on History, and the model's UVs, materials, maps and paint stay
 // with the faces that remain.
@@ -23,7 +23,7 @@ const MODE_INFO: Record<SelectMode, string> = {
   surface: 'Click a face: the faces joined to it across edges bending less than the angle. Compared with the face clicked, it keeps to that face\'s direction and cannot creep round a curve; compared with the neighbour, it follows a curve as far as it goes.',
   piece: 'Click a face: everything joined to it. Vertices this close count as joined, since game models split them at UV seams and hard edges.',
   material: 'Click a face: every face of its material.',
-  part: 'Click a face: the whole part it is in, as listed under Elements.',
+  part: 'Click a face: the whole part it is in, as listed in Scene, on the right.',
 };
 /** faces on a model beyond which what a click would select is not shown as the pointer moves */
 const HOVER_MAX_FACES = 1_500_000;
@@ -367,7 +367,7 @@ function askName(suggested: string, faces: number): Promise<string | null> {
     const yes = () => { answer = input.value.trim() || suggested; d.close(); };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); yes(); } });
     d.body.append(
-      h('p', null, `The ${plural(faces, 'face')} selected become a part of their own, listed under Elements, where you can leave it out. Take it away on History and they are back in the parts they came from.`),
+      h('p', null, `The ${plural(faces, 'face')} selected become a part of their own, listed in Scene, on the right, where its eye leaves it out. Take it away under History there and they are back in the parts they came from.`),
       h('label', { class: 'field-label', for: 'select-part-name' }, 'Name'), input,
     );
     d.footer.append(

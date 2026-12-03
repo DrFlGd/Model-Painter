@@ -4,8 +4,8 @@
 // faces that does not turn the view; a surface with each of its settings; a
 // piece; a material; a part), what a click would select shown on hover,
 // Shift adding and Alt taking away, Grow, Shrink, Invert and Clear; then
-// each action: Make it a part (named, listed under Elements, hovered, left
-// out and put back, filled by Paint's Whole part), Remove, Keep only this,
+// each action: Make it a part (named, listed in Scene on the right, hovered,
+// left out and put back by its eye, filled by Paint's Whole part), Remove, Keep only this,
 // taken away on History; a project keeping the part; Make watertight
 // carrying it, and Select saying to start from the original. Last, a plate
 // with a height map displaced with a part made and faces removed: the same
@@ -21,6 +21,10 @@ async function goTab(page, t) {
 }
 const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
 const goRight = (page, t) => page.click(`#right-tabs button[data-rtab="${t}"]`);
+// a side to look from, pressed as the View menu presses it (the cube's face may be turned away)
+const lookFrom = (page, view) => page.$eval(`#views button[data-view="${view}"]`, (b) => b.click());
+// the parts listed in Scene: name, faces, and what more the row says (made under Select, left out)
+const partRows = (page) => page.$$eval('#clean-parts li', (ls) => ls.map((l) => `${l.querySelector('.part-name').firstChild.textContent}|${l.querySelector('.part-faces').dataset.faces}|${l.querySelector('.part-name small')?.textContent ?? ''}`));
 
 /** A GLB of `json` and its binary chunk. */
 function glb(json, bin) {
@@ -96,7 +100,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
   selectFixtures(out, png);
   const info = await open(['house.obj', 'house.mtl']);
   check(/60 triangles/.test(info), `the house opens: ${info}`);
-  await page.click('#views button[data-view="front"]');
+  await lookFrom(page, 'front');
   const selected = () => page.evaluate(() => { const m = window.modelPainter.selectTool.mask; let n = 0; for (const x of m) n += x; return n; });
   const pickedText = () => page.textContent('#clean-picked');
   // a face of the model shown that `spec` asks for, seen in the view: its place on the screen
@@ -124,9 +128,9 @@ export async function smokeSelect({ page, check, open, out, png }) {
   const mode = (m) => page.click(`label:has(#select-mode-${m})`);
   const selectOn = async () => { if ((await page.getAttribute('#clean-pick', 'aria-pressed')) !== 'true') await page.click('#clean-pick'); };
 
-  // the section, after Elements; nothing to select before it is turned on
+  // the section, after Open a model (the parts are in Scene, on the right); nothing to select before it is turned on
   const sections = await page.evaluate(() => [...document.querySelectorAll('#tab-model details.section > summary h2')].map((h) => h.textContent).join(', '));
-  check(sections === 'Open a model, Elements, Select, Resize, Orientation', `Select is a section of Model, after Elements: ${sections}`);
+  check(sections === 'Open a model, Select, Resize, Orientation', `Select is a section of Model, after Open a model: ${sections}`);
   check(await page.isChecked('#select-mode-surface') && await page.isChecked('#select-compare-clicked') && await page.isChecked('#select-stop-material') && !(await page.isChecked('#select-stop-seams')),
     'it starts on Surface, compared with the face clicked, stopping at another material and not at UV seams');
   check(/use Select on the Model tab/.test(await page.textContent('#clean-pick-moved')), 'Repair says where picking faces went');
@@ -208,7 +212,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await page.mouse.click(shed.x, shed.y);
   check((await selected()) === 12, `a part: the shed: ${await selected()}`);
 
-  // Make it a part: named, listed under Elements with its faces, hovered, left out and put back
+  // Make it a part: named, listed in Scene with its faces, hovered, left out and put back by its eye
   const faces = () => page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
   await mode('surface');
   await page.mouse.click(wall.x, wall.y);
@@ -218,16 +222,17 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await page.fill('#select-part-name', 'Front');
   await page.click('#select-part-yes');
   await page.waitForFunction(() => document.querySelectorAll('#clean-parts li').length === 3, null, { timeout: 30000 });
-  const parts = await page.$$eval('#clean-parts li', (ls) => ls.map((l) => l.textContent));
+  const parts = await partRows(page);
   const model = () => page.evaluate(() => { const m = window.modelPainter.loaded.model; return { n: m.faceGroup.length, front: Array.from(m.faceGroup).filter((g) => g === 2).length, names: m.groupNames }; });
-  check(/Front8 faces, made under Select/.test(parts[2]) && /Part 140 faces/.test(parts[0]) && JSON.stringify(await model()) === '{"n":60,"front":8,"names":["","","Front"]}' && /Part made: Front: 8 faces/.test(await page.textContent('#status')),
-    `the part is made and listed under Elements: ${parts.join(' | ')}; ${JSON.stringify(await model())}`);
+  check(parts[2] === 'Front|8|made under Select' && parts[0] === 'Part 1|40|' && JSON.stringify(await model()) === '{"n":60,"front":8,"names":["","","Front"]}' && /Part made: Front: 8 faces/.test(await page.textContent('#status')),
+    `the part is made and listed in Scene: ${parts.join(' / ')}; ${JSON.stringify(await model())}`);
+  await goRight(page, 'history');
   await page.hover('#clean-parts li[data-part="2"]');
   check(await page.evaluate(() => window.modelPainter.cleanTab.hoverOverlay.mesh.geometry.attributes.position?.count / 3) === 8, 'hovering the part shows it');
-  await page.uncheck('#clean-parts li[data-part="2"] input');
+  await page.click('#clean-parts li[data-part="2"] .eye');
   await page.waitForFunction(() => window.modelPainter.loaded.model.mesh.triangles.length / 3 === 52, null, { timeout: 30000 });
-  check(/8 faces, made under Select/.test(await page.textContent('#clean-parts li[data-part="2"]')) && !(await page.isChecked('#clean-parts li[data-part="2"] input')), 'unticked, it is left out and still listed');
-  await page.check('#clean-parts li[data-part="2"] input');
+  check((await partRows(page))[2] === 'Front|8|made under Select, left out' && (await page.getAttribute('#clean-parts li[data-part="2"] .eye', 'aria-pressed')) === 'false', 'its eye shut, it is left out and still listed');
+  await page.click('#clean-parts li[data-part="2"] .eye');
   await page.waitForFunction(() => window.modelPainter.loaded.model.mesh.triangles.length / 3 === 60, null, { timeout: 30000 });
   check((await model()).front === 8, 'ticked again, it is back');
 
@@ -249,7 +254,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await page.waitForFunction(() => window.modelPainter.loaded.model.mesh.triangles.length / 3 === 48, null, { timeout: 30000 });
   await mode('material');
   const roofless = await faces();
-  await page.click('#views button[data-view="top"]');
+  await lookFrom(page, 'top');
   const roof = await face({ material: 1 });
   await page.mouse.click(roof.x, roof.y);
   check((await selected()) === 8, `the roof selected: ${await selected()}`);
@@ -268,8 +273,8 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await page.evaluate(async (b) => { await window.modelPainter.openProject(Uint8Array.from(b), 'house.mpaint'); }, bytes);
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   await goTab(page, 'model');
-  const reopened = await page.$$eval('#clean-parts li', (ls) => ls.map((l) => l.textContent));
-  check(reopened.length === 3 && /Front8 faces/.test(reopened[2]) && (await model()).front === 8 && (await page.locator('#clean-steps li').count()) === 2, `a project reopened has the part and the steps: ${reopened.join(' | ')}`);
+  const reopened = await partRows(page);
+  check(reopened.length === 3 && /^Front\|8\|/.test(reopened[2]) && (await model()).front === 8 && (await page.locator('#clean-steps li').count()) === 2, `a project reopened has the part and the steps: ${reopened.join(' | ')}`);
 
   // taking the part's step away: its faces are back in the house
   await goRight(page, 'history');
@@ -278,7 +283,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
   check(!/Front/.test(await page.textContent('#clean-parts')) && (await page.locator('#clean-parts li').count()) === 2 && (await model()).front === 0, `the part's step taken away: its faces are the house's again (${await page.textContent('#clean-parts')})`);
 
   // made again, then Make watertight carries it to the edited model; Select then says to start from the original
-  await page.click('#views button[data-view="front"]');
+  await lookFrom(page, 'front');
   await selectOn();
   await mode('surface');
   const wall2 = await face({ group: 0, material: 0 });
@@ -355,7 +360,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
     `Displace raises the disc the same with a part made and faces removed: ${JSON.stringify({ plain, stepped })}`);
   check(stepped.part > 20 && stepped.partLeft && JSON.stringify(stepped.names) === '["","Left half"]', `and the part made is a part of the displaced model still: ${stepped.part} faces, names ${JSON.stringify(stepped.names)}`);
   await goTab(page, 'model');
-  check(/Left half/.test(await page.textContent('#clean-parts')), `Elements lists it on the displaced model: ${await page.textContent('#clean-parts')}`);
+  check(/Left half/.test(await page.textContent('#clean-parts')), `Scene lists it on the displaced model: ${await page.textContent('#clean-parts')}`);
   // a step on the original after a Remesh step on it: made on the displaced model, which it keeps; the Remesh step
   // leaves the Remesh list (it can't be undone into the model made again), as for any Repair step; Undo brings it back
   const displacedFaces = await faces();

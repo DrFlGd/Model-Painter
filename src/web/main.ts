@@ -79,6 +79,11 @@ import { setupWorkbench } from './workbench.ts';
 import { StatsLine } from './statusbar.ts';
 import type { Rail } from './rail.ts';
 import { AxisGizmo } from './axes.ts';
+import { ViewCube } from './view-cube.ts';
+import { DisplayAids } from './display-aids.ts';
+import { ScenePanel } from './scene-panel.ts';
+import type { BadgeGo, SceneFacts } from './scene-badges.ts';
+import { bed, onPrinter } from './printer.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -264,6 +269,45 @@ const stats = new StatsLine($('model-stats'));
 function renderStats() {
   const m = loaded?.model;
   stats.show(m ? { positions: m.mesh.positions, triangles: m.mesh.triangles, materials: m.materials.length, faceGroup: m.faceGroup } : null, loaded ? `${loaded.id}:${loaded.version}:${loaded.turn.join()}:${loaded.scale}` : null);
+}
+
+/** Wireframe and Overhangs under the view, and the Scene tab on the right, once the page is set up */
+let aids: DisplayAids | null = null;
+let scenePanel: ScenePanel | null = null;
+/** the model (id and version) the last Thin walls check on Print Review was run on */
+let wallsAt = '';
+
+/** the size and parts of the model shown, kept until it changes (counted once, not on every redraw of the panel) */
+let measured: { key: string; size: [number, number, number]; parts: number } | null = null;
+/** What the Scene tab's Model section says of the model shown (scene-badges.ts). */
+function sceneFacts(): SceneFacts | null {
+  if (!loaded) return null;
+  const m = loaded.model, P = m.mesh.positions;
+  const key = `${loaded.id}:${loaded.version}:${P.length}:${m.mesh.triangles.length}`;
+  if (measured?.key !== key) {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < P.length; i += 3) for (let d = 0; d < 3; d++) { const v = P[i + d]; if (v < lo[d]) lo[d] = v; if (v > hi[d]) hi[d] = v; }
+    const parts = new Set<number>();
+    for (let f = 0; f < m.faceGroup.length; f++) parts.add(m.faceGroup[f]);
+    measured = { key, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], parts: Math.max(1, parts.size) };
+  }
+  // how far it is from a closed solid, looked at once (as the Repair tab does)
+  loaded.check ??= openEdges(m.mesh);
+  const w = smarts?.print.walls;
+  return {
+    size: measured.size,
+    triangles: m.mesh.triangles.length / 3, materials: m.materials.length, parts: measured.parts,
+    closed: loaded.check, edited: shown === 'finished', bed: bed(),
+    walls: w && w.mesh === m.mesh && wallsAt === `${loaded.id}:${loaded.version}` ? { red: w.red, amber: w.amber, nozzle: w.nozzle } : null,
+  };
+}
+
+/** A badge pressed: to where its finding is fixed. */
+function goFix(where: BadgeGo) {
+  if ($('app').classList.contains('left-collapsed')) $('panel-collapse').click();
+  const at = where === 'watertight' ? $('finish-run') : where === 'walls' ? document.getElementById('check-walls') : null;
+  setTab(where === 'watertight' ? 'repair' : where === 'walls' ? 'print' : 'cut');
+  if (at) { openSection(at); at.scrollIntoView({ block: 'center' }); at.focus(); }
 }
 
 $('model-kinds').textContent = [...new Set(modelExtensions().map((e) => e.slice(1).toUpperCase()))].join(', ');
@@ -481,6 +525,8 @@ function applyTransform(changed = true) {
   $('size-info').textContent = `${w.toFixed(1)} × ${d.toFixed(1)} × ${ht.toFixed(1)} mm (width × depth × height).`;
   viewTools?.sync();
   smarts?.moved();
+  aids?.refresh(true);
+  scenePanel?.render();
   const brushMax = Math.max(1, Math.min(50, Math.round(Math.max(w, d, ht) / 4)));
   $<HTMLInputElement>('brush').max = String(brushMax);
   $<HTMLInputElement>('brush-num').max = String(brushMax);
@@ -555,7 +601,7 @@ function lookFrom(view: ViewName) {
 }
 for (const b of $('views').querySelectorAll<HTMLButtonElement>('button[data-view]')) b.onclick = () => lookFrom(b.dataset.view as ViewName);
 /** The numeric keypad's views, as Blender has them: 1 front, 3 right, 7 top (with Ctrl the opposite side), 0 the slanted view. */
-const NUMPAD_VIEWS: Record<string, [ViewName, ViewName]> = { Numpad1: ['front', 'back'], Numpad3: ['right', 'left'], Numpad7: ['top', 'top'], Numpad0: ['iso', 'iso'] };
+const NUMPAD_VIEWS: Record<string, [ViewName, ViewName]> = { Numpad1: ['front', 'back'], Numpad3: ['right', 'left'], Numpad7: ['top', 'bottom'], Numpad0: ['iso', 'iso'] };
 
 // ---------- opening files ----------
 async function chooseModel(models: GivenFile[]): Promise<GivenFile | null> {
@@ -1961,7 +2007,7 @@ const tools = new PaintTools({
 const sources = new SourceControl({
   stage, view, status, progress: (text, fraction) => progress(text, fraction),
   model: () => (loaded && shown === 'original' ? loaded : null),
-  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'Pose, Repair and Elements change the original, and the edited model is made from it: use Start from original on History first, then make it watertight again.' : null),
+  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'Pose, Repair and leaving parts out change the original, and the edited model is made from it: use Start from original under History, on the right, first, then make it watertight again.' : null),
   original: () => originalSlot()?.source ?? null,
   session: () => (loaded && shown === 'original' ? (loaded.source ??= freshSession(loaded.model, loaded.original)) : null),
   paint: () => (paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null),
@@ -2128,6 +2174,7 @@ function renderChain() {
   $('compare-info').textContent = !loaded ? 'Open a model first.'
     : fin ? 'The original is kept to compare with. Start from original puts the edited model away, to pose, repair or change the original; Make watertight makes it again.'
     : 'Make watertight on Repair makes the edited model; the original is kept to compare with.';
+  scenePanel?.render();
 }
 
 /** Original | Edited under the view: which is shown. */
@@ -2147,6 +2194,7 @@ function renderShowBar() {
 /** The bar under the view: Textured, Untextured, Vertex colours (when the model has them) and Painted (when painted). */
 function renderViewBar() {
   $('look').classList.toggle('hidden', !loaded);
+  $('view-aids').classList.toggle('hidden', !loaded);
   const shownAs = look === 'painted' ? 'painted' : surface === 'textured' ? 'original' : surface;
   for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) {
     b.classList.toggle('active', b.dataset.look === shownAs);
@@ -2419,7 +2467,7 @@ function setTab(want: string) {
   smarts?.setTab(name);
   cut.setActive(name === 'cut');
   poseTab.setActive(name === 'pose');
-  // the Repair tab picks faces on the model; the Model tab lists its parts (Elements)
+  // the Repair tab picks faces on the model; the parts are listed in Scene, on the right
   cleanTab.setActive(name === 'repair');
   selectTool.setActive(name === 'model');
   if (name === 'model') cleanTab.renderLists();
@@ -3935,14 +3983,32 @@ smarts = installPrintSmarts({
 foldSections($('tab-print'));
 setupPanels();
 const showRight = tabList($('right-tabs'), 'rtab');
-showRight('export');
+showRight('history');
 const showTexture = tabList($('tex-subtabs'), 'sub');
 showTexture('basic');
 viewTools = setupViewTools({ resize: resizeTo });
 const axes = new AxisGizmo(stage, document.getElementById('axes') as unknown as SVGSVGElement);
+// the view cube in the corner, its faces the Look from buttons (view-cube.ts)
+const viewCube = new ViewCube(stage, $('views'));
 const drawn = stage.onFrame;
-stage.onFrame = () => { drawn?.(); axes.update(); renderStats(); };
+stage.onFrame = () => { drawn?.(); axes.update(); viewCube.update(); aids?.refresh(); renderStats(); };
 axes.update();
+viewCube.update();
+// Wireframe and Overhangs beside the ways to show the model (display-aids.ts)
+aids = new DisplayAids({
+  stage,
+  // drawn over the model shown as itself: not over the original shown to compare, nor while cut pieces show
+  mesh: () => (loaded && !comparing && stage.content.visible ? loaded.model.mesh : null),
+  status,
+}, $<HTMLButtonElement>('aid-wireframe'), $<HTMLButtonElement>('aid-overhangs'));
+// the Scene tab on the right: the parts, the model's numbers and badges, the history (scene-panel.ts)
+scenePanel = new ScenePanel({ facts: sceneFacts, go: goFix });
+cleanTab.onParts = (n) => scenePanel?.parts(n);
+if (smarts) smarts.print.onChecked = () => { wallsAt = loaded ? `${loaded.id}:${loaded.version}` : ''; scenePanel?.render(); };
+cleanTab.renderLists();
+scenePanel.render();
+// another printer: whether it fits its bed
+onPrinter(() => scenePanel?.render());
 // the top bar's menus, the tool rail, the status bar (workbench.ts)
 rail = setupWorkbench();
 // a tool under More tools taken up or put down: the status bar says what it does

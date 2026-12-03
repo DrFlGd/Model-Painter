@@ -6,6 +6,7 @@
   <title>Model Workshop</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/src/web/style.css" />
+  <link rel="stylesheet" href="/src/web/scene.css" />
 </head>
 <body>
   <div id="app" class="app">
@@ -189,12 +190,6 @@
             <p id="model-info" class="small muted">Choose the model with its textures (select them together), or the folder they are in, so the textures are found.</p>
             <ul id="model-notes" class="notes"></ul>
           </div>
-          <div class="step" data-fold="model-elements">
-            <h2>Elements</h2>
-            <p id="elements-note" class="small muted">Open a model first.</p>
-            <ul id="clean-parts" class="cut-list part-list"></ul>
-            <p id="clean-parts-none" class="small muted hidden">It is all one part.</p>
-          </div>
           <div class="step" data-fold="model-select" id="select-step">
             <h2 data-icon="pick">Select</h2>
             <p id="select-note" class="small muted">Open a model first.</p>
@@ -229,7 +224,7 @@
             <p id="clean-picked" class="small muted"></p>
             <div class="row">
               <button type="button" id="clean-remove-picked" title="Take the selected faces off the model" disabled>Remove</button>
-              <button type="button" id="select-make-part" title="Make the selected faces a part of their own, listed under Elements" disabled>Make it a part</button>
+              <button type="button" id="select-make-part" title="Make the selected faces a part of their own, listed in Scene, on the right" disabled>Make it a part</button>
               <button type="button" id="select-keep" title="Take every face off the model but those selected" disabled>Keep only this</button>
             </div>
             <p class="small muted">Each is a step under Model steps on History, where you can take it away. The faces that remain keep their textures, UVs and maps, so Refine mesh and Displace on Remesh work on them as before.</p>
@@ -315,7 +310,7 @@
             </div>
             <div class="step" data-fold="repair-hidden-parts">
               <h2 data-icon="hidden">Remove hidden parts</h2>
-              <p class="small muted">Parts entirely inside others, like a body under armour. To leave out a part you choose, untick it under Elements on Model.</p>
+              <p class="small muted">Parts entirely inside others, like a body under armour. To leave out a part you choose, shut its eye in Scene, on the right.</p>
               <div class="row"><button type="button" id="clean-hidden-parts" title="Parts entirely inside others, like a body under armour">Remove parts hidden inside others</button></div>
             </div>
             <div class="step" data-fold="repair-more" data-closed="">
@@ -845,23 +840,26 @@
         <canvas id="overlay"></canvas>
         <div id="look-panel" class="look-panel hidden" role="dialog" aria-label="How it will look"></div>
         <div class="stage-tools">
-          <div class="tool-group view-nav">
-            <button id="view-move" class="icon" aria-pressed="false" title="Move the view: drag to slide it across (H). You can also hold Space and drag, or drag with the middle mouse button." aria-label="Move the view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 1.5v13M1.5 8h13M8 1.5 6 3.5M8 1.5l2 2M8 14.5l-2-2M8 14.5l2-2M1.5 8l2-2M1.5 8l2 2M14.5 8l-2-2M14.5 8l-2 2"/></svg></button>
-            <button id="view-fit" class="icon" title="Fit the model in view (F)" aria-label="Fit in view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/></svg></button>
-            <span class="sep" aria-hidden="true"></span>
-            <div class="views" id="views" role="group" aria-label="Look from">
-              <button data-view="iso" title="From the front right, above (numpad 0)">Iso</button>
-              <button data-view="front" title="From the front (numpad 1)">Front</button>
-              <button data-view="back" title="From the back (Ctrl + numpad 1)">Back</button>
-              <button data-view="left" title="From the left (Ctrl + numpad 3)">Left</button>
-              <button data-view="right" title="From the right (numpad 3)">Right</button>
-              <button data-view="top" title="From above (numpad 7)">Top</button>
+          <div class="view-corner view-cube" id="views" role="group" aria-label="The view">
+            <div class="cube-faces">
+              <button type="button" class="cube-face" data-view="front" title="From the front (numpad 1)">Front</button>
+              <button type="button" class="cube-face" data-view="back" title="From the back (Ctrl + numpad 1)">Back</button>
+              <button type="button" class="cube-face" data-view="left" title="From the left (Ctrl + numpad 3)">Left</button>
+              <button type="button" class="cube-face" data-view="right" title="From the right (numpad 3)">Right</button>
+              <button type="button" class="cube-face" data-view="top" title="From above (numpad 7)">Top</button>
+              <button type="button" class="cube-face" data-view="bottom" title="From below (Ctrl + numpad 7)">Bottom</button>
+            </div>
+            <div class="tool-group view-nav">
+              <button type="button" class="icon" data-view="iso" data-icon="home" aria-label="Iso view" title="Iso view: from the front right, above (numpad 0)"></button>
+              <button id="view-fit" class="icon" data-icon="fit" title="Fit the model in view (F)" aria-label="Fit in view"></button>
+              <button id="view-move" class="icon" data-icon="hand" aria-pressed="false" title="Move the view: drag to slide it across (H). You can also hold Space and drag, or drag with the middle mouse button." aria-label="Move the view"></button>
             </div>
           </div>
         </div>
         <p class="compare-note hidden" id="compare-note">The original, as opened. Let go to see the edited model again.</p>
         <div id="empty" class="empty">
           <div>
+            <span class="empty-icon" data-icon="cube" data-icon-size="64" aria-hidden="true"></span>
             <h2>Drop a model here</h2>
             <p class="muted">or its folder, so its textures come with it, or a project (.mpaint).<br />Then paint it from its textures, or by hand, and save a painted 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer.</p>
           </div>
@@ -876,56 +874,73 @@
           <g data-axis="z" class="axis axis-z"><line x1="0" y1="0" x2="0" y2="-30" /><circle cx="0" cy="-30" r="8" /><text x="0" y="-30">Z</text></g>
         </svg>
         <div class="stage-bottom">
-          <div class="view-bars">
-            <div class="tool-group segmented show-which hidden" id="show-which" role="group" aria-label="Show">
-              <span class="bar-label" aria-hidden="true">Show</span>
-              <button type="button" id="show-original" aria-pressed="true" class="active" title="The model as opened. Once there is an edited model, this shows the original to compare, and nothing can be changed on it">Original</button>
-              <button type="button" id="show-edited" aria-pressed="false" disabled title="The edited model (made by Make watertight on Repair): the one you paint and save">Edited</button>
+          <div class="view-bars" id="view-bars">
+            <div class="tool-group segmented show-which hidden" id="show-which" role="group" aria-label="Which model is shown">
+              <button type="button" id="show-original" aria-pressed="true" class="active" data-icon="file" title="The model as opened. Once there is an edited model, this shows the original to compare, and nothing can be changed on it"><span class="bar-name">Original</span></button>
+              <button type="button" id="show-edited" aria-pressed="false" disabled data-icon="inProgress" title="The edited model (made by Make watertight on Repair): the one you paint and save"><span class="bar-name">Edited</span></button>
             </div>
-            <div class="view-bar tool-group segmented look hidden" id="look" role="group" aria-label="Show the model">
-              <button data-look="original" class="active" title="The model in its own textures and colours (as each material is set on Texture)">Textured</button>
-              <button data-look="untextured" title="The bare shape, in plain grey: to see its form without the textures">Untextured</button>
-              <button data-look="vertex" title="The colours stored on the model's vertices">Vertex colours</button>
-              <button data-look="painted" title="The paint, as the slicer will print it">Painted</button>
+            <div class="view-bar tool-group segmented look hidden" id="look" role="group" aria-label="How the model is drawn">
+              <button data-look="original" class="active" data-icon="textured" title="The model in its own textures and colours (as each material is set on Texture)"><span class="bar-name">Textured</span></button>
+              <button data-look="untextured" data-icon="clay" title="The bare shape, in plain grey: to see its form without the textures"><span class="bar-name">Untextured</span></button>
+              <button data-look="vertex" data-icon="vertexColours" title="The colours stored on the model's vertices"><span class="bar-name">Vertex colours</span></button>
+              <button data-look="painted" data-icon="paint" title="The paint, as the slicer will print it"><span class="bar-name">Painted</span></button>
+            </div>
+            <div class="view-bar tool-group segmented view-aids hidden" id="view-aids" role="group" aria-label="Display aids">
+              <button type="button" id="aid-wireframe" aria-pressed="false" data-icon="wireframe" title="Wireframe: every triangle's edges drawn over the model, however it is shown"><span class="bar-name">Wireframe</span></button>
+              <button type="button" id="aid-overhangs" aria-pressed="false" data-icon="overhang" title="Overhangs: each face shaded by how far it leans out over empty space, green to red past the overhang set on Print Review (red needs support)"><span class="bar-name">Overhangs</span></button>
             </div>
           </div>
         </div>
       </div>
 
-      <aside class="side right" id="right" aria-label="History and export">
+      <aside class="side right" id="right" aria-label="Scene and export">
         <div class="panel-head">
-          <button type="button" class="icon collapse" id="right-collapse" aria-controls="right-body" aria-expanded="true" aria-label="Hide the history and export panel" title="Hide the history and export panel"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M6 3.5 10.5 8 6 12.5"/></svg></button>
-          <nav class="segmented right-tabs" id="right-tabs" role="tablist" aria-label="History and export">
-            <button type="button" role="tab" data-rtab="history" id="history-tab-button" aria-controls="rtab-history" aria-selected="false">History</button>
-            <button type="button" role="tab" data-rtab="export" id="export-tab-button" aria-controls="rtab-export" aria-selected="true" class="active">Export</button>
+          <button type="button" class="icon collapse" id="right-collapse" aria-controls="right-body" aria-expanded="true" aria-label="Hide the scene and export panel" title="Hide the scene and export panel"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+          <nav class="segmented right-tabs" id="right-tabs" role="tablist" aria-label="Scene and export">
+            <button type="button" role="tab" data-rtab="history" id="history-tab-button" aria-controls="rtab-history" aria-selected="true" class="active" data-icon="scene" title="The model's parts, its numbers and checks, and its history">Scene</button>
+            <button type="button" role="tab" data-rtab="export" id="export-tab-button" aria-controls="rtab-export" aria-selected="false" data-icon="export" title="Save the project, and save the model for the slicer">Export</button>
           </nav>
-          <span class="rail-label" aria-hidden="true">History · Export</span>
+          <span class="rail-label" aria-hidden="true">Scene · Export</span>
         </div>
         <div class="panel-body" id="right-body">
-        <section id="rtab-history" class="rtab hidden" role="tabpanel" aria-labelledby="history-tab-button">
+        <section id="rtab-history" class="rtab" role="tabpanel" aria-labelledby="history-tab-button">
+          <details class="scene-fold" id="scene-parts" data-fold="scene-parts" open>
+            <summary><h2 data-icon="part">Scene</h2><span class="fold-count" id="scene-parts-count"></span></summary>
+            <ul id="clean-parts" class="scene-parts" aria-label="The model's parts"></ul>
+            <p id="clean-parts-none" class="small muted hidden">It is all one part.</p>
+            <p id="elements-note" class="small muted">Open a model first.</p>
+          </details>
+          <details class="scene-fold" id="scene-model" data-fold="scene-model" open>
+            <summary><h2 data-icon="stats">Model</h2></summary>
+            <dl id="scene-numbers" class="scene-numbers"></dl>
+            <div id="scene-badges" class="scene-badges" aria-label="Checks"></div>
+            <p id="scene-model-none" class="small muted">Open a model first.</p>
+          </details>
+          <details class="scene-fold" id="scene-history" data-fold="scene-history" open>
+            <summary><h2 data-icon="history">History</h2></summary>
           <div class="group-static" id="compare-group">
             <div class="actions compare-actions">
-              <button type="button" id="finish-compare" disabled title="Shows the model as opened while you hold it down">Hold to compare with the original</button>
-              <button type="button" id="finish-back" disabled title="Puts the edited model away, to pose, repair or change the original; Make watertight makes it again">Start from original</button>
+              <button type="button" id="finish-compare" disabled data-icon="compare" title="Shows the model as opened while you hold it down">Hold to compare with the original</button>
+              <button type="button" id="finish-back" disabled data-icon="reset" title="Puts the edited model away, to pose, repair or change the original; Make watertight makes it again">Start from original</button>
             </div>
             <p id="compare-info" class="small muted">Make watertight on Repair makes the edited model; the original is kept to compare with.</p>
           </div>
           <div class="group-static" id="model-steps-group">
             <h3 class="panel-title">Model steps</h3>
             <ol id="model-steps" class="model-steps">
-              <li id="ms-opened"><span class="ms-head"><b>Opened</b><small id="ms-opened-info" class="muted"></small></span></li>
-              <li id="ms-posed" class="hidden"><span class="ms-head"><b>Posed</b><small class="muted">on Pose</small></span></li>
-              <li id="ms-clean"><span class="ms-head"><b>Repairs</b><small id="ms-clean-info" class="muted"></small></span>
+              <li id="ms-opened"><span class="ms-icon" data-icon="opened" data-icon-size="16"></span><span class="ms-head"><b>Opened</b><small id="ms-opened-info" class="muted"></small></span></li>
+              <li id="ms-posed" class="hidden"><span class="ms-icon" data-icon="pose" data-icon-size="16"></span><span class="ms-head"><b>Posed</b><small class="muted">on Pose</small></span></li>
+              <li id="ms-clean"><span class="ms-icon" data-icon="repair" data-icon-size="16"></span><span class="ms-head"><b>Repairs</b><small id="ms-clean-info" class="muted"></small></span>
                 <ul id="clean-steps" class="cut-list"></ul>
                 <p id="clean-none" class="small muted">None yet: Quick repair and the other surface repairs on Repair add them here.</p>
               </li>
-              <li id="ms-relief-original" class="hidden"><span class="ms-head"><b>Remesh</b><small id="ms-relief-original-info" class="muted"></small></span></li>
-              <li id="ms-watertight" class="hidden"><span class="ms-head"><b>Made watertight</b><small id="ms-watertight-info" class="muted"></small></span></li>
-              <li id="ms-relief-finished" class="hidden"><span class="ms-head"><b id="ms-relief-finished-title">Remesh</b><small id="ms-relief-finished-info" class="muted"></small></span></li>
+              <li id="ms-relief-original" class="hidden"><span class="ms-icon" data-icon="remesh" data-icon-size="16"></span><span class="ms-head"><b>Remesh</b><small id="ms-relief-original-info" class="muted"></small></span></li>
+              <li id="ms-watertight" class="hidden"><span class="ms-icon" data-icon="watertight" data-icon-size="16"></span><span class="ms-head"><b>Made watertight</b><small id="ms-watertight-info" class="muted"></small></span></li>
+              <li id="ms-relief-finished" class="hidden"><span class="ms-icon" data-icon="remesh" data-icon-size="16"></span><span class="ms-head"><b id="ms-relief-finished-title">Remesh</b><small id="ms-relief-finished-info" class="muted"></small></span></li>
             </ol>
             <div id="relief-applied" class="relief-applied hidden">
               <ol id="relief-history" class="small"></ol>
-              <div class="actions"><button type="button" id="relief-undo" disabled>Undo last</button><button type="button" id="relief-restart" disabled>Back to the edited model</button></div>
+              <div class="actions"><button type="button" id="relief-undo" disabled data-icon="undo" data-icon-size="16">Undo last</button><button type="button" id="relief-restart" disabled>Back to the edited model</button></div>
             </div>
           </div>
           <div class="group-static" id="history-step">
@@ -934,28 +949,29 @@
             <ol id="history" class="history"><li class="muted small">Paint something and each step shows here.</li></ol>
             <p id="history-info" class="small muted"></p>
           </div>
+          </details>
         </section>
-        <section id="rtab-export" class="rtab" role="tabpanel" aria-labelledby="export-tab-button">
+        <section id="rtab-export" class="rtab hidden" role="tabpanel" aria-labelledby="export-tab-button">
         <div class="group-static" id="project-panel">
-          <h3 class="panel-title">Project</h3>
+          <h3 class="panel-title" data-icon="folder" data-icon-size="16">Project</h3>
           <div class="export">
-            <button class="export-btn" id="project-save" disabled title="Ctrl+S">Save to library<small>Everything as it is, to open again: the model and its textures, the edited model, the cuts, the paint and the settings (Ctrl+S)</small></button>
+            <button class="export-btn" id="project-save" data-icon="save" disabled title="Ctrl+S">Save to library<small>Everything as it is, to open again: the model and its textures, the edited model, the cuts, the paint and the settings (Ctrl+S)</small></button>
           </div>
           <div class="row project-row">
-            <button id="project-save-as" disabled title="Save to the library as a new project (Ctrl+Shift+S)">Save as…</button>
-            <button id="project-file" disabled title="Save the project as a .mpaint file, to keep or pass on; open it again like a model (Ctrl+O)">Save file…</button>
-            <button id="library-open" title="Saved projects and autosaves">Library…</button>
+            <button id="project-save-as" data-icon="save" data-icon-size="16" disabled title="Save to the library as a new project (Ctrl+Shift+S)">Save as…</button>
+            <button id="project-file" data-icon="file" data-icon-size="16" disabled title="Save the project as a .mpaint file, to keep or pass on; open it again like a model (Ctrl+O)">Save file…</button>
+            <button id="library-open" data-icon="folder" data-icon-size="16" title="Saved projects and autosaves">Library…</button>
           </div>
           <label class="check"><input type="checkbox" id="autosave" checked /><span>Autosave to the library<small class="block muted">When you pause, so the work is not lost if the app or the page closes.</small></span></label>
           <p id="project-info" class="small muted">Open a model, or a project from the library.</p>
           <div class="row project-row recipe-row">
-            <button id="recipe-record" disabled title="Keep what you do to this model as a recipe, to do again to another">Record</button>
-            <button id="recipes" title="Recipes kept: apply one to this model, or to many models at once">Recipes…</button>
+            <button id="recipe-record" data-icon="record" data-icon-size="16" disabled title="Keep what you do to this model as a recipe, to do again to another">Record</button>
+            <button id="recipes" data-icon="recipe" data-icon-size="16" title="Recipes kept: apply one to this model, or to many models at once">Recipes…</button>
           </div>
           <p id="recipe-info" class="small muted">Record what you do to this model, then do it again to another.</p>
         </div>
         <div class="group-static" id="export-panel">
-          <h3 class="panel-title">Save</h3>
+          <h3 class="panel-title" data-icon="export" data-icon-size="16">Save</h3>
           <div class="field stack"><span>Name</span><input type="text" id="export-name" value="model" /></div>
           <div class="segmented export-what" id="export-what" role="group" aria-label="What to save">
             <button type="button" data-what="model" class="active" title="The model shown, in one file">Whole model</button>
@@ -964,16 +980,16 @@
           <label class="check hidden" id="export-flat-row" title="Each piece turned so its biggest flat cut face (without pegs or a tongue on it) lies on the plate, centred; dowels stand on end"><input type="checkbox" id="export-flat" checked /><span>Lay the pieces flat to print<small class="block muted">Off: they keep their place in the model.</small></span></label>
           <label class="check hidden" id="export-one-row" title="One file with every piece as an object of its own, set side by side on the plate 5 mm apart"><input type="checkbox" id="export-one" /><span>All in one file<small class="block muted">Each piece its own object, side by side on the plate. Off: a file per piece in a new folder.</small></span></label>
           <div class="export" id="export-main">
-            <button class="export-btn hidden" id="export-mixing" disabled>Bambu mixing 3MF (P3C)<small>Painted in colour mixes: a Bambu Studio project with the five spools and a mixed filament per colour (the whole model)</small></button>
-            <button class="export-btn primary" id="export-3mf" disabled>Painted 3MF<small>Its paint for Bambu Studio, OrcaSlicer and PrusaSlicer, and its colours by name for any 3MF reader</small></button>
+            <button class="export-btn hidden" id="export-mixing" data-icon="mix" disabled>Bambu mixing 3MF (P3C)<small>Painted in colour mixes: a Bambu Studio project with the five spools and a mixed filament per colour (the whole model)</small></button>
+            <button class="export-btn primary" id="export-3mf" data-icon="export" disabled>Painted 3MF<small>Its paint for Bambu Studio, OrcaSlicer and PrusaSlicer, and its colours by name for any 3MF reader</small></button>
           </div>
           <div class="field hidden" id="export-mix-layer-row" title="The P3C process profile the mixing 3MF uses: 0.16 mm High Quality or 0.20 mm Standard"><span>Mixing 3MF layer height</span><span class="val"><select id="export-mix-layer"><option value="0.16">0.16 mm</option><option value="0.20" selected>0.20 mm</option></select></span></div>
           <details class="more" id="save-more">
             <summary>Other formats and options</summary>
             <div class="export">
-              <button class="export-btn" id="export-split" disabled>3MF split by colour<small>A solid part per colour, for slicers without paint (needs a closed model)</small></button>
-              <button class="export-btn" id="export-stl" disabled>STL<small>The shape only, at print size</small></button>
-              <button class="export-btn" id="export-glb" disabled>Coloured GLB<small>The painted model for Blender and other 3D apps, to share or render (the whole model)</small></button>
+              <button class="export-btn" id="export-split" data-icon="layers" disabled>3MF split by colour<small>A solid part per colour, for slicers without paint (needs a closed model)</small></button>
+              <button class="export-btn" id="export-stl" data-icon="triangles" disabled>STL<small>The shape only, at print size</small></button>
+              <button class="export-btn" id="export-glb" data-icon="cube" disabled>Coloured GLB<small>The painted model for Blender and other 3D apps, to share or render (the whole model)</small></button>
             </div>
             <label class="check" title="Off: the paint cut into triangles of their own, each with its colour as vertex colours. On: the model's own triangles with the paint drawn into a texture."><input type="checkbox" id="export-glb-texture" /><span>GLB: paint baked into a texture<small class="block muted">Off: vertex colours on triangles of their own.</small></span></label>
             <label class="check" title="Untick to cut the paint into triangles of their own, each one colour: any 3MF reader shows the colours, and Bambu Studio asks which of your filaments prints each. OrcaSlicer and PrusaSlicer read only slicer paint, so leave it ticked for them."><input type="checkbox" id="export-keep" checked /><span>Paint inside triangles stays slicer paint<small class="block muted">Off: the paint is cut into triangles of its own, for 3MF readers without slicer paint.</small></span></label>
@@ -983,7 +999,7 @@
           <p id="export-info" class="small muted"></p>
         </div>
         <div class="group-static">
-          <h3 class="panel-title">Filaments</h3>
+          <h3 class="panel-title" data-icon="spool" data-icon-size="16">Filaments</h3>
           <ol id="filaments" class="filaments"><li class="muted small">Nothing painted yet.</li></ol>
         </div>
         </section>

@@ -40,6 +40,7 @@ import { smokeMixing } from './smoke-mixing.mjs';
 import { smokeTexture } from './smoke-texture.mjs';
 import { smokeRemesh } from './smoke-remesh.mjs';
 import { smokeSelect } from './smoke-select.mjs';
+import { smokeScene } from './smoke-scene.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
@@ -50,8 +51,11 @@ async function goTab(page, t) {
   await openFolds(page);
 }
 const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
-// the right panel's History (the compare, the model's steps, the paint history) or Export (the project, Save, filaments)
+// the right panel's Scene (data-rtab "history": the parts, the model's numbers, the compare, the model's steps, the
+// paint history) or Export (the project, Save, filaments)
 const goRight = (page, t) => page.click(`#right-tabs button[data-rtab="${t}"]`);
+// a side to look from: the cube's face buttons, pressed as the View menu presses them (a face turned away can't be clicked)
+const lookFrom = (page, view) => page.$eval(`#views button[data-view="${view}"]`, (b) => b.click());
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -358,16 +362,19 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(url);
 
-// the workspaces across the top bar (Pose only for a rigged model), History and Export on the right, the rarer settings folded away
+// the workspaces across the top bar (Pose only for a rigged model), Scene and Export on the right, the rarer settings folded away
 {
   const tabs = await page.$$eval('#tabs button[data-tab]', (bs) => bs.filter((b) => !b.classList.contains('hidden')).map((b) => b.textContent.trim()).join(', '));
   const right = await page.$$eval('#right-tabs button[data-rtab]', (bs) => bs.map((b) => b.textContent.trim()).join(', '));
   const folded = await page.evaluate(() => [...document.querySelectorAll('details.more')].filter((d) => !d.open).map((d) => d.id).join(', '));
-  check(tabs === 'Model, Repair, Texture, Paint, Remesh, Cut, Print Review' && right === 'History, Export' && /tools-more/.test(folded) && /save-more/.test(folded), `the tabs: ${tabs}; on the right: ${right}; folded: ${folded}`);
+  check(tabs === 'Model, Repair, Texture, Paint, Remesh, Cut, Print Review' && right === 'Scene, Export' && /tools-more/.test(folded) && /save-more/.test(folded), `the tabs: ${tabs}; on the right: ${right}; folded: ${folded}`);
+  // the right panel opens on Scene; the checks below start on Export, as the panel did before 0.17
+  check(await page.isVisible('#rtab-history') && await page.isHidden('#rtab-export') && (await page.getAttribute('#history-tab-button', 'aria-selected')) === 'true', 'the right panel opens on Scene');
+  await goRight(page, 'export');
   check(!(await page.$('#steps')) && !(await page.$('#chain')) && !(await page.$('#subtabs')), 'no steps in the header, chain over the view or second row of tabs');
   const numbered = await page.$$eval('#panel h2', (hs) => hs.filter((h) => /^\s*\d/.test(h.textContent)).length);
   const sections = await page.evaluate(() => [...document.querySelectorAll('#tab-model details.section > summary h2')].map((h) => h.textContent).join(', '));
-  check(numbered === 0 && sections === 'Open a model, Elements, Select, Resize, Orientation', `the Model tab's sections fold, unnumbered: ${sections}`);
+  check(numbered === 0 && sections === 'Open a model, Select, Resize, Orientation', `the Model tab's sections fold, unnumbered: ${sections}`);
   check(await page.isVisible('#export-3mf') && await page.isHidden('#export-stl') && await page.isHidden('#export-mixing'), 'one main Save button, the other formats folded, mixing only for a mixing palette');
   check(await page.isDisabled('#tool-resize') && await page.isDisabled('#tool-flip') && await page.isHidden('#show-which'), 'the tools over the view wait for a model, and so does Original | Edited');
 }
@@ -620,6 +627,9 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     };
   });
   const hold = async (sel) => {
+    // the Scene panel's Model fold draws again on the next frame (above History), so wait for it before measuring
+    await page.locator(sel).first().scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const b = await page.locator(sel).first().boundingBox();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await page.mouse.down();
@@ -970,7 +980,8 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await goTab(page, 'paint');
   await page.evaluate(() => { const p = window.modelPainter.paint; p.paintFaces(Array.from({ length: 12 }, (_, i) => i), 1); p.paintFaces(Array.from({ length: 12 }, (_, i) => 12 + i), 3); });
   await goTab(page, 'model');
-  check((await page.locator('#clean-parts li').count()) === 3 && await page.isVisible('#clean-parts'), `the Model tab lists its 3 parts under Elements: ${await page.textContent('#clean-parts')}`);
+  await goRight(page, 'history');
+  check((await page.locator('#clean-parts li').count()) === 3 && await page.isVisible('#clean-parts'), `Scene, on the right, lists its 3 parts: ${await page.textContent('#clean-parts')}`);
   await goTab(page, 'clean');
   const faces = () => page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
   const colours = () => page.evaluate(() => { const c = {}; for (const m of window.modelPainter.paint.faceMaterial) c[m] = (c[m] ?? 0) + 1; return c; });
@@ -1123,7 +1134,7 @@ await page.screenshot({ path: join(out, 'paint.png') });
   const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.02);
   const want = { front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 0, 1] };
   for (const [view, dir] of Object.entries(want)) {
-    await page.click(`#views button[data-view="${view}"]`);
+    await lookFrom(page, view);
     await page.waitForTimeout(100);
     const got = await looking();
     check(near(got, dir), `${view} looks from ${JSON.stringify(dir)}: ${JSON.stringify(got)}`);
@@ -1139,10 +1150,10 @@ await page.screenshot({ path: join(out, 'paint.png') });
     const g = document.querySelector(`#axes [data-axis="${a}"]`), l = g.querySelector('line');
     return [a, [Number(l.getAttribute('x2')), Number(l.getAttribute('y2')), g.classList.contains('away')]];
   })));
-  await page.click('#views button[data-view="front"]');
+  await lookFrom(page, 'front');
   await page.waitForTimeout(200);
   const front = await gizmo();
-  await page.click('#views button[data-view="top"]');
+  await lookFrom(page, 'top');
   await page.waitForTimeout(200);
   const top = await gizmo();
   check(await page.isVisible('#axes') && front.z[1] < -20 && Math.abs(front.z[0]) < 2 && front.x[0] > 20 && Math.abs(top.z[0]) < 2 && Math.abs(top.z[1]) < 2 && top.y[1] < -20 && front.y[2],
@@ -1673,6 +1684,7 @@ await page.dispatchEvent('#brush-num', 'change');
   const listed = await page.evaluate(async () => (await window.modelPainter.library.list()).filter((m) => m.name === 'Smoke cube').map((m) => ({ name: m.name, auto: m.auto, history: m.history.length })));
   check(listed.length === 1 && listed[0].auto && listed[0].history === 2, `autosave saved it over the project, keeping the save before: ${JSON.stringify(listed)}`);
   await page.reload();
+  await goRight(page, 'export');
   await page.click('#library');
   await page.waitForSelector('#library .lib-card');
   await page.fill('#lib-search', 'smoke');
@@ -2255,6 +2267,10 @@ await smokeTexture({ page, check, open, out, unzip });
 
 // Select on the Model tab: each way a click selects, and the selection removed, made a part or kept alone (smoke-select.mjs)
 await smokeSelect({ page, check, open, out, png });
+
+// the view's cube, the display aids, and the Scene tab on the right: the parts' eyes, the model's numbers and badges,
+// the history's timeline, and Export (smoke-scene.mjs)
+await smokeScene({ page, check, open, out });
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

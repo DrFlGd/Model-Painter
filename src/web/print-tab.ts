@@ -39,8 +39,8 @@ export interface PrintHost {
 const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 const time = (s: number) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 
-/** Faces drawn over the model in colours of their own (a check's marks, a heatmap), a hair in front of it. */
-class Overlay {
+/** Faces drawn over the model in colours of their own (a check's marks, a heatmap), a hair in front of it. The view's Overhangs aid (display-aids.ts) draws with it too. */
+export class Overlay {
   private object: THREE.Mesh | null = null;
   constructor(private stage: Stage) {}
   show(mesh: IndexedMesh, colourOf: (f: number) => [number, number, number] | null): number {
@@ -79,7 +79,7 @@ class Overlay {
 const RED: [number, number, number] = [0.86, 0.15, 0.15], AMBER: [number, number, number] = [0.95, 0.62, 0.1], MAGENTA: [number, number, number] = [0.85, 0.1, 0.75];
 
 /** The heatmap's colour for a face facing down (the others keep their own look): green up to the limit's two thirds, through yellow, red past it. */
-function heat(angle: number, limit: number): [number, number, number] {
+export function heat(angle: number, limit: number): [number, number, number] {
   const t = Math.min(1, angle / limit);
   if (angle > limit) return [0.85, 0.12, 0.12];
   if (t < 0.66) return [0.25 + 0.5 * (t / 0.66), 0.7, 0.3];
@@ -93,6 +93,10 @@ export class PrintTab {
   private bands: Band[] = [];
   private out: { plan: HTMLElement; bands: HTMLElement; checks: HTMLElement };
   private heatOn = false;
+  /** the last Thin walls check: triangles under the nozzle, under two lines, for which nozzle and mesh (the Scene panel's badge) */
+  walls: { red: number; amber: number; nozzle: number; mesh: IndexedMesh } | null = null;
+  /** after a check is run */
+  onChecked: (() => void) | null = null;
 
   constructor(private host: PrintHost) {
     this.overlay = new Overlay(host.stage);
@@ -269,6 +273,8 @@ export class PrintTab {
         return null;
       });
       this.heatOn = false;
+      this.walls = { red, amber, nozzle, mesh };
+      this.onChecked?.();
       this.out.checks.replaceChildren(h('p', { class: `small ${red ? 'warn' : 'ok'}`, id: 'walls-result' }, drawn
         ? `${red ? `${red.toLocaleString()} triangle${red === 1 ? '' : 's'} thinner than the ${nozzle} mm nozzle (red, thinnest ${thinnest.toFixed(2)} mm): those walls may not print. ` : ''}${amber ? `${amber.toLocaleString()} under two lines, ${2 * nozzle} mm (amber): weak.` : ''}`
         : `No wall is thinner than two lines of the ${nozzle} mm nozzle.`));
