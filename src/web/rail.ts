@@ -3,7 +3,8 @@
 // - Model: the five ways Select picks faces (pressing one ticks that choice
 //   under Select and turns Select on the model on; pressing the lit one turns
 //   it off; the rail follows the section's own controls too), then Resize,
-//   Rotate, Flip and Mirror with their popovers (shell.ts), then Least support.
+//   Rotate, Flip and Mirror with their popovers (shell.ts), then Least support
+//   and Lay flat (lay-flat-tool.ts).
 // - Paint: the paint tools (main.ts listens to them by `data-tool`), and More
 //   for the rarer ones under the Tool section, whose heading names the tool in
 //   use.
@@ -95,13 +96,13 @@ const PAINT_TOOLS: Record<string, { name: string; icon: IconName }> = {
   pick: { name: 'Pick a colour', icon: 'eyedropper' },
   corners: { name: 'Corners', icon: 'corners' },
   measure: { name: 'Measure', icon: 'measure' },
-  line: { name: 'Line', icon: 'displace' },
-  shape: { name: 'Shape', icon: 'clay' },
-  band: { name: 'Band', icon: 'layers' },
-  height: { name: 'Height and slope', icon: 'relief' },
-  pattern: { name: 'Pattern', icon: 'texture' },
-  parts: { name: 'Parts', icon: 'wholePart' },
-  clean: { name: 'Clean up', icon: 'wand' },
+  line: { name: 'Line', icon: 'pathLine' },
+  shape: { name: 'Shape', icon: 'shapes' },
+  band: { name: 'Band', icon: 'band' },
+  height: { name: 'Height and slope', icon: 'height' },
+  pattern: { name: 'Pattern', icon: 'pattern' },
+  parts: { name: 'Parts', icon: 'splitParts' },
+  clean: { name: 'Clean up', icon: 'cleanUp' },
 };
 
 export interface Rail {

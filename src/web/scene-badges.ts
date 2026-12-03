@@ -65,7 +65,7 @@ export function sceneBadges(f: SceneFacts): Badge[] {
       });
     } else {
       const what = [open ? plural(open, 'open edge') : '', overused ? `${plural(overused, 'edge')} where more than two triangles meet` : ''].filter(Boolean).join(' and ');
-      out.push({ id: 'watertight', tone: 'warn', icon: 'warn', text: 'Not watertight yet', title: `${what}: slicers may print it with walls inside or holes. Click for Make watertight on Repair.`, go: 'watertight' });
+      out.push({ id: 'watertight', tone: 'warn', icon: 'notWatertight', text: 'Not watertight yet', title: `${what}: slicers may print it with walls inside or holes. Click for Make watertight on Repair.`, go: 'watertight' });
     }
   }
   if (f.bed) {

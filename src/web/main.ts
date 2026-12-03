@@ -51,6 +51,7 @@ import { Library } from './library-view.ts';
 import { StampTool, type StampDraft } from './stamp-tool.ts';
 import { renderStampsPanel } from './stamps-panel.ts';
 import { MeasureTool, type MeasureMode } from './measure-tool.ts';
+import { LayFlatTool } from './lay-flat-tool.ts';
 import { Section } from './section.ts';
 import { TriangleIndex } from '../core/bvh.ts';
 import { faceAdjacency } from '../core/paint-fill.ts';
@@ -281,6 +282,8 @@ let sideBySide: SideBySide | null = null;
 /** Section under the view and Measure by the view's buttons (section.ts, measure-tool.ts), once the page is set up */
 let section: Section | null = null;
 let measurer: MeasureTool | null = null;
+/** Lay flat on Model's rail (lay-flat-tool.ts), once the page is set up */
+let layFlat: LayFlatTool | null = null;
 /** counts every time the model shown is placed again (moved, resized, posed): what was worked out on its vertices is stale */
 let placed = 0;
 /** Measure's triangle index and neighbours of the model shown, when the paint has none of its own */
@@ -1308,7 +1311,8 @@ interface WorkState {
   /** where the paint was in its own history */
   head: object | null;
 }
-interface ShapeStep { what: string; before: WorkState; after: WorkState }
+/** `turn`: a step that only turned the model (Lay flat), its turn before and after */
+interface ShapeStep { what: string; before: WorkState; after: WorkState; turn?: { model: Loaded; from: M3; to: M3 } }
 /** A step made on the model as opened or the edited one that put a new model in its place: a remesh step, or (`repair`) a repair on Repair; `before`: the model it replaced, while kept. */
 interface ModelStep { what: string; on: 'original' | 'finished'; before: Slot | null; repair?: boolean }
 const SHAPE_KEEP = 5;
@@ -1401,7 +1405,7 @@ function undoAny() {
   const top = shapeUndo.at(-1);
   if (top && (atWork(top.after) || !paint?.canUndo)) {
     shapeUndo.pop();
-    restoreWork(top.before);
+    if (top.turn) setTurnOf(top.turn.model, top.turn.from); else restoreWork(top.before);
     shapeRedo.push(top);
     // (restoreWork set the buttons before the step was kept for Redo)
     updateHistory();
@@ -1415,7 +1419,7 @@ function redoAny() {
   const top = shapeRedo.at(-1);
   if (top && (atWork(top.before) || !paint?.canRedo)) {
     shapeRedo.pop();
-    restoreWork(top.after);
+    if (top.turn) setTurnOf(top.turn.model, top.turn.to); else restoreWork(top.after);
     shapeUndo.push(top);
     updateHistory();
     status(`Redone: ${top.what}.`);
@@ -2308,7 +2312,8 @@ function updateButtons() {
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateMixExport();
   // the tools over the view need a model
-  for (const id of ['tool-resize', 'tool-rotate', 'tool-flip', 'tool-mirror', 'rail-turn-auto']) $<HTMLButtonElement>(id).disabled = !has;
+  for (const id of ['tool-resize', 'tool-rotate', 'tool-flip', 'tool-mirror', 'rail-turn-auto', 'rail-lay-flat']) $<HTMLButtonElement>(id).disabled = !has;
+  if (!has) void layFlat?.setActive(false);
   if (!has) viewTools?.close();
   renderTabs();
   renderStats();
@@ -2415,7 +2420,7 @@ function setMouse() {
   // Face under Select on Model: a left drag selects the faces it passes, as a brush paints
   const selecting = tab === 'model' && selectTool.dragSelects();
   // Measure (in any workspace): a left click measures, so the view turns with the right button as in Paint
-  stage.controls.mouseButtons = tab === 'paint' || selecting || measurer?.active
+  stage.controls.mouseButtons = tab === 'paint' || selecting || measurer?.active || layFlat?.active
     ? { LEFT: (slide ? THREE.MOUSE.PAN : null) as THREE.MOUSE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }
     : { LEFT: slide ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
   view.classList.toggle('moving', slide);
@@ -2459,6 +2464,7 @@ function renderHint() {
   const text = !loaded ? 'Ctrl+O: open a model · Or drop a model, its folder or a project on the view'
     : moving() ? 'Drag: move the view · Scroll: zoom · Esc or H: stop moving'.replace(moveOn ? '' : ' · Esc or H: stop moving', '')
     : measurer?.active ? `${MEASURE_HINTS[measurer.mode]} · Esc or M: put Measure down · ${turnRight}`
+    : layFlat?.active ? `Click a face: turn the model so it lies on the bed · Esc: put Lay flat down · ${turnRight}`
     : tab === 'cut' ? 'Drag a plane: slide it · Drag its round handle: tilt it · Left drag elsewhere: turn the view · Right drag: move it · Scroll: zoom'
     : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.active ? ' · Drag the divider: more texture or more paint' : ''}`
     : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
@@ -2523,6 +2529,7 @@ function setTab(want: string) {
   // the Repair tab picks faces on the model; the parts are listed in Scene, on the right
   cleanTab.setActive(name === 'repair');
   selectTool.setActive(name === 'model');
+  if (name !== 'model') void layFlat?.setActive(false);
   if (name === 'model') cleanTab.renderLists();
   if (name === 'paint' && loaded) { ensurePaint(); setLook('painted'); renderPalette(); updatePaintInfo(); }
   // Measure is one tool in every workspace: on Paint it is the Paint tool in use while it is up
@@ -2798,6 +2805,7 @@ window.addEventListener('keydown', (e) => {
   // Measure, in every workspace: M takes it up or puts it down, Escape puts it down
   if ((e.key === 'm' || e.key === 'M') && !e.altKey) { e.preventDefault(); setMeasuring(!measurer?.active); return; }
   if (e.key === 'Escape' && measurer?.active) { setMeasuring(false); return; }
+  if (e.key === 'Escape' && layFlat?.active) { void layFlat.setActive(false); return; }
   if (tab !== 'paint') return;
   if (stamps.key(e)) { e.preventDefault(); return; }
   const tools: Record<string, Tool> = { b: 'brush', g: 'bucket', l: 'corners', t: 'text', i: 'image', k: 'pick' };
@@ -3949,6 +3957,28 @@ function turnBy(R: M3, what: string) {
   if (what) status(what);
 }
 
+/** Turns the model by R as a step Undo takes back (Lay flat). */
+function turnStep(R: M3, what: string, step: string) {
+  if (!loaded) return;
+  const model = loaded, from = loaded.turn.slice(), before = workNow();
+  turnBy(R, what);
+  const after = workNow();
+  if (!before || !after) return;
+  for (const w of [before, after]) { retired.add(w.cur); if (w.other) retired.add(w.other); }
+  shapeUndo.push({ what: step, before, after, turn: { model, from, to: model.turn.slice() } });
+  shapeRedo = [];
+  if (shapeUndo.length > SHAPE_KEEP) shapeUndo.splice(0, shapeUndo.length - SHAPE_KEEP);
+  sweep();
+  updateHistory();
+}
+/** A turn step undone or redone: that model's turn as it was. */
+function setTurnOf(l: Loaded, turn: M3) {
+  l.turn = turn.slice();
+  if (l !== loaded) return;
+  applyTransform();
+  stage.frame(new THREE.Box3().setFromObject(stage.content), true);
+}
+
 /** Mirrors the model shown across a plane of the view (its paint, UVs and colours mirrored with it). */
 async function mirrorShown(axis: Axis) {
   if (!loaded || jobs.busy) return;
@@ -4115,6 +4145,7 @@ measurer = new MeasureTool({
 /** Measure's button, its strip and the Paint tool, as Measure is now. */
 function renderMeasure() {
   const on = !!measurer?.active;
+  if (on) void layFlat?.setActive(false);
   const b = $<HTMLButtonElement>('view-measure');
   b.classList.toggle('active', on);
   b.setAttribute('aria-pressed', String(on));
@@ -4141,6 +4172,26 @@ function setMeasuring(on: boolean) {
   measurer?.setActive(on);
 }
 $('view-measure').onclick = () => setMeasuring(!measurer?.active);
+// Lay flat on Model (lay-flat-tool.ts): a click on a face turns the model so that face lies on the bed
+layFlat = new LayFlatTool({
+  stage,
+  mesh: () => (tab === 'model' ? shownMesh() : null),
+  stamp: () => placed,
+  blocked: () => moving(),
+  lay: (R, what) => turnStep(R, what, 'laying a face flat'),
+  status,
+  progress: (t, f) => progress(t, f),
+  changed: () => {
+    const on = !!layFlat?.active;
+    for (const id of ['turn-lay-flat', 'rail-lay-flat']) { const b = $(id); b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); }
+    // one tool on the model at a time: Measure and Select on the model put down
+    if (on && measurer?.active) setMeasuring(false);
+    if (on && selectTool.selecting()) $('clean-pick').click();
+    setMouse();
+  },
+});
+$('turn-lay-flat').onclick = () => void layFlat?.setActive(!layFlat.active);
+$('clean-pick').addEventListener('click', () => { if (selectTool.selecting()) void layFlat?.setActive(false); });
 for (const m of $('measure-modes').querySelectorAll<HTMLButtonElement>('button[data-measure]')) m.onclick = () => measurer?.setMode(m.dataset.measure as MeasureMode);
 for (const id of ['measure-clear', 'measure-bar-clear']) $(id).onclick = () => measurer?.clear();
 renderMeasure();
@@ -4179,6 +4230,8 @@ renderProject();
   photoTool,
   /** the stamps kept as stamps, the Measure tool and the Section view */
   stamps, measurer, section,
+  /** Lay flat on Model */
+  get layFlat() { return layFlat; },
   /** Side by side under the view */
   get sideBySide() { return sideBySide; },
   open: (src: FileSource) => openSource(src),

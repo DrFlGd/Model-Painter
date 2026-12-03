@@ -51,7 +51,9 @@ below in their old order.
    flips it left to right, front to back or upside down, its paint, textures
    and colours with it. **Least support** stands it the way that needs the
    least support, painted faces counting most, as supports leave marks.
-   Choose your **printer** (Bambu Lab, Prusa, Voron, Creality and others, or
+   **Lay flat** lets you choose instead: point at a flat face (it is tinted)
+   and click, and the model turns so that face lies on the bed (Undo takes
+   it back). Choose your **printer** (Bambu Lab, Prusa, Voron, Creality and others, or
    your own size) and its nozzle: its bed is drawn round the model, and the
    tab says whether the model (and each cut piece, laid flat) fits on it.
 2. **Pose** (optional, for a model with a skeleton): as Dark STL's Pose tab

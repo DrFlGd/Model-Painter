@@ -72,6 +72,8 @@ export class OrientTools {
     this.info = h('p', { class: 'small muted', id: 'orient-info' });
     const auto = h('button', { type: 'button', id: 'turn-auto', title: 'Stands it the way up that needs the least support, painted faces counting most, as supports leave marks' }, 'Least support');
     auto.onclick = () => this.autoOrient();
+    // Lay flat: main.ts takes the tool up and puts it down (lay-flat-tool.ts)
+    const flat = h('button', { type: 'button', id: 'turn-lay-flat', 'aria-pressed': 'false', title: 'Lay flat: click a face of the model and it turns so that face lies on the bed' }, 'Lay flat');
     const mirrorBtn = (axis: Axis, label: string, title: string) => h('button', { type: 'button', id: `mirror-${axis}`, title, onclick: () => host.mirror(axis) }, label);
     this.element = h('div', { class: 'orient-tools', id: 'orient-tools' },
       h('span', { class: 'field-label' }, 'Rotate the model'),
@@ -81,8 +83,8 @@ export class OrientTools {
         h('button', { type: 'button', id: 'turn-any-y', title: 'Rotate round Y by the angle', onclick: by('y') }, 'Y'),
         h('button', { type: 'button', id: 'turn-any-z', title: 'Rotate round Z (up) by the angle', onclick: by('z') }, 'Z')),
       h('div', { class: 'row' }, free),
-      h('span', { class: 'field-label' }, 'Least support'),
-      h('div', { class: 'row' }, auto),
+      h('span', { class: 'field-label' }, 'Which way up'),
+      h('div', { class: 'row' }, auto, flat),
       this.info,
       h('span', { class: 'field-label' }, 'Mirror'),
       h('div', { class: 'row' },

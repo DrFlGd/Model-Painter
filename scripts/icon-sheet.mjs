@@ -26,8 +26,9 @@ const FAMILIES = {
   'With the selection': ['grow', 'shrink', 'invert', 'clear', 'remove', 'keepOnly', 'merge', 'selectFaces', 'seam', 'weld', 'duplicate'],
   'How it is drawn': ['textured', 'clay', 'wireframe', 'vertexColours', 'painted', 'overhang', 'thickness', 'sideBySide', 'compare'],
   'View': ['eye', 'eyeOff', 'fit', 'hand', 'perspective', 'home', 'zoomIn', 'zoomOut', 'grid', 'light', 'dark', 'measure', 'ruler', 'angle', 'section'],
-  Paint: ['brush', 'fill', 'wholePart', 'stamp', 'text', 'image', 'eyedropper', 'erase', 'corners', 'wand', 'photo', 'mix', 'emoji', 'projection', 'wrap'],
-  Repair: ['watertight', 'quick', 'hidden', 'gap', 'loose', 'hollow', 'flatten', 'base', 'holes', 'sheet', 'normals', 'duplicates'],
+  Paint: ['brush', 'fill', 'wholePart', 'stamp', 'text', 'image', 'eyedropper', 'erase', 'corners', 'wand', 'photo', 'mix', 'emoji', 'projection', 'wrap',
+    'pathLine', 'shapes', 'band', 'height', 'pattern', 'splitParts', 'cleanUp'],
+  Repair: ['watertight', 'quick', 'hidden', 'gap', 'loose', 'hollow', 'flatten', 'base', 'holes', 'sheet', 'normals', 'duplicates', 'notWatertight'],
   Remesh: ['refine', 'displace', 'simplify', 'relief', 'bump', 'triangles'],
   Cut: ['plane', 'peg', 'dowel', 'key', 'magnet', 'spread'],
   Print: ['printer', 'plate', 'bed', 'layers', 'look', 'spool', 'nozzle', 'support', 'colourChange'],
@@ -88,7 +89,7 @@ section{padding:14px 0 10px;border-top:1px solid #323845}
 ${ACCENT.slice(0, 4).map((n) => `<span class="acc">${iconSvg(n, 20)}${n}</span>`).join('')}
 ${ACCENT.slice(4).map((n) => `<span class="acc sq">${iconSvg(n, 20)}</span>`).join('')}
 <span class="pill" style="color:#7ee2a8">${iconSvg('watertight', 16)}Watertight</span>
-<span class="pill" style="color:#ffc46b">${iconSvg('warn', 16)}Not watertight yet</span>
+<span class="pill" style="color:#ffc46b">${iconSvg('notWatertight', 16)}Not watertight yet</span>
 <span class="pill" style="color:#ff7b7b">${iconSvg('error', 16)}Too big for the bed</span>
 <span class="pill" style="color:#9aa3b2">${iconSvg('pending', 16)}Not started</span>
 </div></section>
