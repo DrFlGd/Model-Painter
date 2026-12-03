@@ -303,8 +303,8 @@ below in their old order.
    and then **Applied** in place of the model shown (**Undo last** and
    **Back to the model as opened** or **Back to the edited model**, under
    Model steps on History, take it back; the settings stay in the tab and
-   the project, so a step can be made again). Refine mesh and Displace, and
-   Simplify, work on the model as you opened it, or on the edited model when
+   the project, so a step can be made again). Refine mesh, Displace and
+   Simplify work on the model as you opened it, or on the edited model when
    that is shown; Colour-based texture and Bump mesh need the edited model
    (Make watertight on Repair).
    - **Colour-based texture**: each colour raised (+) or sunk (−) by its
@@ -323,14 +323,28 @@ below in their old order.
      axis, round an axis (fitted a whole number of times round, so no seam),
      round the middle or by the model's UVs, at a tile size, depth and angle,
      raised or cut in.
-   - **Refine mesh and Displace**: as Dark STL's Enhance does, for a model whose materials
+   - **Refine mesh**: the vertices of any model, maps or not, spread evenly to
+     the number you set, as Dark STL's Mesh does: by **adaptive subdivision**
+     (only adds vertices, keeps sharp edges and the UVs exact, quick) or by
+     **isotropic remeshing** (evenly spaced, and it can go below the model's
+     count; tens of seconds at 300 thousand), bent onto the curve the shading
+     describes as far as Smooth says.
+   - **Displace**: as Dark STL's Displace does, for a model whose materials
      have normal, height or detail normal maps (a glTF from Dark STL brings
-     them, see `docs/INTERCHANGE.md`): the surface evened out to the number
-     of vertices you set, bent onto the curve its shading describes, and
-     moved by the heights the maps give (a normal map's slopes worked out on
-     the mesh itself, so UV seams don't tear), thin parts kept from being
-     pushed through themselves. **Refine mesh only** evens out the spacing of the
-     vertices of any model, maps or not, as Dark STL's Mesh does.
+     them, and every texture it found for the model, see
+     `docs/INTERCHANGE.md`): each material's maps are listed with a small
+     picture and can be changed to another of the model's pictures (those of
+     the same kind first), a picture from a file, or none, and each material
+     has a strength of its own (0 leaves it flat). The surface is refined
+     first with Refine mesh's settings (unless it has about that many
+     vertices already) and moved by the heights the maps give (a normal map's
+     slopes worked out on the mesh itself, so UV seams don't tear; its green
+     channel read as the file says, as the picture shows, or as you choose),
+     thin parts kept from being pushed through themselves. More settings:
+     detail normal maps and their strength, the detail radius, edge keeping,
+     blurring maps finer than the vertices, the room thin parts leave, the
+     most displacement and simplifying the result. What the job noticed is
+     listed under the preview.
    - **Simplify** to a number of triangles, keeping paint borders, UV seams
      and sharp edges. **Show thickness** (Wall thickness, on Print Review)
      colours walls thinner than you set.

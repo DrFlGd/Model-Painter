@@ -567,24 +567,53 @@
           <div id="relief-preview" class="step hidden">
             <h2>Preview</h2>
             <p id="relief-preview-text" class="small"></p>
+            <ul id="relief-notes" class="notes info"></ul>
             <div class="actions"><button type="button" id="relief-apply" class="primary">Apply</button><button type="button" id="relief-discard">Discard</button></div>
           </div>
+          <div class="step" data-fold="remesh-refine">
+            <h2>Refine mesh</h2>
+            <p class="small muted">The surface remade with its vertices spread evenly over it, without moving it: no maps needed. It works on the model shown: the model as opened, or the edited model once it is made.</p>
+            <div class="field"><span>Vertices</span><span class="val"><input type="number" id="relief-d-vertices" min="1" max="3000" step="1" value="300" /><span class="unit">thousand</span></span></div>
+            <div class="field"><span>Method</span><select id="relief-d-method" aria-label="Method"><option value="subdivide">Adaptive subdivision</option><option value="isotropic">Isotropic remeshing</option></select></div>
+            <p class="relief-hint">Adaptive subdivision only adds vertices, keeping sharp edges and the UVs exact, and is quick. Isotropic remeshing spaces the vertices evenly and can go below the model's count; it takes tens of seconds at 300 thousand.</p>
+            <div class="field"><span>Smooth</span><span class="val"><input type="number" id="relief-d-smooth" min="0" max="1" step="0.1" value="0.5" /></span></div>
+            <p class="relief-hint">0 to 1: how far new vertices bend onto the curve the model's shading describes, so low-poly curves print round.</p>
+            <p id="relief-refine-why" class="small"></p>
+            <div class="actions"><button type="button" id="relief-refine-run" class="primary" disabled>Preview refined mesh</button></div>
+          </div>
           <div class="step" data-fold="remesh-displace">
-            <h2>Refine mesh and Displace</h2>
-            <p class="small muted">The surface evened out (Refine mesh) and moved by the model's own height and normal maps (Displace), as Dark STL does. It works on the model shown: the model as opened, or the edited model once it is made.</p>
-            <label class="check"><input type="checkbox" id="relief-d-mesh-only" /><span>Refine mesh only<small class="block muted">Even out the spacing of its vertices, without moving the surface: no maps needed.</small></span></label>
+            <h2>Displace</h2>
+            <p class="small muted">The surface moved in and out by each material's normal, height and detail normal maps, as Dark STL does: the model's own, or others chosen here.</p>
+            <input type="checkbox" id="relief-d-mesh-only" class="hidden" tabindex="-1" aria-hidden="true" />
+            <div id="relief-d-materials" class="relief-mats"></div>
+            <input type="file" id="relief-d-map-file" class="hidden" accept="image/*,.dds,.tga,.tif,.tiff,.bmp" />
             <p id="relief-maps" class="small"></p>
-            <div class="field"><span>Vertices</span><span class="val"><input type="number" id="relief-d-vertices" min="10" max="3000" step="50" value="300" /><span class="unit">thousand</span></span></div>
-            <div class="field"><span>Heights from</span><select id="relief-d-source" aria-label="Heights from"><option value="auto">Height map, else normal map</option><option value="normal">Normal maps</option><option value="height">Height maps</option></select></div>
+            <div class="field"><span>Heights from</span><select id="relief-d-source" aria-label="Heights from"><option value="auto">Height map, else normal map</option><option value="normal">Normal maps</option><option value="height">Height maps</option><option value="none">Nothing (refine the mesh only)</option></select></div>
             <div class="field"><span>Strength</span><span class="val"><input type="number" id="relief-d-strength" min="0" max="10" step="0.1" value="1" /><span class="unit">×</span></span></div>
+            <p class="relief-hint">Times the relief the maps describe, for every material (each material's own strength above comes on top).</p>
+            <div class="field"><span>Height range</span><span class="val"><input type="number" id="relief-d-depth" min="0.01" max="20" step="0.1" value="0.5" /><span class="unit">mm</span></span></div>
+            <p class="relief-hint">For a height map that doesn't give its own: how far white stands above black.</p>
+            <div class="field"><span>Normal map green</span><select id="relief-d-green" aria-label="Normal map green"><option value="auto">Auto</option><option value="opengl">OpenGL (green up)</option><option value="directx">DirectX (green down)</option></select></div>
+            <p class="relief-hint">Which way a normal map's green channel points. Auto takes what the file says, else reads it from the picture; if the relief comes out inside out, choose the other.</p>
             <details class="more" id="relief-displace-more">
-              <summary>More: smoothing, map depth, detail, simplify</summary>
-              <div class="field" title="How far new vertices bend onto the curved surface the shading describes"><span>Smooth</span><span class="val"><input type="number" id="relief-d-smooth" min="0" max="1" step="0.1" value="0.5" /></span></div>
-              <div class="field" title="For a height map that doesn't say: mid grey to white"><span>Height map depth</span><span class="val"><input type="number" id="relief-d-depth" min="0.01" max="20" step="0.1" value="0.5" /><span class="unit">mm</span></span></div>
-              <label class="check"><input type="checkbox" id="relief-d-detail" checked /><span>Add detail normal maps</span></label>
-              <label class="check"><input type="checkbox" id="relief-d-thin" checked /><span>Keep thin parts from passing through themselves</span></label>
-              <div class="field" title="0 keeps every triangle"><span>Simplify to</span><span class="val"><input type="number" id="relief-d-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
+              <summary>More settings</summary>
+              <label class="check"><input type="checkbox" id="relief-d-detail" checked /><span>Add detail normal maps<small class="block muted">A fine tiled normal map (leather grain, cloth weave) added on top as extra relief.</small></span></label>
+              <div class="field"><span>Detail map strength</span><span class="val"><input type="number" id="relief-d-detail-strength" min="0" max="20" step="0.25" value="1" /><span class="unit">×</span></span></div>
+              <p class="relief-hint">Times the detail normal maps' relief.</p>
+              <div class="field"><span>Detail radius</span><span class="val"><input type="number" id="relief-d-detail-fraction" min="0" max="0.5" step="0.01" value="0.0625" /></span></div>
+              <p class="relief-hint">A normal map's relief broader than this share of the picture is left to the mesh. Larger keeps broader shapes; 0 keeps everything (and may bulge).</p>
+              <div class="field"><span>Edge keeping</span><span class="val"><input type="number" id="relief-d-edge-keeping" min="0" max="1" step="0.25" value="0" /></span></div>
+              <p class="relief-hint">0 to 1: keeps slopes no real surface could have (hand-painted detail, compression noise) from smearing into their surroundings. Slower.</p>
+              <label class="check"><input type="checkbox" id="relief-d-prefilter" checked /><span>Blur maps finer than the vertices<small class="block muted">Detail smaller than the space between vertices can't be carried by the mesh: blurred first, it doesn't turn into noise.</small></span></label>
+              <label class="check"><input type="checkbox" id="relief-d-thin" checked /><span>Keep thin parts from passing through themselves<small class="block muted">Where a part is thin (a blade's edge, a cape close to the body), its relief is lowered so it can't push through the surface behind it.</small></span></label>
+              <div class="field"><span>Room the relief may use</span><span class="val"><input type="number" id="relief-d-thin-room" min="5" max="100" step="5" value="80" /><span class="unit">%</span></span></div>
+              <p class="relief-hint">How close relief may come to the surface behind or beside it: lower keeps thin parts thicker.</p>
+              <div class="field"><span>Most displacement</span><span class="val"><input type="number" id="relief-d-max" min="0" max="100" step="0.1" value="0" /><span class="unit">mm</span></span></div>
+              <p class="relief-hint">No vertex moves further than this; 0 for no limit.</p>
+              <div class="field"><span>Simplify to</span><span class="val"><input type="number" id="relief-d-simplify" min="0" max="5000" step="50" value="0" /><span class="unit">thousand</span></span></div>
+              <p class="relief-hint">Triangles of the result, simplified keeping paint borders, UV seams and sharp edges; 0 keeps every triangle.</p>
             </details>
+            <p id="relief-displace-refine" class="small muted"></p>
             <div class="actions"><button type="button" id="relief-displace-run" class="primary" disabled>Preview displace</button></div>
             <p id="relief-displace-why" class="small"></p>
           </div>

@@ -1791,7 +1791,7 @@ function makeSlot(m: FinishedModel, o: { name: string; format: string; materials
 
 // ---------- the Relief tab (relief-tab.ts) ----------
 // Each relief applied puts a new model in place of the one shown: the
-// watertight model, or the model as opened (Mesh and Displace, Simplify);
+// watertight model, or the model as opened (Refine mesh, Displace, Simplify);
 // the ones before are kept (the first always, the last few after it) so the
 // tab's Undo puts them back. Each step belongs to the one it was made on.
 const RELIEF_KEEP = 3;
@@ -1894,6 +1894,18 @@ const reliefTab: ReliefTab = new ReliefTab({
     updateButtons();
     recordStep('going back before the relief', work);
     return true;
+  },
+  addTexture: (t) => {
+    // the models it may be displaced on: the one shown, the other, and those before their relief steps
+    const models = [loaded?.model, other?.loaded.model, ...reliefSteps.map((s) => s.before?.loaded.model)].filter((m): m is ImportedModel => !!m);
+    const all = models.flatMap((m) => m.textures ?? []);
+    // a name of its own: another picture by that name gets a number
+    const given = t.texture.name;
+    let name = given;
+    for (let k = 2; all.some((x) => x.texture.name === name); k++) name = `${given} (${k})`;
+    const entry = { ...t, texture: { ...t.texture, name } };
+    for (const m of new Set(models)) m.textures = [...(m.textures ?? []), entry];
+    return name;
   },
   hideModel,
   status,
