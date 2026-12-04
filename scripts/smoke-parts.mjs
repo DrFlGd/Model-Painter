@@ -157,7 +157,10 @@ export async function smokeParts({ page, check, open, out }) {
   await page.keyboard.press('Home');
   await page.keyboard.press('ArrowDown');
   s = await state();
-  check(s.focus === 'scene-part-1' && s.picked.length === 0 && /Space: select/.test(await page.textContent('#view-hint')), `the list is one stop: Down moves to the legs without selecting (${s.focus}); the status bar says the keys`);
+  // the hint is written just after the focus moves (a timeout): give it a moment on a busy machine
+  await page.waitForFunction(() => /Space: select/.test(document.getElementById('view-hint').textContent), null, { timeout: 2000 }).catch(() => {});
+  const keysHint = await page.textContent('#view-hint');
+  check(s.focus === 'scene-part-1' && s.picked.length === 0 && /Space: select/.test(keysHint), `the list is one stop: Down moves to the legs without selecting (${s.focus}); the status bar says the keys: ${keysHint}`);
   await page.keyboard.press('Space');
   await page.keyboard.press('Shift+ArrowDown');
   await page.keyboard.press('Shift+ArrowDown');
