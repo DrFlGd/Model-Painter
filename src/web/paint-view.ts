@@ -59,7 +59,7 @@ vec3 shade(vec3 base, float look, vec3 view, vec3 world, vec3 smoothN) {
   }
   vec3 key = normalize(vec3(-0.35, 0.55, 0.75));
   vec3 fill = normalize(vec3(0.6, -0.2, 0.4));
-  vec3 v = normalize(-view);
+  vec3 v = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(-view); // the flat view looks straight along -Z
   if (dot(n, v) < 0.0) n = -n; // the inside of an open shell lit as its outside
   float kd = max(dot(n, key), 0.0), fd = max(dot(n, fill), 0.0);
   vec3 c;

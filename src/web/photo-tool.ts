@@ -210,7 +210,10 @@ export class PhotoTool {
   // ---------- the view ----------
 
   private viewNow() {
-    const st = this.host.stage, cam = st.camera;
+    const st = this.host.stage;
+    // a photo is lined up with a camera in perspective: the flat view goes back to perspective first
+    st.setOrthographic(false);
+    const cam = st.perspectiveCamera;
     cam.updateMatrixWorld();
     return { view: cam.matrixWorldInverse.elements, fov: cam.fov, width: st.width, height: st.height };
   }
@@ -235,6 +238,7 @@ export class PhotoTool {
   /** Puts the view where the photo's camera was, the photo over it. */
   private goTo(p: Photo): void {
     const st = this.host.stage;
+    st.setOrthographic(false);
     if (p.view) {
       st.camera.position.fromArray(p.view.position);
       st.controls.target.fromArray(p.view.target);
@@ -250,7 +254,8 @@ export class PhotoTool {
   private overlayFrom(p: Photo): void {
     if (!p.camera) return;
     const st = this.host.stage;
-    const v = viewOf(p.camera, p.picture, { fov: st.camera.fov, width: st.width, height: st.height });
+    st.setOrthographic(false);
+    const v = viewOf(p.camera, p.picture, { fov: st.perspectiveCamera.fov, width: st.width, height: st.height });
     const mesh = this.host.mesh();
     let centre: Vec3 = [0, 0, 0];
     if (mesh) {

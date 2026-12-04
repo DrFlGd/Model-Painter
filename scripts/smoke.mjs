@@ -30,7 +30,8 @@
 // (smoke-parts.mjs), and painting both sides at once and side by side (smoke-paint2.mjs), then the
 // view's Section and Measure, in every workspace (smoke-inspect.mjs), Lay flat on Model (smoke-flat.mjs),
 // variants kept, switched and compared (smoke-variants.mjs), and handles on a part selected in Scene: moved,
-// turned, sized and dropped to the bed, by numbers and by a drag (smoke-handles.mjs). Run with
+// turned, sized and dropped to the bed, by numbers and by a drag (smoke-handles.mjs), and last Preferences: the mouse,
+// the orthographic camera, Zoom to selected, inches, the theme and the printer, kept over a reload (smoke-prefs.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -54,6 +55,7 @@ import { smokeFlat } from './smoke-flat.mjs';
 import { smokeVariants } from './smoke-variants.mjs';
 import { smokeHandles } from './smoke-handles.mjs';
 import { smokeRings } from './smoke-rings.mjs';
+import { smokePrefs } from './smoke-prefs.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab (one view since the Basic and Advanced parts were joined); every fold opened, so the checks reach what is in them
@@ -2353,6 +2355,11 @@ await smokeHandles({ page, check, open, out });
 // one tool holds the view: the rings of Rotate in the view go down when another tool is taken up, the workspace changes
 // or Escape is pressed (smoke-rings.mjs)
 await smokeRings({ page, check, open });
+
+// Preferences: the mouse controls of other programs, the orthographic camera (and the tools working in it), turning round
+// and zooming to the pointer, Zoom to selected, inches, the theme and the printer, kept over a reload; last, as it
+// reloads the page (smoke-prefs.mjs)
+await smokePrefs({ page, check, open, out });
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

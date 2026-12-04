@@ -56,6 +56,7 @@ export class PoseTab {
     this.control = control;
     const stage = control.host.stage;
     this.gizmo = new TransformControls(stage.camera, stage.renderer.domElement);
+    stage.onCamera((c) => { this.gizmo.camera = c; }); // the flat view or perspective (Preferences)
     this.gizmo.setMode('rotate');
     this.gizmo.setSpace('local');
     this.gizmo.setSize(0.75);

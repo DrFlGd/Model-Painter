@@ -27,6 +27,8 @@ const ADDED = [
   'selectFaces',
   // the handles on the parts selected: dropped to the bed (0.17.4)
   'dropToBed',
+  // Preferences: the flat view's toggle by the view cube
+  'orthographic',
 ];
 
 const ELEMENTS = new Set(['path', 'circle', 'rect', 'line', 'ellipse', 'polyline', 'polygon', 'g']);

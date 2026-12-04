@@ -85,12 +85,12 @@ export class Picker {
   }
 
   /** The triangle under pixel (x, y) of a `w` × `h` view (CSS pixels, y down), or −1. */
-  faceAt(camera: THREE.PerspectiveCamera, x: number, y: number, w: number, h: number): number {
+  faceAt(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, x: number, y: number, w: number, h: number): number {
     return this.hit(camera, x, y, w, h)?.face ?? -1;
   }
 
   /** faceAt the old way, drawing the pixel on the GPU and reading it back (kept to check the ray against). */
-  faceAtGpu(camera: THREE.PerspectiveCamera, x: number, y: number, w: number, h: number): number {
+  faceAtGpu(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, x: number, y: number, w: number, h: number): number {
     if (x < 0 || y < 0 || x >= w || y >= h) return -1;
     camera.setViewOffset(w, h, Math.floor(x), Math.floor(y), 1, 1);
     this.draw(camera, this.one);
@@ -105,7 +105,7 @@ export class Picker {
   private ndc = new THREE.Vector2();
 
   /** The triangle under a pixel and where on it the ray from the camera meets it (a ray into the triangle index, both sides). */
-  hit(camera: THREE.PerspectiveCamera, x: number, y: number, w: number, h: number): Hit | null {
+  hit(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, x: number, y: number, w: number, h: number): Hit | null {
     if (x < 0 || y < 0 || x >= w || y >= h) return null;
     this.ray.setFromCamera(this.ndc.set(((x + 0.5) / w) * 2 - 1, -((y + 0.5) / h) * 2 + 1), camera);
     const world = this.view.object.matrixWorld;
@@ -129,7 +129,7 @@ export class Picker {
   }
 
   /** The triangle under every pixel of a `w` × `h` view (−1 where none), row 0 at the top like the screen. */
-  map(camera: THREE.PerspectiveCamera, w: number, h: number): Int32Array {
+  map(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, w: number, h: number): Int32Array {
     const target = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true });
     this.draw(camera, target);
     const px = new Uint8Array(w * h * 4);

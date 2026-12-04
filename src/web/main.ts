@@ -95,6 +95,9 @@ import { SideBySide } from './side-by-side.ts';
 import { ScenePanel } from './scene-panel.ts';
 import type { BadgeGo, SceneFacts } from './scene-badges.ts';
 import { bed, onPrinter } from './printer.ts';
+import { installPreferences, showPreferences, startPreferences, toggleDarkTheme, toggleOrthographic } from './preferences.ts';
+import { fromUnit, lengthNumber, lengthUnit, sizeLengths } from './units.ts';
+import { mouseHint } from './mouse-presets.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -104,18 +107,10 @@ setBrowserDecoder(browserDecoder);
 // every section of the tabs a fold (shell.ts), before anything keeps hold of the sections
 foldSections($('panel'));
 
-// ---------- theme ----------
-const THEME_KEY = 'model-painter-theme';
-function setTheme(dark: boolean) {
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  try { localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light'); } catch { /* private window */ }
-  stage?.setTheme(dark);
-}
-let savedTheme: string | null = null;
-try { savedTheme = localStorage.getItem(THEME_KEY); } catch { /* private window */ }
-// dark unless light was chosen (View → Dark theme)
-document.documentElement.dataset.theme = savedTheme === 'light' ? 'light' : 'dark';
-$('theme').onclick = () => setTheme(document.documentElement.dataset.theme !== 'dark');
+// ---------- theme, and the other preferences (preferences.ts) ----------
+// dark unless light (or the system's theme) was chosen in Preferences or with View → Dark theme
+startPreferences((dark) => stage?.setTheme(dark));
+$('theme').onclick = () => toggleDarkTheme();
 
 const stage = new Stage($('stage'));
 const jobs = new TextureJobs();
@@ -559,10 +554,8 @@ function applyTransform(changed = true) {
   handles?.refresh();
   const w = hi[0] - lo[0], d = hi[1] - lo[1], ht = hi[2] - lo[2];
   stage.setPlate(Math.max(w, d));
-  $<HTMLInputElement>('size-height').value = ht.toFixed(1);
-  $<HTMLInputElement>('size-width').value = w.toFixed(1);
-  $('size-info').textContent = `${w.toFixed(1)} × ${d.toFixed(1)} × ${ht.toFixed(1)} mm (width × depth × height).`;
-  viewTools?.sync();
+  sizeNow = [w, d, ht];
+  writeSizes();
   smarts?.moved();
   aids?.refresh(true);
   placed++;
@@ -617,9 +610,33 @@ function place(l: Loaded): { lo: number[]; hi: number[] } {
   return { lo, hi };
 }
 
+/** The model's size as placed (mm), for Resize's boxes. */
+let sizeNow: [number, number, number] | null = null;
+/** Resize's boxes and line in the unit chosen (Preferences), and the popover over the view after them. */
+function writeSizes() {
+  const inches = lengthUnit() === 'in';
+  for (const id of ['size-height', 'size-width', 'pop-size-height', 'pop-size-width']) {
+    const box = document.getElementById(id) as HTMLInputElement | null;
+    if (!box) continue;
+    box.step = inches ? '0.1' : '1';
+    box.min = inches ? '0.05' : '1';
+    box.max = inches ? '80' : '2000';
+    const unit = box.parentElement?.querySelector('.unit');
+    if (unit) unit.textContent = lengthUnit();
+  }
+  if (sizeNow) {
+    const [w, d, ht] = sizeNow;
+    $<HTMLInputElement>('size-height').value = lengthNumber(ht, 1);
+    $<HTMLInputElement>('size-width').value = lengthNumber(w, 1);
+    $('size-info').textContent = `${sizeLengths([w, d, ht])} (width × depth × height).`;
+  }
+  viewTools?.sync();
+}
+
 function resize(axis: 'height' | 'width') {
   if (!loaded) return;
-  const want = num(axis === 'height' ? 'size-height' : 'size-width');
+  // typed in the unit chosen (Preferences), kept in mm
+  const typed = num(axis === 'height' ? 'size-height' : 'size-width'), want = fromUnit(typed);
   const P = loaded.model.mesh.positions;
   let lo = Infinity, hi = -Infinity;
   const d = axis === 'height' ? 2 : 0;
@@ -628,14 +645,14 @@ function resize(axis: 'height' | 'width') {
   loaded.scale *= want / (hi - lo);
   applyTransform();
   stage.frame(new THREE.Box3().setFromObject(stage.content), true);
-  status(`Sized to ${want} mm ${axis === 'height' ? 'tall' : 'wide'}.`);
+  status(`Sized to ${+typed.toFixed(lengthUnit() === 'in' ? 3 : 1)} ${lengthUnit()} ${axis === 'height' ? 'tall' : 'wide'}.`);
 }
 $('size-height').addEventListener('change', () => resize('height'));
 $('size-width').addEventListener('change', () => resize('width'));
-/** The size typed over the view (Resize): set in the Model tab's box, which sizes it. */
-function resizeTo(axis: 'height' | 'width', mm: number) {
+/** The size typed over the view (Resize, in the unit chosen): set in the Model tab's box, which sizes it. */
+function resizeTo(axis: 'height' | 'width', size: number) {
   const box = $<HTMLInputElement>(axis === 'height' ? 'size-height' : 'size-width');
-  box.value = String(mm);
+  box.value = String(size);
   box.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
@@ -658,6 +675,44 @@ $('turn-z').onclick = () => turn('z');
 $('turn-reset').onclick = () => { if (loaded) { loaded.turn = IDENTITY.slice(); applyTransform(); stage.frame(new THREE.Box3().setFromObject(stage.content), true); } };
 
 $('view-fit').onclick = () => stage.frame(cut.frameBox() ?? new THREE.Box3().setFromObject(stage.content), true);
+
+/**
+ * Zoom to selected (numpad . or Z, View menu): the faces selected under
+ * Select on Model, else the parts selected in Scene, else all of the model,
+ * framed from where the view looks now.
+ */
+function frameSelected() {
+  const m = loaded?.model;
+  let box: THREE.Box3 | null = null;
+  const faces = selectTool.selectedFaces();
+  if (m && faces) box = facesBox(m.mesh.positions, m.mesh.triangles, (f) => faces[f] === 1);
+  const parts = cleanTab.parts.selected;
+  if (m && !box && parts.length && shown === 'original') {
+    const on = new Set(parts), G = m.faceGroup;
+    box = facesBox(m.mesh.positions, m.mesh.triangles, (f) => on.has(G[f]));
+  }
+  if (box && !box.isEmpty()) {
+    // a single face or a thin part still fills the view sensibly: at least a little of the model round it
+    const min = Math.max(2, new THREE.Box3().setFromObject(stage.content).getSize(new THREE.Vector3()).length() * 0.02);
+    const size = box.getSize(new THREE.Vector3());
+    if (size.length() < min) box.expandByScalar((min - size.length()) / 2);
+    stage.frame(box, true);
+    status(faces ? 'Zoomed to the faces selected.' : 'Zoomed to the parts selected.');
+  } else $('view-fit').click();
+}
+/** The box round the faces `keep` says (positions as placed in the view, mm), or null when none. */
+function facesBox(P: ArrayLike<number>, T: ArrayLike<number>, keep: (f: number) => boolean): THREE.Box3 | null {
+  const box = new THREE.Box3(), v = new THREE.Vector3();
+  let any = false;
+  for (let f = 0; f < T.length / 3; f++) {
+    if (!keep(f)) continue;
+    any = true;
+    for (let k = 0; k < 3; k++) { const i = T[f * 3 + k] * 3; box.expandByPoint(v.set(P[i], P[i + 1], P[i + 2])); }
+  }
+  return any ? box : null;
+}
+$('view-zoom-selected').onclick = () => frameSelected();
+$('preferences').onclick = () => showPreferences();
 
 /** Looks at the model (or the pieces, while they show) from a side, all of it in view. */
 function lookFrom(view: ViewName) {
@@ -1678,7 +1733,7 @@ function renderFinish() {
   if (P) {
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < P.length; i += 3) for (let d = 0; d < 3; d++) { lo[d] = Math.min(lo[d], P[i + d]); hi[d] = Math.max(hi[d], P[i + d]); }
-    size = `${(hi[0] - lo[0]).toFixed(1)} × ${(hi[1] - lo[1]).toFixed(1)} × ${(hi[2] - lo[2]).toFixed(1)} mm`;
+    size = sizeLengths([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
   }
   const r = finishInfo.out;
   const cm3 = (mm3: number) => (mm3 / 1000 >= 100 ? Math.round(mm3 / 1000).toLocaleString() : (mm3 / 1000).toPrecision(3));
@@ -2477,11 +2532,13 @@ $('palette-remove').onclick = () => {
 };
 
 // ---------- moving round the model ----------
-// Every tab: the middle button slides the view across, the wheel zooms to the
-// point under the mouse. Painting: the left button paints and the right turns
-// the view; elsewhere the left turns it and the right slides it. Shift or Ctrl
-// with the turning button slides instead. The Move button (H), or holding
-// Space, makes the left button slide the view in every tab.
+// As the mouse controls chosen in Preferences have it (mouse-presets.ts; by
+// default: the left button turns the view, the right or middle slides it, the
+// wheel zooms to the point under the mouse, Shift or Ctrl with the turning
+// button slides instead). Painting, selecting faces, Measure and Lay flat take
+// the left button; where it turned the view, the right one turns it then. The
+// Move button (H), or holding Space, makes the left button slide the view in
+// every tab.
 let moveOn = false;
 let spaceHeld = false;
 const moving = () => moveOn || spaceHeld;
@@ -2490,9 +2547,8 @@ function setMouse() {
   // Face under Select on Model: a left drag selects the faces it passes, as a brush paints
   const selecting = tab === 'model' && selectTool.dragSelects();
   // Measure (in any workspace): a left click measures, so the view turns with the right button as in Paint
-  stage.controls.mouseButtons = tab === 'paint' || selecting || measurer?.active || layFlat?.active
-    ? { LEFT: (slide ? THREE.MOUSE.PAN : null) as THREE.MOUSE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }
-    : { LEFT: slide ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+  // the buttons themselves are the mouse controls chosen in Preferences (mouse-presets.ts), set by the stage on each press
+  stage.setMouseContext({ leftForTool: !!(tab === 'paint' || selecting || measurer?.active || layFlat?.active), leftMoves: slide });
   view.classList.toggle('moving', slide);
   const move = $<HTMLButtonElement>('view-move');
   move.classList.toggle('on', moveOn);
@@ -2556,8 +2612,9 @@ function checkRings() {
 }
 function renderHint() {
   checkRings();
-  const turnRight = 'Right drag: turn the view · Middle drag: move it · Scroll: zoom';
-  const turnLeft = 'Left drag: turn the view · Right or middle drag: move it · Scroll: zoom';
+  // the mouse as the controls chosen in Preferences have it: with a tool's left button, and without
+  const turnRight = mouseHint(stage.mousePreset, { leftForTool: true, leftMoves: false });
+  const turnLeft = mouseHint(stage.mousePreset, { leftForTool: false, leftMoves: false });
   // the section's handle, where the view's own drags are left free for it
   const cut = section?.active ? 'Drag the section\'s round handle: move the cut · ' : '';
   const extra = tool === 'extra' ? document.querySelector<HTMLElement>('#paint-tools-more button.active')?.dataset.tool : undefined;
@@ -2570,10 +2627,10 @@ function renderHint() {
     : measurer?.active ? `${MEASURE_HINTS[measurer.mode]} · Esc or M: put Measure down · ${turnRight}`
     : layFlat?.active ? `Click a face: turn the model so it lies on the bed · Esc: put Lay flat down · ${turnRight}`
     : handles?.mode ? `${HANDLE_HINTS[handles.mode]} · Enter a number under the view · Esc: put the handles down · ${tab === 'paint' ? turnRight : turnLeft}`
-    : tab === 'cut' ? 'Drag a plane: slide it · Drag its round handle: tilt it · Left drag elsewhere: turn the view · Right drag: move it · Scroll: zoom'
+    : tab === 'cut' ? `Drag a plane: slide it · Drag its round handle: tilt it · ${turnLeft}`
     : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.hint() ?? ''}`
     : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
-    : tab === 'model' && selectTool.selecting() ? 'Click: select · Shift: add · Alt: take away · Left drag: turn the view · Right drag: move it · Scroll: zoom'
+    : tab === 'model' && selectTool.selecting() ? `Click: select · Shift: add · Alt: take away · ${turnLeft}`
     : document.activeElement?.id === 'clean-parts' ? 'Up and Down: move · Space: select · Shift: a range · F2: rename · Delete: leave out or put back · Esc: clear'
     : document.activeElement?.closest?.('#variants') ? 'Enter: open the variant · F2: rename it · Delete: delete it · Tab: its buttons'
     : `${cut}${turnLeft} · F: fit${sideBySide?.hint() ?? ''}`;
@@ -2798,9 +2855,7 @@ let orbiting = false;
 let stroke: { last: [number, number] } | null = null;
 
 function pixelsPerMm(point: THREE.Vector3 | null): number {
-  const p = point ?? stage.controls.target;
-  const dist = Math.max(1e-3, stage.camera.position.distanceTo(p));
-  return stage.height / 2 / (dist * Math.tan(THREE.MathUtils.degToRad(stage.camera.fov / 2)));
+  return stage.pixelsPerMm(point);
 }
 
 function brushAt(x: number, y: number): THREE.Vector3 | null {
@@ -2809,7 +2864,7 @@ function brushAt(x: number, y: number): THREE.Vector3 | null {
   if (!hit) return null;
   let facing: [number, number, number] | undefined;
   if ($<HTMLInputElement>('brush-facing').checked) {
-    const dir = hit.point.clone().sub(stage.camera.position).normalize();
+    const dir = stage.lookTowards(hit.point);
     if (!hit.front) dir.negate();
     facing = [dir.x, dir.y, dir.z];
   }
@@ -2904,7 +2959,12 @@ window.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); $('redo').click(); return; }
   const side = NUMPAD_VIEWS[e.code];
   if (side && !e.altKey && !e.shiftKey) { e.preventDefault(); lookFrom(side[mod ? 1 : 0]); return; }
+  // Preferences (Ctrl+, as most programs have it)
+  if (mod && e.key === ',') { e.preventDefault(); showPreferences(); return; }
   if (mod) return;
+  // numpad 5: perspective or the flat view; numpad . (Blender) or Z (PrusaSlicer): zoom to what is selected
+  if (e.code === 'Numpad5' && !e.altKey) { e.preventDefault(); toggleOrthographic(); return; }
+  if ((e.code === 'NumpadDecimal' || e.key === 'z' || e.key === 'Z') && !e.altKey) { e.preventDefault(); frameSelected(); return; }
   if (e.key === 'f' || e.key === 'F') { $('view-fit').click(); return; }
   if (e.key === 'h' || e.key === 'H') { setMoveOn(!moveOn); return; }
   if (e.key === 'Escape' && moveOn) { setMoveOn(false); return; }
@@ -2980,7 +3040,8 @@ function paintStamp(labels: Int16Array, what: string, colours?: RGB[]) {
     for (const j of [i, i - 1, i + 1, i - w, i + w]) { if (j < 0 || j >= w * h) continue; const f = ids[j]; if (f >= 0 && f < p.count) seen.add(f); }
   }
   // the triangles round those seen, facing the camera the same way, so pieces too small to own a pixel come along
-  const cam = stage.camera.position, N = p.faceNormals, C = p.centroids;
+  // (the flat view: an eye far back, so every face is judged by the view's own direction)
+  const cam = stage.eye(), N = p.faceNormals, C = p.centroids;
   const side = (f: number) => Math.sign(N[f * 3] * (C[f * 3] - cam.x) + N[f * 3 + 1] * (C[f * 3 + 1] - cam.y) + N[f * 3 + 2] * (C[f * 3 + 2] - cam.z));
   const adj = p.faceAdjacency;
   const candidates = new Set<number>(seen);
@@ -4036,9 +4097,11 @@ recipePanel = new RecipePanel($<HTMLButtonElement>('recipe-record'), $<HTMLButto
   view: () => {
     if (!paint) return null;
     const inv = paint.object.matrixWorld.clone().invert();
-    const eye = stage.camera.position.clone().applyMatrix4(inv), target = stage.controls.target.clone().applyMatrix4(inv);
+    // the flat view kept as a far eye with a narrow angle, which sees it the same
+    const seen = stage.perspectiveView();
+    const eye = seen.eye.applyMatrix4(inv), target = stage.controls.target.clone().applyMatrix4(inv);
     const up = stage.camera.up.clone().transformDirection(inv);
-    return { eye: eye.toArray(), target: target.toArray(), up: up.toArray(), fov: stage.camera.fov };
+    return { eye: eye.toArray(), target: target.toArray(), up: up.toArray(), fov: seen.fov };
   },
   palette: (colours, given) => {
     if (!paint) return;
@@ -4199,6 +4262,19 @@ setupPanels();
 const showRight = tabList($('right-tabs'), 'rtab');
 showRight('history');
 viewTools = setupViewTools({ resize: resizeTo });
+// Preferences (preferences.ts): the mouse, the camera, the units, the theme and the printer, applied to the view now and
+// each time one changes (the status bar's words for the mouse, the sizes in the unit chosen, Measure's labels)
+installPreferences({
+  stage,
+  changed: () => {
+    renderHint();
+    writeSizes();
+    renderStats();
+    scenePanel?.render();
+    if (loaded) drawOverlay();
+    stage.render();
+  },
+});
 const axes = new AxisGizmo(stage, document.getElementById('axes') as unknown as SVGSVGElement);
 // the view cube in the corner, its faces the Look from buttons (view-cube.ts)
 const viewCube = new ViewCube(stage, $('views'));

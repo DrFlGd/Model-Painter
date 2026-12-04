@@ -77,6 +77,7 @@ export class PartHandles {
     const st = host.stage;
     const canvas = st.renderer.domElement;
     this.controls = new TransformControls(st.camera, canvas);
+    st.onCamera((c) => { this.controls.camera = c; }); // the flat view or perspective (Preferences)
     this.controls.setSpace('world');
     this.controls.setRotationSnap(THREE.MathUtils.degToRad(5));
     this.controls.size = 0.9;

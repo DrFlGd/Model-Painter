@@ -96,6 +96,20 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px soli
 .about-name { margin: 0; font-size: 16px; font-weight: 600; }
 .about-head p { margin: 0; }
 
+/* ------------------------------------------------------------------ Edit, Preferences (preferences.ts) */
+.dialog.preferences { width: min(520px, calc(100vw - 32px)); }
+.dialog.preferences .dialog-body { gap: 0; }
+.pref-group h3 { margin: 2px 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.pref-group + .pref-group { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pref-group .field:first-of-type { margin-top: 0; }
+.pref-group .field > select { width: auto; flex: 0 1 260px; min-width: 0; margin-top: 0; }
+.pref-group .field .val input { width: 84px; margin-top: 0; }
+.pref-group .bed-dims { display: inline-flex; align-items: center; gap: 4px; }
+.pref-group .bed-dims input { width: 64px; }
+.pref-group .segmented.radios label { min-height: 32px; }
+.pref-group label.check { margin-top: 10px; }
+.pref-note { margin: 6px 0 0; }
+
 /* ------------------------------------------------------------------ narrower windows */
 @media (max-width: 1360px) {
   .brand h1 { display: none; }
