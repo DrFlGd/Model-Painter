@@ -3,7 +3,7 @@
 Jerred tested Model Workshop 0.17.4 and sent a list of bugs, issues and
 features (items 1 to 24). This file is the handoff for any agent picking the
 work up, so it can carry on without the original conversation. Last updated
-2026-12-04, with main at 0.18.1.
+2026-12-04, with main at 0.18.3.
 
 The full list, with Jerred's own words, how each thing worked and the agreed
 suggestion, is a Claude Doc (https://claude.ai/artifact/QM8oNSXhSyRSe4FBMAAqfG)
@@ -46,26 +46,12 @@ section there before building it.
 | 0.17.8 | 1, 2, 4 | Cut as a History step, Cut list and card, free cuts with rings; autosave on big projects |
 | 0.18.0 | 3, 6, 11, 12, 17, 18 | One tool at a time, turning tools on a bar over the view, Apply or Cancel bar, Round off curved surfaces tick, hints as hover tips |
 | 0.18.1 | 10 (step 1), 21, 5 (Select half) | Select icons in every workspace, Box and Lasso, one shared selection that Paint respects, Hide (V), Show only (Shift+V), Show all (Alt+V) |
+| 0.18.2 | 13 (second half), 20 | One History list with Ctrl+Z for every kind of step, Edited lit after any step, Original always the model as opened, projects keep their steps |
+| 0.18.3 | 24, 5 (Orientation half) | Notices over the view with Undo, Details and Go to, a Messages list in the status bar, Rotate/Flip/Mirror as pictures, inches everywhere, Displace names its materials |
 
-## In progress (release these, then pause)
+## In progress
 
-These were being built on 2026-12-04 in local worktrees. Copies are saved in
-`/mnt/project-files/testing-0.17.4/build/wip/` in case the worktrees are lost.
-
-1. **Notices on the view, graphical Flip/Rotate/Mirror, inches everywhere**
-   (items 24 and the Orientation half of 5, plus two leftovers: lengths still
-   shown in mm when inches is picked, and Show on the model naming
-   "material 2" instead of the material's name). Built and committed on top of
-   0.18.1; saved as patches in `wip/notes-stage1/` (apply with `git am`).
-   Screenshots in `/mnt/project-files/testing-0.17.4/build/r2-notes/`.
-2. **Edited after any step, one History** (item 13 second half and item 20).
-   One History list in the order things happened with icons; Ctrl+Z / Ctrl+Y
-   undo and redo whatever was last; Edited lights up after any step,
-   including pose and paint; Original is always the model as opened; opening a
-   variant and Rotate after Lay flat no longer break Undo; projects keep their
-   History. Written on 0.18.0 and not yet committed or fitted onto 0.18.1
-   (which changed Paint's selection); saved as `wip/history-wip.diff`. This
-   touches undo in every workspace, so check it carefully.
+Nothing. Everything Jerred asked to finish before his pause (2026-12-04 6:42 AM ET) is released.
 
 ## Not started (wait for Jerred's word)
 
