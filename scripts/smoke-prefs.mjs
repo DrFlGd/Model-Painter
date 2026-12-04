@@ -311,6 +311,8 @@ export async function smokePrefs({ page, check, open, out }) {
   await page.keyboard.press('Control+,');
   await choose(page, 'units', 'in');
   await page.keyboard.press('Escape');
+  // Scene redraws on the next frame: wait for it rather than read it the same instant
+  await page.waitForFunction(() => /0\.787 in/.test(document.getElementById('rtab-history').textContent), null, { timeout: 5000 }).catch(() => {});
   {
     const shown = await page.evaluate(() => ({
       stats: document.getElementById('model-stats').textContent, height: document.getElementById('size-height').value,
