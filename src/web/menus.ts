@@ -12,6 +12,8 @@ import pkg from '../../package.json?raw';
 import { dialog, h } from './prepare-image.ts';
 import { icon } from './icons.ts';
 import { hiddenByClass, nextIndex } from './menu-nav.ts';
+import { mouseShortcuts, presetById } from './mouse-presets.ts';
+import { preferences } from './preferences.ts';
 
 /** The button an item presses (null: none, or the item is its own button). */
 function targetOf(item: HTMLElement): HTMLElement | null {
@@ -148,6 +150,7 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
       ['Ctrl+O', 'Open a model or a project'],
       ['Ctrl+S', 'Save to the library'],
       ['Ctrl+Shift+S', 'Save to the library as a new project'],
+      ['Ctrl+,', 'Preferences'],
       ['Ctrl+Z', 'Undo'],
       ['Ctrl+Y or Ctrl+Shift+Z', 'Redo'],
       ['Left and Right', 'The workspace before or after, in the top bar'],
@@ -157,10 +160,10 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
   {
     title: 'The view',
     keys: [
-      ['Left drag', 'Turn the view (Paint, and selecting faces: right drag)'],
-      ['Right or middle drag', 'Move the view'],
-      ['Scroll', 'Zoom to the point under the pointer'],
+      // the mouse's rows go first: those of the controls chosen in Preferences (shortcutGroups)
       ['F', 'Fit the model in the view'],
+      ['Num . or Z', 'Zoom to what is selected: faces, or parts in Scene (else all of it)'],
+      ['Num 5', 'Perspective or orthographic (flat)'],
       ['H', 'Move the view with a left drag, on or off (Esc: off)'],
       ['M', 'Measure, in every workspace: on or off (Esc: off)'],
       ['Space held', 'Move the view with a left drag'],
@@ -245,13 +248,23 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
   },
 ];
 
+/** The shortcuts, the view's mouse rows as the mouse controls chosen in Preferences have them. */
+export function shortcutGroups(): { title: string; keys: [string, string][] }[] {
+  const p = preferences(), preset = presetById(p.mouse);
+  const zoom = p.zoomToCursor ? 'Zoom to the point under the pointer' : 'Zoom to the middle of the view';
+  return SHORTCUTS.map((g) => (g.title !== 'The view' ? g : {
+    title: `The view (mouse: ${preset.name.replace(' (default)', '')})`,
+    keys: [...mouseShortcuts(preset, zoom), ...g.keys],
+  }));
+}
+
 /** Help → Keyboard shortcuts. */
 export function showShortcuts(): void {
   const d = dialog('Keyboard shortcuts', false, () => {});
   d.element.id = 'shortcuts-dialog';
   d.element.classList.add('shortcuts');
   const kbd = (k: string) => h('span', { class: 'keys' }, ...k.split(/( or | \/ | and | to |, )/).map((p) => (/^( or | \/ | and | to |, )$/.test(p) ? p : h('kbd', null, p))));
-  d.body.append(...SHORTCUTS.map((g) => h('section', { class: 'shortcut-group' },
+  d.body.append(...shortcutGroups().map((g) => h('section', { class: 'shortcut-group' },
     h('h3', null, g.title),
     h('dl', { class: 'shortcut-list' }, ...g.keys.flatMap(([k, what]) => [h('dt', null, kbd(k)), h('dd', null, what)])))));
   d.footer.append(h('button', { type: 'button', class: 'primary', onclick: () => d.close() }, 'Close'));

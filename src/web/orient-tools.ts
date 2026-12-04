@@ -47,6 +47,7 @@ export class OrientTools {
   constructor(private host: OrientHost) {
     const st = host.stage;
     this.controls = new TransformControls(st.camera, st.renderer.domElement);
+    st.onCamera((c) => { this.controls.camera = c; }); // the flat view or perspective (Preferences)
     this.controls.setMode('rotate');
     this.controls.setSpace('world');
     this.controls.setRotationSnap(THREE.MathUtils.degToRad(5));
@@ -117,7 +118,16 @@ export class OrientTools {
       h('div', { class: 'field' }, h('span', null, 'Nozzle'), h('span', { class: 'val' }, nozzle, h('span', { class: 'unit' }, 'mm'))),
       h('label', { class: 'check' }, show, h('span', null, 'Show its bed in the view')),
       this.fit);
-    onPrinter(() => { customRow.classList.toggle('hidden', printer().bed !== 'custom'); this.moved(); });
+    onPrinter(() => {
+      // set here or in Preferences: both show the same
+      const now = printer();
+      if (select.value !== now.bed) select.value = now.bed;
+      if (document.activeElement !== nozzle) nozzle.value = String(now.nozzle);
+      for (const i of [0, 1, 2] as const) { const box = customRow.querySelector<HTMLInputElement>(`#bed-custom-${i}`); if (box && document.activeElement !== box) box.value = String(now.custom[i]); }
+      show.checked = now.showBed;
+      customRow.classList.toggle('hidden', now.bed !== 'custom');
+      this.moved();
+    });
     customRow.classList.toggle('hidden', p.bed !== 'custom');
   }
 

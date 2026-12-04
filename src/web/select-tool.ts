@@ -126,6 +126,12 @@ export class SelectTool {
   }
 
   private count(): number { let c = 0; for (const x of this.mask) c += x; return c; }
+  /** The faces selected and shown on Model (one byte a face of the model shown, 1: selected), or null when none are (Zoom to selected). */
+  selectedFaces(): Uint8Array | null {
+    const m = this.control.host.model();
+    if (!this.active || !m || this.maskOf !== m.model.mesh.triangles || !this.mask.includes(1)) return null;
+    return this.mask;
+  }
   private faces(): number[] { const out: number[] = []; for (let f = 0; f < this.mask.length; f++) if (this.mask[f]) out.push(f); return out; }
 
   private wire() {

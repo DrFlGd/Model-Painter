@@ -165,8 +165,7 @@ export class LookPanel {
     const t0 = performance.now();
     const labels = paintLabels(stage.renderer, paint, stage.camera, w, hh);
     // pixels per mm at the point the view turns about
-    const dist = Math.max(1e-3, stage.camera.position.distanceTo(stage.controls.target));
-    const ppm = hh / 2 / (dist * Math.tan(THREE.MathUtils.degToRad(stage.camera.fov / 2)));
+    const ppm = stage.pixelsPerMm(stage.controls.target);
     const r = this.settings.nozzle * ppm;
     if (r < 1.5) { this.info.textContent = `Zoom in to see what is thinner than ${this.settings.nozzle} mm: here it is ${r.toFixed(1)} px across.`; return; }
     const thin = thinPixels(labels, w, hh, r);

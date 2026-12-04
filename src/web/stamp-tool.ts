@@ -156,8 +156,7 @@ export class StampTool {
   }
   private pxPerMm(p: ArrayLike<number>): number {
     const st = this.host.stage;
-    const d = Math.max(1e-3, st.camera.position.distanceTo(v3.set(p[0], p[1], p[2])));
-    return st.height / 2 / (d * Math.tan(THREE.MathUtils.degToRad(st.camera.fov / 2)));
+    return st.pixelsPerMm(v3.set(p[0], p[1], p[2]));
   }
   private hitAt(x: number, y: number): Hit | null {
     const p = this.host.picker(), st = this.host.stage;
@@ -198,7 +197,7 @@ export class StampTool {
   private draftRecord(d: StampDraft, hit: Hit): StampRecord | null {
     const paint = this.host.paint();
     if (!paint) return null;
-    const look = hit.point.clone().sub(this.host.stage.camera.position).normalize();
+    const look = this.host.stage.lookTowards(hit.point);
     if (!hit.front) look.negate();
     return makeStamp(paint, { name: d.name, kind: d.kind, layers: d.layers, width: d.width, angle: d.angle, mode: this.mode, face: hit.face, weights: hit.weights, up: this.screenUp(), look: [look.x, look.y, look.z] });
   }
@@ -292,7 +291,7 @@ export class StampTool {
     if (d.kind === 'move') {
       const hit = this.snappedHit(x - d.grab[0], y - d.grab[1]);
       if (hit) {
-        const look = hit.point.clone().sub(this.host.stage.camera.position).normalize();
+        const look = this.host.stage.lookTowards(hit.point);
         if (!hit.front) look.negate();
         this.pending = movedStamp(paint, r, hit.face, hit.weights, this.screenUp(), [look.x, look.y, look.z]);
       }

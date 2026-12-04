@@ -28,7 +28,8 @@ export interface AidsHost {
 export const WIRE_MATERIAL = () => new THREE.ShaderMaterial({
   uniforms: { colour: { value: new THREE.Color(0x14171c) }, opacity: { value: 0.55 } },
   // pulled towards the camera by a fraction of its distance: the same place on the screen, nearer in depth
-  vertexShader: 'void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); mv.xyz *= 0.998; gl_Position = projectionMatrix * mv; }',
+  // (in the flat view only the depth is pulled in: scaling across would move it on the screen)
+  vertexShader: 'void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); if (isOrthographic) mv.z *= 0.998; else mv.xyz *= 0.998; gl_Position = projectionMatrix * mv; }',
   fragmentShader: 'uniform vec3 colour; uniform float opacity; void main() { gl_FragColor = vec4(colour, opacity); }',
   transparent: true,
   depthWrite: false,

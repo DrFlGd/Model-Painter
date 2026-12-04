@@ -48,12 +48,16 @@
             <button type="button" role="menuitemcheckbox" data-press="scene-part-turn" data-check="pressed" aria-checked="false" data-key="R">Turn parts</button>
             <button type="button" role="menuitemcheckbox" data-press="scene-part-size" data-check="pressed" aria-checked="false" data-key="S">Size parts</button>
             <button type="button" role="menuitem" data-press="scene-part-drop">Drop parts to the bed</button>
+            <div class="menu-sep" role="separator"></div>
+            <button type="button" role="menuitem" id="preferences" data-key="Ctrl+,">Preferences…</button>
           </div>
         </div>
         <div class="menu-wrap">
           <button type="button" class="menu-button" id="menu-view-button" role="menuitem" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-view">View</button>
           <div class="menu hidden" id="menu-view" role="menu" aria-labelledby="menu-view-button">
             <button type="button" role="menuitem" data-press="view-fit" data-key="F">Fit in view</button>
+            <button type="button" role="menuitem" id="view-zoom-selected" data-key="Num . or Z">Zoom to selected</button>
+            <button type="button" role="menuitemcheckbox" data-press="view-ortho" data-check="pressed" aria-checked="false" data-key="Num 5">Orthographic</button>
             <div class="menu-group" role="group" aria-labelledby="menu-look-from">
               <span class="menu-label" id="menu-look-from">Look from</span>
               <button type="button" role="menuitem" data-press-sel="#stage [data-view='iso']" data-key="Num 0">Iso</button>
@@ -867,6 +871,7 @@
             <div class="tool-group view-nav">
               <button type="button" class="icon" data-view="iso" data-icon="home" aria-label="Iso view" title="Iso view: from the front right, above (numpad 0)"></button>
               <button id="view-fit" class="icon" data-icon="fit" title="Fit the model in view (F)" aria-label="Fit in view"></button>
+              <button type="button" id="view-ortho" class="icon" data-icon="perspective" aria-pressed="false" title="Perspective view. Press for a flat orthographic view (numpad 5)" aria-label="Orthographic view"></button>
               <button id="view-move" class="icon" data-icon="hand" aria-pressed="false" title="Move the view: drag to slide it across (H). You can also hold Space and drag, or drag with the middle mouse button." aria-label="Move the view"></button>
               <button type="button" id="view-measure" class="icon" data-icon="measure" aria-pressed="false" aria-controls="measure-bar" title="Measure: click on the model for a distance, a wall's thickness or an angle; the measurements stay until Clear (M, Esc to put it down)" aria-label="Measure"></button>
             </div>

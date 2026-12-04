@@ -6,6 +6,7 @@
 
 import { checkFit, type Bed } from '../core/beds.ts';
 import type { IconName } from './icons.ts';
+import { sizeLengths } from './units.ts';
 
 export interface SceneFacts {
   /** width × depth × height, mm, as it stands on the plate */
@@ -38,10 +39,9 @@ export interface Badge {
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
-const mm = (v: number) => v.toFixed(1);
 
-/** The size as the panel writes it: 170.4 × 163.1 × 108.5 mm. */
-export const sizeText = (s: readonly number[]) => `${mm(s[0])} × ${mm(s[1])} × ${mm(s[2])} mm`;
+/** The size as the panel writes it, in the unit chosen (units.ts): 170.4 × 163.1 × 108.5 mm. */
+export const sizeText = (s: readonly number[]) => sizeLengths(s);
 
 /** The numbers, as label and value. */
 export function sceneNumbers(f: SceneFacts): [string, string][] {
@@ -70,9 +70,9 @@ export function sceneBadges(f: SceneFacts): Badge[] {
   }
   if (f.bed) {
     const fit = checkFit(f.size, f.bed);
-    const bedSize = `${f.bed.size[0]} × ${f.bed.size[1]} × ${f.bed.height} mm`;
+    const bedSize = sizeLengths([f.bed.size[0], f.bed.size[1], f.bed.height], 0);
     out.push(fit.fits
-      ? { id: 'bed', tone: 'ok', icon: 'bed', text: 'Fits the printer\'s bed', title: `It fits on the ${f.bed.name} (${bedSize})${fit.turned ? ', turned a quarter round' : ''}. The printer is set on Print Review.` }
+      ? { id: 'bed', tone: 'ok', icon: 'bed', text: 'Fits the printer\'s bed', title: `It fits on the ${f.bed.name} (${bedSize})${fit.turned ? ', turned a quarter round' : ''}. Set the printer in Edit, Preferences.` }
       : { id: 'bed', tone: 'err', icon: 'bed', text: 'Too big for the bed', title: `Too big for the ${f.bed.name}: ${fit.why}. Make it smaller under Resize on Model, or click to cut it into pieces that fit on Cut.`, go: 'cut' });
   }
   if (f.walls) {

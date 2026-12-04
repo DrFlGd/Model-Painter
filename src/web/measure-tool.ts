@@ -15,7 +15,8 @@ import * as THREE from 'three';
 import type { Stage } from './stage.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
 import type { TriangleIndex } from '../core/bvh.ts';
-import { faceAngle, faceNormal, measure, mm, nearestCorner, pointOn, wallAt, type Measurement, type Wall } from '../core/measure.ts';
+import { faceAngle, faceNormal, measure, nearestCorner, pointOn, wallAt, type Measurement, type Wall } from '../core/measure.ts';
+import { lengthNumber, measureLength as mm } from './units.ts';
 import type { Vec3 } from '../core/surface-map.ts';
 import { keeps, rayRange } from './section-clip.ts';
 
@@ -68,6 +69,8 @@ export class MeasureTool {
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private corner = new THREE.Vector3();
+  private eye = new THREE.Vector3();
+  private seen = new THREE.Vector3();
   private last = '';
 
   constructor(private host: MeasureHost) {
@@ -173,16 +176,18 @@ export class MeasureTool {
     // the corners within a few pixels of it on the screen that show: looked for among the triangles near it (far
     // enough round for a surface seen slantwise, where a few pixels cover more of it), on the side the section
     // keeps, and not behind the model (the ray from the camera to the corner meets nothing before it)
-    const perPx = (2 * hit.t * Math.tan(THREE.MathUtils.degToRad(st.camera.fov / 2))) / Math.max(1, st.height);
+    const perPx = 1 / st.pixelsPerMm(new THREE.Vector3(at[0], at[1], at[2]));
     const near: number[] = [];
     index.sphere(at[0], at[1], at[2], SNAP_PX * perPx * 6, (f) => near.push(f));
-    const v = this.corner, eye = st.camera.position;
+    const v = this.corner, eye = this.eye;
     const corner = nearestCorner(mesh, near, at, SNAP_PX, (cx, cy, cz) => {
       v.set(cx, cy, cz);
       if (!keeps(v)) return Infinity;
       v.project(st.camera);
       const px = Math.hypot(((v.x + 1) / 2) * st.width - x, ((1 - v.y) / 2) * st.height - y);
       if (px > SNAP_PX) return px;
+      // from where the line of sight to the corner starts (the flat view: straight back from it)
+      st.eyeFor(this.seen.set(cx, cy, cz), eye);
       const dx = cx - eye.x, dy = cy - eye.y, dz = cz - eye.z, far = Math.hypot(dx, dy, dz);
       const r = rayRange([eye.x, eye.y, eye.z], [dx / far, dy / far, dz / far]);
       const first = r && index.raycast(eye.x, eye.y, eye.z, dx / far, dy / far, dz / far, r[0], r[1]);
@@ -244,7 +249,7 @@ export class MeasureTool {
     this.compute(it);
     if (it.kind === 'distance') {
       const r = it.result!;
-      return `Straight: ${mm(r.straight)} (X ${r.delta[0].toFixed(1)}, Y ${r.delta[1].toFixed(1)}, Z ${r.delta[2].toFixed(1)}). `
+      return `Straight: ${mm(r.straight)} (X ${lengthNumber(r.delta[0])}, Y ${lengthNumber(r.delta[1])}, Z ${lengthNumber(r.delta[2])}). `
         + (r.surface === null ? 'Over the surface: the points are not joined near enough to follow it.' : `Over the surface: about ${mm(r.surface)}.`);
     }
     if (it.kind === 'thickness') {
@@ -332,7 +337,7 @@ export class MeasureTool {
         ctx.globalAlpha = 1;
         seg(a, b);
         dot(a); dot(b);
-        const parts: [string, string][] = [['X', Math.abs(r.delta[0]).toFixed(2)], ['Y', Math.abs(r.delta[1]).toFixed(2)], ['Z', Math.abs(r.delta[2]).toFixed(2)]];
+        const parts: [string, string][] = [['X', lengthNumber(Math.abs(r.delta[0]), 2)], ['Y', lengthNumber(Math.abs(r.delta[1]), 2)], ['Z', lengthNumber(Math.abs(r.delta[2]), 2)]];
         const over = r.surface !== null && r.surface > r.straight * 1.02 ? `  ·  ${mm(r.surface)} over the surface` : '';
         label(a, b, `${mm(r.straight)}${over}`, parts);
       } else if (it.kind === 'thickness') {

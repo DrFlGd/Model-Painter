@@ -95,6 +95,8 @@ const ICONS = {
   fit: P('M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5'),
   hand: P('M8 13V6.5a1.5 1.5 0 0 1 3 0V11M11 10.5V5a1.5 1.5 0 0 1 3 0v6M14 10.5V6a1.5 1.5 0 0 1 3 0v5M17 11V8.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1.5a6 6 0 0 1-4.5-2l-3-3.5a1.5 1.5 0 0 1 2.5-2L8 15'),
   perspective: P('M7 5h10l4 14H3z') + P('M12 5v14M5 12h14'),
+  // the flat view: the same box, its sides parallel (no vanishing point)
+  orthographic: R(4, 5, 16, 14, 2) + P('M12 5v14M4 12h16'),
   textured: P('M12 3a9 9 0 0 0-9 9h9zM12 21a9 9 0 0 0 9-9h-9z', TINT) + RING + P('M3 12h18M12 3v18'),
   clay: C(12, 12, 9, SOFT) + P('M7.5 10a5 5 0 0 1 2.5-3'),
   wireframe: RING + '<ellipse cx="12" cy="12" rx="4" ry="9"/><ellipse cx="12" cy="12" rx="9" ry="3.5"/>',
