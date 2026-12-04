@@ -665,6 +665,8 @@ function resize(axis: 'height' | 'width') {
   const d = axis === 'height' ? 2 : 0;
   for (let i = d; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); }
   if (!(want > 0) || !(hi > lo)) return;
+  // (the size it is already, as near as the numbers go: no step)
+  if (Math.abs(want - (hi - lo)) <= want * 1e-5) return;
   const words = `${+typed.toFixed(lengthUnit() === 'in' ? 3 : 1)} ${lengthUnit()} ${axis === 'height' ? 'tall' : 'wide'}`;
   placeStep({ label: `Resized to ${words}`, icon: 'resize' }, (l) => { l.scale *= want / (hi - lo); });
   stage.frame(new THREE.Box3().setFromObject(stage.content), true);
