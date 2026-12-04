@@ -193,7 +193,15 @@ stage.beforeDraw = () => PaintView.flushAll();
 // every undo step with a picture, on the Paint tab (history-view.ts)
 const historyPanel = new HistoryPanel($('history'), $('history-info'), {
   paint: () => paint,
-  picture: async () => { const was = look; if (paint) setLook('painted'); try { return await stage.thumbnail(96); } finally { setLook(was); } },
+  // the paint shown only for the picture, which is drawn before the first wait in it: `look` is never changed, so a
+  // look chosen (or a Remesh preview discarded) while the picture is read is not undone when it comes back
+  picture: () => {
+    const flip = !!paint && !!loaded && look !== 'painted' && !comparing && !modelHidden;
+    if (flip) { paint!.object.visible = true; loaded!.textured.object.visible = false; }
+    const pending = stage.thumbnail(96);
+    if (flip) { paint!.object.visible = false; loaded!.textured.object.visible = true; stage.render(); }
+    return pending;
+  },
   went: () => { takePalette(); updatePaintInfo(); updateHistory(); },
   busy: () => !!stroke,
 });

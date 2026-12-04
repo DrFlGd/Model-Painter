@@ -102,6 +102,25 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
   check((await paintState()) === afterBrush, 'and the branch left behind can be gone back to');
   check(/step/.test(await page.textContent('#history-info')), `the panel says how much it keeps: ${await page.textContent('#history-info')}`);
   await page.screenshot({ path: join(out, 'history.png') });
+  // a look chosen while a step's picture is still being read stays chosen (the picture used to put Painted back after)
+  await page.evaluate(() => {
+    const st = window.modelPainter.stage, own = st.thumbnail.bind(st);
+    window.__thumbnail = own;
+    st.thumbnail = (s, o) => { const p = own(s, o); return s === 96 ? p.then((r) => new Promise((ok) => setTimeout(() => ok(r), 800))) : p; };
+  });
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await page.keyboard.press('2');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(1000);
+  await page.click('#look button[data-look="original"]');
+  await page.waitForTimeout(1000);
+  const chosen = await page.evaluate(() => ({ textured: window.modelPainter.loaded.textured.object.visible, paint: !!window.modelPainter.paint?.object.visible, look: document.querySelector('#look button.active')?.dataset.look }));
+  check(chosen.textured && !chosen.paint && chosen.look === 'original', `Textured chosen while a step's picture is read stays chosen: ${JSON.stringify(chosen)}`);
+  await page.evaluate(() => { window.modelPainter.stage.thumbnail = window.__thumbnail; delete window.__thumbnail; });
+  await page.click('#look button[data-look="painted"]');
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(200);
+  check((await paintState()) === afterBrush, 'and that step undone');
   await goRight(page, 'export');
 
   // ---------- Save › Coloured GLB, with vertex colours and with a baked texture ----------
