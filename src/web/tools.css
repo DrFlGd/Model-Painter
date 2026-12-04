@@ -86,3 +86,51 @@
 /* the menus' own buttons, framed (the bar's buttons are bare) */
 .model-tools .popover button { border: 1px solid var(--line); background: var(--panel-2); }
 .model-tools .popover button:hover:not(:disabled) { background: var(--hover); border-color: var(--line-strong); }
+
+/* ------------------------------------------------------------------ over the view: Select, in every workspace with the bar (select-tool.ts) */
+.view-tools-bar { position: relative; }
+/* the way chosen, while not selecting: marked under its icon */
+.select-tools .tool-button.current:not(.active) { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 70%, transparent); }
+.select-tools #select-settings-wrap.hidden, .select-tools #select-settings-wrap[data-model='true'] { display: none; }
+.select-tools .popover .select-settings { margin-top: 4px; }
+/* the selection's own bar, under the others while something is selected */
+.select-bar { position: absolute; top: calc(100% + 8px); left: 0; gap: 2px; }
+.select-bar.hidden { display: none; }
+.select-bar .sep { width: 1px; height: 20px; margin: 0 3px; background: var(--line); }
+.select-bar-count { padding: 0 8px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.select-bar button.icon { width: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: 7px; color: var(--text-2); }
+.select-bar button.labelled { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 9px 0 7px; border-radius: 7px; color: var(--text); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.select-bar button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.select-bar button:disabled { opacity: 0.4; }
+.select-bar button[aria-disabled='true'] { opacity: 0.55; }
+/* the Box or Lasso being dragged */
+.select-marquee { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 3; overflow: visible; }
+.select-marquee.hidden { display: none; }
+.select-marquee path { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
+canvas.picking-box { cursor: crosshair; }
+
+/* ------------------------------------------------------------------ Select's settings: the angle with its picture, picture toggles */
+.select-count { margin: 6px 0 0; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+.select-count:empty { display: none; }
+.select-note { margin: 6px 0 0; color: var(--text-2); }
+.angle-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.angle-row input[type='range'] { flex: 1; min-width: 0; }
+.angle-pic { flex: none; overflow: visible; }
+.angle-pic path { fill: none; stroke: var(--text-2); stroke-width: 2; stroke-linecap: round; }
+.angle-pic .angle-arm { stroke: var(--accent); }
+.angle-pic .angle-arc { stroke: var(--accent); stroke-width: 1.5; }
+.pic-toggles { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.pic-toggles .icon-radios { flex: none; padding: 2px; gap: 2px; }
+.pic-toggles .icon-radios label { flex: none; width: 34px; min-height: 30px; padding: 0; color: var(--text-2); }
+.pic-toggles .icon-radios label:has(input:checked) { color: var(--accent-ink, var(--text)); }
+.pic-sep { width: 1px; height: 22px; margin: 0 2px; background: var(--line); }
+.pic-toggle { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 8px; color: var(--text-2); cursor: pointer; }
+.pic-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.pic-toggle:hover { background: var(--hover); color: var(--text); }
+.pic-toggle:has(input:checked) { background: var(--accent-soft); color: var(--accent-ink, var(--text)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.pic-toggle:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pic-toggle:has(input:disabled) { opacity: 0.45; cursor: default; }
+.vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* the status bar: how much is selected and hidden */
+.select-stats { flex: none; margin-left: auto; color: var(--accent-ink, var(--text)); font-variant-numeric: tabular-nums; }
+.select-stats.hidden { display: none; }

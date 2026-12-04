@@ -11,7 +11,7 @@ import './tools.css';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-export function setupWorkbench(): Rail {
+export function setupWorkbench(selectOn: () => void): Rail {
   const app = $('app');
   // Elements (its markup is another builder's to move): its icon given here when it has none
   const elements = document.querySelector<HTMLElement>('details.section[data-fold="model-elements"] summary h2:not([data-icon])');
@@ -28,5 +28,6 @@ export function setupWorkbench(): Rail {
   return setupRail({
     panelShut: () => app.classList.contains('left-collapsed'),
     openPanel: () => { if (app.classList.contains('left-collapsed')) $('panel-collapse').click(); },
+    selectOn,
   });
 }

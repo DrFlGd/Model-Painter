@@ -179,11 +179,12 @@ export async function smokeHandles({ page, check, open, out, shot = null }) {
   await page.keyboard.press('Escape');
 
   // ---------- a part left out offers no handles ----------
-  await page.click(`${row(HEAD)} .eye`);
+  await page.click(`${row(HEAD)} .part-name`);
+  await page.click('#scene-part-leave');
   await page.waitForFunction(() => document.querySelector('#clean-parts li[data-part="5"]')?.classList.contains('off'), null, { timeout: 30000 });
   await page.click(`${row(HEAD)} .part-name`);
   check(await page.isDisabled('#scene-part-move') && /left out/.test(await page.getAttribute('#scene-part-move', 'title')), `a part left out: Move waits, saying why: ${await page.getAttribute('#scene-part-move', 'title')}`);
-  await page.click(`${row(HEAD)} .eye`);
+  await page.click('#scene-part-leave');
   await page.waitForFunction(() => !document.querySelector('#clean-parts li[data-part="5"]')?.classList.contains('off'), null, { timeout: 30000 });
 
   // ---------- a project keeps the moves ----------

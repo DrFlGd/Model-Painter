@@ -25,7 +25,8 @@
 // and sunk (an inlay saved by Split by colour), undone, knurling,
 // simplifying, and the walls measured on Print Review; Refine mesh by both
 // methods, and Displace with its choices per material (smoke-remesh.mjs). Then Select on Model: faces selected by a
-// click (a face, a surface, a piece, a material, a part), removed, made a part, kept alone (smoke-select.mjs). Then the
+// click (a face, a surface, a piece, a material, a part), removed, made a part, kept alone (smoke-select.mjs); by a box and a lasso, kept
+// over every workspace, painted inside, hidden and shown again (smoke-select-shared.mjs). Then the
 // view's cube and aids and the Scene tab (smoke-scene.mjs), the parts in Scene selected, renamed and merged
 // (smoke-parts.mjs), and painting both sides at once and side by side (smoke-paint2.mjs), then the
 // view's Section and Measure, in every workspace (smoke-inspect.mjs), Lay flat on Model (smoke-flat.mjs),
@@ -49,6 +50,7 @@ import { smokeTexture } from './smoke-texture.mjs';
 import { smokeRemesh } from './smoke-remesh.mjs';
 import { smokeDisplaceView } from './smoke-displace-view.mjs';
 import { smokeSelect } from './smoke-select.mjs';
+import { smokeSelectShared } from './smoke-select-shared.mjs';
 import { smokeScene } from './smoke-scene.mjs';
 import { smokePaint2 } from './smoke-paint2.mjs';
 import { smokeParts } from './smoke-parts.mjs';
@@ -386,7 +388,7 @@ await page.goto(url);
     let el = null;
     try { el = document.querySelector(s); } catch { return; }
     if (!el) return;
-    const menu = el.closest('#view-tools .popover.hidden');
+    const menu = el.closest('#view-tools-bar .popover.hidden');
     if (menu) menu.parentElement.querySelector('.tool-button')?.click();
     window.modelPainter?.rail?.reveal(el);
   }, sel).catch(() => {});
@@ -494,7 +496,7 @@ await page.goto(url);
   check(shown.on && shown.kept === '1' && shown.visible && ticked === 'true' && !(await page.evaluate(() => document.documentElement.classList.contains('show-hints'))),
     `Show hints in the Help menu brings the explanations back into the panel, ticked and remembered, and takes them away again: ${JSON.stringify(shown)}`);
   await page.click('#tabs button[data-tab="model"]');
-  check(await page.isVisible('#rail-select') && (await page.textContent('#panel-ws-name')) === 'Model', 'back on Model, its tools on the rail');
+  check(await page.isVisible('#rail-model-select') && (await page.textContent('#panel-ws-name')) === 'Model', 'back on Model, its tools on the rail');
   // Help: the keyboard shortcuts
   await page.click('#menu-help-button');
   await page.click('#shortcuts');
@@ -575,16 +577,37 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.click('#menu-view-button');
   await page.click('#menu-view [data-press="view-fit"]');
   check((await page.evaluate(() => window.__fits())) === 1 && await page.isHidden('#menu-view'), 'View, Fit in view presses Fit and shuts the menu');
-  // Model's rail: a select mode lit turns Select on in that mode; the Select section's own choice lights the rail
-  await page.click('#rail-select-piece');
-  const lit = await page.evaluate(() => ({ pressed: document.getElementById('rail-select-piece').getAttribute('aria-pressed'), selecting: document.getElementById('clean-pick').getAttribute('aria-pressed'), mode: document.querySelector('input[name="select-mode"]:checked')?.value, tool: document.getElementById('panel-tool-title').textContent, open: document.getElementById('open-model').getBoundingClientRect().height > 0 }));
-  check(lit.pressed === 'true' && lit.selecting === 'true' && lit.mode === 'piece' && lit.tool === 'Select' && !lit.open, `the rail's Piece shows Select alone and turns selecting on, by pieces: ${JSON.stringify(lit)}`);
-  await page.click('label:has(#select-mode-face)');
-  await page.waitForTimeout(100);
-  const synced = await page.evaluate(() => [...document.querySelectorAll('#rail-select [aria-pressed="true"]')].map((b) => b.dataset.selectMode).join());
-  check(synced === 'face', `Face chosen under Select lights Face on the rail: ${synced}`);
-  await page.click('#rail-select-face');
-  check((await page.getAttribute('#clean-pick', 'aria-pressed')) === 'false' && !(await page.$('#rail-select [aria-pressed="true"]')), 'pressing the lit mode again turns selecting off');
+  // Model's rail: Select shows its settings alone and turns selecting on, in the way chosen on the bar over the view
+  const selState = () => page.evaluate(() => ({
+    rail: document.getElementById('rail-model-select').getAttribute('aria-pressed'), selecting: window.modelPainter.selectTool.selecting(),
+    mode: document.querySelector('input[name="select-mode"]:checked')?.value, tool: document.getElementById('panel-tool-title').textContent,
+    open: document.getElementById('open-model').getBoundingClientRect().height > 0,
+    lit: [...document.querySelectorAll('#view-select-tools [aria-pressed="true"]')].map((b) => b.dataset.selectMode ?? b.dataset.selectHow).join(),
+  }));
+  await page.click('#rail-model-select');
+  const lit = await selState();
+  check(lit.rail === 'true' && lit.selecting && lit.tool === 'Select' && !lit.open && lit.lit === lit.mode, `the rail's Select shows Select alone and turns selecting on, the way chosen lit over the view: ${JSON.stringify(lit)}`);
+  const ways = await page.evaluate(() => [...document.querySelectorAll('#view-select-tools > .tool-button, #view-select-tools > .pop-wrap > .tool-button')].map((b) => b.getAttribute('aria-label')).join(', '));
+  check(ways === 'Face, Surface, Piece, Material, Part, Box, Lasso, Select settings' && !(await page.$('#rail [data-select-mode]')) && await page.isHidden('#select-mode'),
+    `the five ways to select, Box and Lasso are on the bar over the view, not the rail or the panel: ${ways}`);
+  await page.click('#view-select-piece');
+  const piece = await selState();
+  check(piece.selecting && piece.mode === 'piece' && piece.lit === 'piece', `Piece on the bar selects by pieces: ${JSON.stringify(piece)}`);
+  await page.click('#view-select-box');
+  check((await selState()).lit === 'piece,box' && /Drag a box/.test(await page.textContent('#view-hint')), 'Box lights beside the way chosen, and the status bar says to drag a box');
+  await page.click('#view-select-box');
+  await page.click('#view-select-piece');
+  const off = await selState();
+  check(!off.selecting && off.lit === '', `pressing the lit way again turns selecting off: ${JSON.stringify(off)}`);
+  await page.click('#view-select-surface');
+  // in another workspace the same bar, Select's settings in a menu on it; on Model they are in the panel
+  await goTab(page, 'relief');
+  const away = await page.evaluate(() => ({ bar: document.getElementById('view-select-tools').getBoundingClientRect().width > 0, settingsIn: document.getElementById('select-settings').parentElement.id, selecting: window.modelPainter.selectTool.selecting() }));
+  check(away.bar && away.settingsIn === 'select-settings-slot' && !away.selecting, `Remesh has the Select icons too, the settings in their menu, selecting put down with the workspace: ${JSON.stringify(away)}`);
+  await goTab(page, 'cut');
+  check(await page.isHidden('#view-select-tools'), 'Cut leaves the bar out, Select with it');
+  await goTab(page, 'model');
+  check((await page.evaluate(() => document.getElementById('select-settings').parentElement.id)) === 'select-step', 'back on Model, the settings are in the Select panel');
   // Paint's rail: the tools switch, the Tool section named after the one in use
   await goTab(page, 'paint');
   await page.click('#paint-tools button[data-tool="bucket"]');
@@ -2040,7 +2063,7 @@ await smokeTexture({ page, check, open, out, unzip });
     await page.click('#panel-collapse');
     await page.click('#right-collapse');
     await page.waitForTimeout(200);
-    const shut = { left: await page.isHidden('#panel-body') && await page.isVisible('#rail-select') && await page.isVisible('#panel-collapse') && await page.isVisible('#tabs'), right: await page.isHidden('#right-body') && await page.isHidden('#right-tabs'), w: await width() };
+    const shut = { left: await page.isHidden('#panel-body') && await page.isVisible('#rail-model-select') && await page.isVisible('#panel-collapse') && await page.isVisible('#tabs'), right: await page.isHidden('#right-body') && await page.isHidden('#right-tabs'), w: await width() };
     await page.click('#panel-collapse');
     await page.click('#right-collapse');
     await page.waitForTimeout(200);
@@ -2458,6 +2481,7 @@ await smokeTexture({ page, check, open, out, unzip });
 
 // Select on the Model tab: each way a click selects, and the selection removed, made a part or kept alone (smoke-select.mjs)
 await smokeSelect({ page, check, open, out, png });
+await smokeSelectShared({ page, check, open });
 
 // the view's cube, the display aids, and the Scene tab on the right: the parts' eyes, the model's numbers and badges,
 // the history's timeline, and Export (smoke-scene.mjs)

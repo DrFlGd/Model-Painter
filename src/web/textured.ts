@@ -26,6 +26,9 @@ export class TexturedView {
   private source: Uint32Array;
   private model: ImportedModel;
   private mesh: THREE.Mesh;
+  /** the drawn triangles' corners as made, and the face each drawn triangle is (for hiding faces) */
+  private corners: Uint32Array;
+  private order: Uint32Array;
 
   constructor(model: ImportedModel, looks: MaterialLook[]) {
     this.model = model;
@@ -68,6 +71,8 @@ export class TexturedView {
       }
     }
     this.source = src.slice(0, count);
+    this.corners = index;
+    this.order = order;
     this.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
     if (uv) this.geometry.setAttribute('uv', new THREE.BufferAttribute(uv.slice(0, count * 2), 2));
     if (col) this.geometry.setAttribute('color', new THREE.BufferAttribute(col.slice(0, count * 3), 3, true));
@@ -77,6 +82,20 @@ export class TexturedView {
     this.object.add(this.mesh);
     this.setLooks(looks);
     this.moved();
+  }
+
+  /** Leaves out the faces hidden in the view (one byte a face, non-zero: hidden; null shows them all). */
+  setHidden(hidden: ArrayLike<number> | null): void {
+    const a = this.geometry.getIndex()!;
+    const out = a.array as Uint32Array | Uint16Array, C = this.corners, O = this.order;
+    for (let i = 0; i < O.length; i++) {
+      const off = !!hidden && !!hidden[O[i]];
+      // a hidden face drawn as a point (all three corners the same), which draws nothing
+      out[i * 3] = C[i * 3];
+      out[i * 3 + 1] = off ? C[i * 3] : C[i * 3 + 1];
+      out[i * 3 + 2] = off ? C[i * 3] : C[i * 3 + 2];
+    }
+    a.needsUpdate = true;
   }
 
   /** Each material's texture or colour again (after a texture was chosen). */

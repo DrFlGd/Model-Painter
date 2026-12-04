@@ -24,6 +24,8 @@ export class TriangleIndex {
   readonly order: Uint32Array;
   private stack = new Uint32Array(128);
   private dist = new Float64Array(128);
+  /** triangles a ray passes through (one byte a triangle, non-zero: passed), as those hidden in the view are; null for none */
+  skip: ArrayLike<number> | null = null;
 
   constructor(mesh: IndexedMesh) {
     this.mesh = mesh;
@@ -153,6 +155,7 @@ export class TriangleIndex {
     const B = this.box, N = this.node, O = this.order, P = this.mesh.positions, T = this.mesh.triangles;
     const ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
     let best = far, face = -1, bu = 0, bv = 0;
+    const skip = this.skip;
     const enter = (id: number): number => {
       const o = id * 6;
       let t0 = (B[o] - ox) * ix, t1 = (B[o + 3] - ox) * ix;
@@ -175,7 +178,9 @@ export class TriangleIndex {
       const count = N[id * 2 + 1];
       if (count) {
         for (let i = N[id * 2], e = i + count; i < e; i++) {
-          const f = O[i], a = T[f * 3] * 3, b = T[f * 3 + 1] * 3, c = T[f * 3 + 2] * 3;
+          const f = O[i];
+          if (skip && skip[f]) continue;
+          const a = T[f * 3] * 3, b = T[f * 3 + 1] * 3, c = T[f * 3 + 2] * 3;
           // Möller–Trumbore, both sides
           const e1x = P[b] - P[a], e1y = P[b + 1] - P[a + 1], e1z = P[b + 2] - P[a + 2];
           const e2x = P[c] - P[a], e2y = P[c + 1] - P[a + 1], e2z = P[c + 2] - P[a + 2];

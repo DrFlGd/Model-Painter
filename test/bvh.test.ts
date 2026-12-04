@@ -117,3 +117,19 @@ test('the brush through the index paints what visiting every triangle paints', (
   assert.deepEqual([...a.codes.entries()].sort(), [...b.codes.entries()].sort());
   assert.ok(a.codes.size > 0 && a.paintedFaces > 0);
 });
+
+test('a ray passes through the faces marked to skip (faces hidden in the view)', () => {
+  const mesh = sphere(12, 16);
+  const index = new TriangleIndex(mesh);
+  const hit = index.raycast(0, 0, 100, 0, 0, -1);
+  assert.ok(hit);
+  const skip = new Uint8Array(mesh.triangles.length / 3);
+  skip[hit.face] = 1;
+  index.skip = skip;
+  const through = index.raycast(0, 0, 100, 0, 0, -1);
+  assert.ok(through);
+  assert.notEqual(through.face, hit.face);
+  assert.ok(through.t >= hit.t - 1e-6);
+  index.skip = null;
+  assert.equal(index.raycast(0, 0, 100, 0, 0, -1)?.face, hit.face);
+});

@@ -43,6 +43,10 @@
             <button type="button" role="menuitem" data-press="scene-part-rename" data-key="F2">Rename part</button>
             <button type="button" role="menuitem" data-press="scene-part-merge">Merge parts</button>
             <button type="button" role="menuitem" data-press="scene-part-faces">Select the parts' faces</button>
+            <button type="button" role="menuitem" data-press="select-grow">Grow the selection</button>
+            <button type="button" role="menuitem" data-press="select-shrink">Shrink the selection</button>
+            <button type="button" role="menuitem" data-press="select-invert">Invert the selection</button>
+            <button type="button" role="menuitem" data-press="clean-pick-clear">Clear the selection</button>
             <div class="menu-sep" role="separator"></div>
             <button type="button" role="menuitemcheckbox" data-press="scene-part-move" data-check="pressed" aria-checked="false" data-key="W">Move parts</button>
             <button type="button" role="menuitemcheckbox" data-press="scene-part-turn" data-check="pressed" aria-checked="false" data-key="R">Turn parts</button>
@@ -74,6 +78,10 @@
               <button type="button" role="menuitemradio" data-press="show-edited" data-check="pressed" aria-checked="false">Edited</button>
             </div>
             <button type="button" role="menuitemcheckbox" data-press="aid-side-by-side" data-check="pressed" aria-checked="false">Side by side: textures and paint</button>
+            <div class="menu-sep" role="separator"></div>
+            <button type="button" role="menuitem" id="view-hide" data-key="V">Hide the selection</button>
+            <button type="button" role="menuitem" id="view-show-only" data-key="Shift+V">Show only the selection</button>
+            <button type="button" role="menuitem" id="view-show-all" data-key="Alt+V">Show all</button>
             <div class="menu-group" role="group" aria-labelledby="menu-inspect">
               <span class="menu-label" id="menu-inspect">Inspect</span>
               <button type="button" role="menuitemcheckbox" data-press="aid-section" data-check="pressed" aria-checked="false">Section</button>
@@ -119,13 +127,7 @@
         <div class="rail-tools" data-rail="model" role="toolbar" aria-orientation="vertical" aria-label="Model tools">
           <button type="button" class="rail-btn" id="rail-model-open" data-icon="folder" aria-pressed="false" title="Open a model, and what was found in it"><span class="rail-name">Open</span></button>
           <div class="rail-sep" aria-hidden="true"></div>
-          <div class="rail-group" id="rail-select" role="group" aria-label="Select on the model">
-            <button type="button" class="rail-btn" id="rail-select-face" data-select-mode="face" data-icon="face" aria-pressed="false" title="Select faces: the face clicked, or every face a drag passes" disabled><span class="rail-name">Face</span></button>
-            <button type="button" class="rail-btn" id="rail-select-surface" data-select-mode="surface" data-icon="surface" aria-pressed="false" title="Select a surface: the faces joined across edges bending less than the angle" disabled><span class="rail-name">Surface</span></button>
-            <button type="button" class="rail-btn" id="rail-select-piece" data-select-mode="piece" data-icon="piece" aria-pressed="false" title="Select a piece: everything joined to the face clicked" disabled><span class="rail-name">Piece</span></button>
-            <button type="button" class="rail-btn" id="rail-select-material" data-select-mode="material" data-icon="material" aria-pressed="false" title="Select a material: every face of the material clicked" disabled><span class="rail-name">Material</span></button>
-            <button type="button" class="rail-btn" id="rail-select-part" data-select-mode="part" data-icon="part" aria-pressed="false" title="Select a part: the whole part clicked" disabled><span class="rail-name">Part</span></button>
-          </div>
+          <button type="button" class="rail-btn" id="rail-model-select" data-icon="pick" aria-pressed="false" title="Select: its settings, and the faces selected" disabled><span class="rail-name">Select</span></button>
         </div>
         <div class="rail-tools hidden" data-rail="paint" role="toolbar" aria-orientation="vertical" aria-label="Paint tools">
           <div class="rail-group" id="paint-tools" role="group" aria-label="Paint tools">
@@ -176,42 +178,42 @@
           </div>
           <div class="step" data-fold="model-select" id="select-step">
             <h2 data-icon="pick">Select</h2>
-            <p id="select-note" class="small muted">Open a model first.</p>
-            <span class="field-label">A click selects</span>
-            <div class="segmented radios" id="select-mode" role="radiogroup" aria-label="A click selects">
-              <label title="The face clicked; drag to select every face the pointer passes"><input type="radio" name="select-mode" id="select-mode-face" value="face" /><span>Face</span></label>
-              <label title="The faces joined to it across edges bending less than the angle"><input type="radio" name="select-mode" id="select-mode-surface" value="surface" checked /><span>Surface</span></label>
-              <label title="Everything joined to it"><input type="radio" name="select-mode" id="select-mode-piece" value="piece" /><span>Piece</span></label>
-              <label title="Every face of its material"><input type="radio" name="select-mode" id="select-mode-material" value="material" /><span>Material</span></label>
-              <label title="The whole part it is in"><input type="radio" name="select-mode" id="select-mode-part" value="part" /><span>Part</span></label>
+            <p id="select-note" class="small select-note hidden"></p>
+            <p id="clean-picked" class="select-count" aria-live="polite"></p>
+            <!-- the way a click selects: the icons on the bar over the view press these (select-tool.ts) -->
+            <div class="segmented radios hidden" id="select-mode" role="radiogroup" aria-label="A click selects">
+              <label><input type="radio" name="select-mode" id="select-mode-face" value="face" /><span>Face</span></label>
+              <label><input type="radio" name="select-mode" id="select-mode-surface" value="surface" checked /><span>Surface</span></label>
+              <label><input type="radio" name="select-mode" id="select-mode-piece" value="piece" /><span>Piece</span></label>
+              <label><input type="radio" name="select-mode" id="select-mode-material" value="material" /><span>Material</span></label>
+              <label><input type="radio" name="select-mode" id="select-mode-part" value="part" /><span>Part</span></label>
             </div>
-            <p id="select-mode-info" class="small muted"></p>
-            <div id="select-surface-rows">
-              <div class="field"><span>Edges bending less than</span><span class="val"><input type="number" id="clean-angle" min="0" max="180" step="5" value="30" /><span class="unit">°</span></span></div>
-              <span class="field-label">Compare with</span>
-              <div class="segmented radios" id="select-compare" role="radiogroup" aria-label="Compare with">
-                <label title="Every face within the angle of the face clicked: it cannot creep round a curve"><input type="radio" name="select-compare" id="select-compare-clicked" value="clicked" checked /><span>The face clicked</span></label>
-                <label title="Each face within the angle of the face beside it: it follows a curve"><input type="radio" name="select-compare" id="select-compare-neighbour" value="neighbour" /><span>The neighbour</span></label>
+            <div id="select-settings" class="select-settings">
+              <div id="select-surface-rows">
+                <div class="slider angle-slider" title="A surface stops at edges that bend more than this">
+                  <div class="slider-head"><span>Edges bending less than</span><span class="val"><input type="number" id="clean-angle" min="0" max="180" step="5" value="30" aria-label="Edges bending less than, in degrees" /><span class="unit">°</span></span></div>
+                  <div class="angle-row">
+                    <svg class="angle-pic" id="select-angle-pic" viewBox="0 0 40 28" width="40" height="28" aria-hidden="true"><path class="angle-base" d="M4 22h32" /><path class="angle-arm" id="select-angle-arm" d="M20 22l14-0" /><path class="angle-arc" id="select-angle-arc" d="" /></svg>
+                    <input type="range" id="select-angle" min="0" max="180" step="5" value="30" aria-label="Edges bending less than" />
+                  </div>
+                </div>
+                <p class="small muted">A surface is the faces joined to the one clicked across edges that bend less than this.</p>
+                <div class="pic-toggles" role="group" aria-label="How a surface spreads">
+                  <div class="segmented radios icon-radios" id="select-compare" role="radiogroup" aria-label="Compare with">
+                    <label title="Compare with the face clicked: it keeps to that face's direction and cannot creep round a curve"><input type="radio" name="select-compare" id="select-compare-clicked" value="clicked" checked /><span data-icon="compareClicked" data-icon-size="18"></span><span class="vh">The face clicked</span></label>
+                    <label title="Compare with the neighbour: each face with the one beside it, so it follows a curve as far as it goes"><input type="radio" name="select-compare" id="select-compare-neighbour" value="neighbour" /><span data-icon="compareNeighbour" data-icon-size="18"></span><span class="vh">The neighbour</span></label>
+                  </div>
+                  <span class="pic-sep" aria-hidden="true"></span>
+                  <label class="pic-toggle" title="Stop at another material"><input type="checkbox" id="select-stop-material" checked /><span data-icon="stopMaterial" data-icon-size="18"></span><span class="vh">Stop at another material</span></label>
+                  <label class="pic-toggle" title="Stop at UV seams: where the two faces' texture coordinates differ along the edge they share"><input type="checkbox" id="select-stop-seams" /><span data-icon="seam" data-icon-size="18"></span><span class="vh">Stop at UV seams</span></label>
+                </div>
               </div>
-              <label class="check"><input type="checkbox" id="select-stop-material" checked /><span>Stop at another material</span></label>
-              <label class="check"><input type="checkbox" id="select-stop-seams" /><span>Stop at UV seams<small class="block muted">Where the two faces' texture coordinates differ along the edge they share.</small></span></label>
+              <div id="select-piece-rows" class="hidden">
+                <div class="field" title="Vertices this close count as joined, since game models split them at UV seams and hard edges"><span>Vertices joined within</span><span class="val"><input type="number" id="select-join" min="0" max="10" step="0.01" value="0.01" /><span class="unit">mm</span></span></div>
+              </div>
             </div>
-            <div id="select-piece-rows" class="hidden">
-              <div class="field"><span>Vertices joined within</span><span class="val"><input type="number" id="select-join" min="0" max="10" step="0.01" value="0.01" /><span class="unit">mm</span></span></div>
-            </div>
-            <div class="row"><button type="button" id="clean-pick" aria-pressed="false">Select on the model</button><button type="button" id="clean-pick-clear" disabled>Clear</button></div>
-            <div class="row">
-              <button type="button" id="select-grow" title="Add the faces touching the selection: one ring of neighbours" disabled>Grow</button>
-              <button type="button" id="select-shrink" title="Take off the faces at the selection's edge" disabled>Shrink</button>
-              <button type="button" id="select-invert" title="Select every face not selected, and none of those that are">Invert</button>
-            </div>
-            <p id="clean-picked" class="small muted"></p>
-            <div class="row">
-              <button type="button" id="clean-remove-picked" title="Take the selected faces off the model" disabled>Remove</button>
-              <button type="button" id="select-make-part" title="Make the selected faces a part of their own, listed in Scene, on the right" disabled>Make it a part</button>
-              <button type="button" id="select-keep" title="Take every face off the model but those selected" disabled>Keep only this</button>
-            </div>
-            <p class="small muted">Each is a step under Model steps on History, where you can take it away. The faces that remain keep their textures, UVs and maps, so Refine mesh and Displace on Remesh work on them as before.</p>
+            <p class="small muted">Pick a way to select on the bar over the view: Face (click, or drag over faces), Surface, Piece (everything joined), Material or Part. Box and Lasso select with that way inside a box or a loop you drag. Shift adds, Alt takes away. The selection stays as you change workspace, and Paint, Texture and Remesh keep to it.</p>
+            <p class="small muted">Remove, Make it a part and Keep only this are on the bar at the top left of the view while something is selected. Each is a step on History, where you can take it away; the faces that remain keep their textures, UVs and maps.</p>
           </div>
         </section>
 
@@ -290,7 +292,7 @@
                 <ul id="clean-sheets" class="cut-list part-list"></ul>
                 <div class="row"><button type="button" id="clean-remove-sheets" disabled>Remove the ticked sheets</button></div>
               </div>
-              <p class="small muted fold-part" id="clean-pick-moved">To select faces on the model and remove them, use Select on the Model tab.</p>
+              <p class="small muted fold-part" id="clean-pick-moved">To select faces and remove them, use the Select icons on the bar over the view.</p>
               <div class="fold-part">
                 <h3>Holes, duplicates and flipped faces</h3>
                 <div class="field"><span>Holes up to</span><span class="val"><input type="number" id="clean-hole" min="0.01" max="1000" step="1" value="5" /><span class="unit">mm</span></span></div>
@@ -486,6 +488,7 @@
               <p class="small muted">Left-drag paints, right-drag turns the view, middle-drag moves it. [ and ] change the size.</p>
             </div>
             <div id="tool-bucket" class="tool hidden">
+              <div class="row hidden" id="bucket-selection-row"><button type="button" id="fill-selection" class="primary" data-icon="fill" data-icon-size="18" title="Fill every face selected with the colour chosen">Fill the selection</button></div>
               <span class="field-label">The fill spreads over</span>
               <div class="fill-modes" id="fill-modes" role="radiogroup" aria-label="The fill spreads over">
                 <label class="fill-mode"><input type="radio" name="fill-mode" value="colour" checked /><span><b>Same colour</b><small>The connected area in the colour you click, whatever its shape. Repaints one painted area and nothing else.</small></span></label>
@@ -801,8 +804,39 @@
               <span class="sep" aria-hidden="true"></span>
               <span id="which-way-slot"></span>
             </div>
-            <!-- room for Select's tools (item 10): a group of their own, shown once they are here -->
-            <div class="tool-group hidden" id="view-select-tools" role="toolbar" aria-label="Select"></div>
+            <!-- Select, in every workspace that has this bar: the ways a click selects, Box and Lasso, and their settings (select-tool.ts) -->
+            <div class="tool-group model-tools select-tools" id="view-select-tools" role="toolbar" aria-label="Select">
+              <button type="button" class="tool-button icon" id="view-select-face" data-select-mode="face" data-icon="face" aria-pressed="false" aria-label="Face" title="Face: click a face, or drag over the model to select every face the pointer passes" disabled></button>
+              <button type="button" class="tool-button icon" id="view-select-surface" data-select-mode="surface" data-icon="surface" aria-pressed="false" aria-label="Surface" title="Surface: click a face to select the faces joined to it across gentle edges" disabled></button>
+              <button type="button" class="tool-button icon" id="view-select-piece" data-select-mode="piece" data-icon="piece" aria-pressed="false" aria-label="Piece" title="Piece: click to select everything joined to the face clicked" disabled></button>
+              <button type="button" class="tool-button icon" id="view-select-material" data-select-mode="material" data-icon="material" aria-pressed="false" aria-label="Material" title="Material: click to select every face of that material" disabled></button>
+              <button type="button" class="tool-button icon" id="view-select-part" data-select-mode="part" data-icon="part" aria-pressed="false" aria-label="Part" title="Part: click to select the whole part, as listed in Scene" disabled></button>
+              <span class="sep" aria-hidden="true"></span>
+              <button type="button" class="tool-button icon" id="view-select-box" data-select-how="box" data-icon="boxSelect" aria-pressed="false" aria-label="Box" title="Box: drag a box round what to select, with the way chosen beside it" disabled></button>
+              <button type="button" class="tool-button icon" id="view-select-lasso" data-select-how="lasso" data-icon="lasso" aria-pressed="false" aria-label="Lasso" title="Lasso: draw a loop round what to select, with the way chosen beside it" disabled></button>
+              <div class="pop-wrap" id="select-settings-wrap">
+                <button type="button" id="tool-select-settings" class="tool-button icon" data-icon="settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-select-settings" aria-label="Select settings" title="How a surface or a piece spreads" disabled></button>
+                <div class="popover hidden" id="pop-select-settings" role="dialog" aria-label="Select settings">
+                  <h3 class="popover-title">Select</h3>
+                  <div id="select-settings-slot"></div>
+                </div>
+              </div>
+            </div>
+            <!-- the selection: how much, and what to do with it, while something is selected (select-tool.ts) -->
+            <div class="tool-group select-bar hidden" id="select-bar" role="toolbar" aria-label="The selection">
+              <span class="select-bar-count" id="select-bar-count"></span>
+              <button type="button" class="icon" id="select-grow" data-icon="grow" aria-label="Grow" title="Grow: add the faces touching the selection" disabled></button>
+              <button type="button" class="icon" id="select-shrink" data-icon="shrink" aria-label="Shrink" title="Shrink: take off the faces at the selection's edge" disabled></button>
+              <button type="button" class="icon" id="select-invert" data-icon="invert" aria-label="Invert" title="Invert: select every face not selected, and none of those that are"></button>
+              <button type="button" class="icon" id="clean-pick-clear" data-icon="clear" aria-label="Clear" title="Clear the selection" disabled></button>
+              <span class="sep" aria-hidden="true"></span>
+              <button type="button" class="icon" id="select-hide" data-icon="eyeOff" aria-label="Hide" title="Hide the selection in the view (V). It stays in the model." disabled></button>
+              <button type="button" class="icon" id="select-show-only" data-icon="showOnly" aria-label="Show only this" title="Show only the selection, hiding the rest (Shift+V)" disabled></button>
+              <span class="sep" aria-hidden="true"></span>
+              <button type="button" class="labelled" id="clean-remove-picked" data-icon="remove" data-icon-size="18" title="Remove: take the selected faces off the model" disabled>Remove</button>
+              <button type="button" class="labelled" id="select-make-part" data-icon="part" data-icon-size="18" title="Make it a part: the selected faces become a part of their own, listed in Scene" disabled>Make part</button>
+              <button type="button" class="labelled" id="select-keep" data-icon="keepOnly" data-icon-size="18" title="Keep only this: take every face off the model but those selected" disabled>Keep only</button>
+            </div>
           </div>
           <div class="view-corner view-cube" id="views" role="group" aria-label="The view">
             <div class="cube-faces">
@@ -967,6 +1001,7 @@
               <button type="button" class="icon" id="scene-part-rename" data-icon="rename" data-icon-size="18" aria-label="Rename" title="Rename the part (F2, or double-click its name)" disabled></button>
               <button type="button" class="icon" id="scene-part-merge" data-icon="merge" data-icon-size="18" aria-label="Merge" title="Merge: select two parts or more" disabled></button>
               <button type="button" class="icon" id="scene-part-faces" data-icon="selectFaces" data-icon-size="18" aria-label="Select its faces" title="Select its faces: select a part first" disabled></button>
+              <button type="button" class="icon" id="scene-part-leave" data-icon="remove" data-icon-size="18" aria-label="Leave out" title="Leave out: select a part first" disabled></button>
               <div class="scene-part-handles" id="scene-part-handles" role="group" aria-label="Handles on the parts selected">
                 <button type="button" id="scene-part-move" data-icon="move" data-icon-size="16" aria-pressed="false" aria-controls="handles-bar" title="Move: select a part first" disabled>Move</button>
                 <button type="button" id="scene-part-turn" data-icon="rotate" data-icon-size="16" aria-pressed="false" aria-controls="handles-bar" title="Turn: select a part first" disabled>Turn</button>
@@ -1099,6 +1134,7 @@
         <p id="status" class="status" aria-live="polite">Open a model to start.</p>
         <span id="view-hint" class="view-hint" aria-hidden="true"></span>
       </div>
+      <span id="select-stats" class="select-stats hidden"></span>
       <span id="model-stats" class="model-stats"></span>
     </footer>
   </div>

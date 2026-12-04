@@ -53,6 +53,12 @@ export interface ToolHost {
   paletteChanged(): void;
   /** after the symmetry changed: the status bar's hint shows it */
   symmetryChanged?(): void;
+  /** the selection every workspace shares (select-tool.ts): one byte a triangle, 1 selected; null when nothing is */
+  selection(): Uint8Array | null;
+  /** the triangles hidden in the view (one byte a triangle), null when none are: no tool paints them */
+  hidden(): Uint8Array | null;
+  /** the Parts tool picked these triangles (null: none): they become the selection */
+  select(faces: Uint8Array | null, text: string): void;
 }
 
 /** The tools symmetry applies to (main.ts's and these): not text, pictures, picking a colour or measuring. */
@@ -107,8 +113,8 @@ export class PaintTools {
   // rules
   private locked = new Set<number>();
   private only = -1;
-  private selection: Uint8Array | null = null;
-  private selectionCount = 0;
+  /** the triangles the tools keep to, worked out once for a selection and what is hidden */
+  private keepTo: { selection: Uint8Array | null; hidden: Uint8Array | null; key: string; set: Set<number> | null } | null = null;
   /** the mirrors on (across X, Y, Z): off when the app starts, kept while it runs */
   private mirrorAxes: [boolean, boolean, boolean] = [false, false, false];
   /** each mirror's plane, and the centre the copies turn round, moved this far from the model's middle (mm) */
@@ -195,7 +201,7 @@ export class PaintTools {
       if (simple) { paint.brush({ x: p[0], y: p[1], z: p[2] }, r, c, { facing: f }); return; }
       const field = tipField({ tip, centre: p, radius: r, colour: c, axes: axes.map((a) => turn(map, a)) as [V3, V3, V3], facing: f ?? null, softness: this.brushSoft.value() / 100, grain: this.grain() });
       let faces: Iterable<number> | null = picked;
-      if (cut) {
+      if (cut || picked) {
         // only the triangles near this dab (a square tip reaches its corners), not every one the section keeps
         const near: number[] = [];
         paint.spatial.sphere(p[0], p[1], p[2], r * (tip === 'square' ? 1.8 : 1.05), (t) => { if (!picked || picked.has(t)) near.push(t); });
@@ -294,19 +300,35 @@ export class PaintTools {
   private allow(): ((c: number) => boolean) | null { return allowed(this.locked, this.only); }
 
   /**
-   * The triangles every tool keeps to: the selection while "Paint only
-   * inside the selection" is on, and with the section view on (`section`)
-   * only those that show on its kept side; null: all of them.
+   * The triangles every tool keeps to: the selection (made with Select on
+   * the bar over the view, or the Parts tool), never those hidden in the
+   * view, and with the section view on (`section`) only those that show on
+   * its kept side; null: all of them.
    */
   private selectionSet(section = true): Set<number> | null {
     const cut = section ? sectionHalfSpace() : null;
     const paint = this.host.paint();
     const kept = cut && paint ? keptFaces(paint.mesh, cut) : null;
-    const picked = this.selection && this.limit.input.checked ? this.selection : null;
-    if (!kept && !picked) return null;
+    const picked = this.pickedSet();
+    if (!kept) return picked;
     const out = new Set<number>();
-    const n = (kept ?? picked)!.length;
-    for (let f = 0; f < n; f++) if ((!kept || kept[f]) && (!picked || picked[f])) out.add(f);
+    for (let f = 0; f < kept.length; f++) if (kept[f] && (!picked || picked.has(f))) out.add(f);
+    return out;
+  }
+
+  /** The selection less what is hidden, as a set (kept while neither changes), or null for every triangle. */
+  private pickedSet(): Set<number> | null {
+    const sel = this.host.selection(), hid = this.host.hidden();
+    const paint = this.host.paint();
+    if ((!sel && !hid) || !paint) return null;
+    let count = 0;
+    if (sel) for (const x of sel) count += x;
+    const key = `${count}:${paint.count}`;
+    const k = this.keepTo;
+    if (k && k.selection === sel && k.hidden === hid && k.key === key) return k.set;
+    const out = new Set<number>();
+    for (let f = 0; f < paint.count; f++) if ((!sel || sel[f]) && (!hid || !hid[f])) out.add(f);
+    this.keepTo = { selection: sel, hidden: hid, key, set: out };
     return out;
   }
   private limitFaces(): Set<number> | null { return this.selectionSet(); }
@@ -330,7 +352,6 @@ export class PaintTools {
   private eraser!: ReturnType<typeof check>;
   private brushPressure!: ReturnType<typeof check>;
   private ditherGrain!: ReturnType<typeof slider>;
-  private limit!: ReturnType<typeof check>;
 
   private build() {
     const $ = (id: string) => document.getElementById(id)!;
@@ -629,7 +650,6 @@ export class PaintTools {
       for (let k = 0; k < 3; k++) if (this.mirrorAxes[k]) this.mirrorPlane(k, c, box);
       if (this.radial.value() > 1) { const a = Number(this.radialAxis.value); const d = [0, 0, 0]; d[a] = s / 2; this.overlay.add(this.line([c[0] - d[0], c[1] - d[1], c[2] - d[2], c[0] + d[0], c[1] + d[1], c[2] + d[2]], 0x5aa9ff)); }
     }
-    if (this.selectionMesh) this.overlay.add(this.selectionMesh);
     if (this.tool === 'line') {
       for (const p of this.paths) if (p) this.overlay.add(this.line(p));
       const last = this.points[this.points.length - 1];
@@ -970,7 +990,7 @@ export class PaintTools {
     this.patternBlend = slider('pattern-blend', 'Blend the sides', { min: 0, max: 100, step: 5, value: 30, unit: '%', title: 'Where the surface turns between facing two ways, how wide the two sides\' patterns mix' }, relive);
     this.patternWhere = segmented('pattern-where', 'Fill', [
       { value: 'all', label: 'All', title: 'The whole model' }, { value: 'region', label: 'Region', title: 'Click: the area of the colour clicked (as Fill: same colour)' },
-      { value: 'part', label: 'Part', title: 'Click: every triangle joined to the one clicked' }, { value: 'selection', label: 'Selection', title: 'The part picked with the Parts tool' },
+      { value: 'part', label: 'Part', title: 'Click: every triangle joined to the one clicked' }, { value: 'selection', label: 'Selection', title: 'The faces selected (Select on the bar over the view, or the Parts tool)' },
     ], 'all', () => this.showPatternWhere());
     this.patternHint = h('p', { class: 'small muted', id: 'pattern-info' }, '');
     this.patternRun = this.previewButtons('pattern', () => this.runPattern(null));
@@ -986,7 +1006,7 @@ export class PaintTools {
     const w = this.patternWhere.value();
     const click = w === 'region' || w === 'part';
     for (const el of this.patternRun) el.classList.toggle('hidden', click);
-    this.patternHint.textContent = click ? 'Click the model to fill it there.' : w === 'selection' && !this.selection ? 'Pick a part with the Parts tool first.' : 'Flat patterns are laid on from the three sides the surface faces; camouflage and cells are made in 3D.';
+    this.patternHint.textContent = click ? 'Click the model to fill it there.' : w === 'selection' && !this.host.selection() ? 'Select faces first: a way to select is on the bar over the view.' : 'Flat patterns are laid on from the three sides the surface faces; camouflage and cells are made in 3D.';
   }
 
   private renderPatternColours() {
@@ -1011,7 +1031,7 @@ export class PaintTools {
       offset: [this.patternOffU.value(), this.patternOffV.value()], blend: this.patternBlend.value() / 100,
     });
     let where = faces;
-    if (!where && this.patternWhere.value() === 'selection') where = this.selection ? this.selectionFaces() : [];
+    if (!where && this.patternWhere.value() === 'selection') where = this.host.selection() ? this.selectionFaces() : [];
     const mask = this.limitFaces();
     if (mask) where = [...(where ?? mask)].filter((f) => mask.has(f));
     const t0 = performance.now();
@@ -1054,7 +1074,6 @@ export class PaintTools {
   private partsInfo!: HTMLElement;
   private smart: SmartPart | null = null;
   private segments: { labels: Int32Array; count: number; key: string } | null = null;
-  private selectionMesh: THREE.Mesh | null = null;
 
   private buildParts(): (Node | string | null)[] {
     this.partsMode = segmented('parts-mode', 'Find parts by', [
@@ -1064,7 +1083,6 @@ export class PaintTools {
     this.partsStrength = slider('parts-strength', 'Edge at folds of', { min: 5, max: 90, step: 1, value: 25, unit: '°', title: 'The weakest inward fold that counts as the edge of a part' });
     this.partsAngle = slider('parts-angle', 'Cut at creases over', { min: 5, max: 120, step: 1, value: 30, unit: '°' }, () => { this.segments = null; this.livePreview('parts'); });
     this.partsRidges = check('parts-ridges', 'Cut at sharp outer edges too', false, () => { this.segments = null; this.livePreview('parts'); });
-    this.limit = check('parts-limit', 'Paint only inside the selection', false, () => this.drawOverlay(), 'Every tool stays inside it while this is on');
     this.partsInfo = h('p', { class: 'small muted', id: 'parts-info' }, 'Click the model to pick a part.');
     const smartRows = h('div', null, this.partsStrength.el,
       h('div', { class: 'row' }, h('button', { type: 'button', id: 'parts-smaller', onclick: () => this.stepPart(-1) }, 'Smaller'), h('button', { type: 'button', id: 'parts-bigger', onclick: () => this.stepPart(1) }, 'Bigger')));
@@ -1072,9 +1090,9 @@ export class PaintTools {
       ...this.previewButtons('parts', () => this.runSegments()).map((row) => { row.querySelector('button')!.textContent = 'Colour them'; return row; }));
     return [this.partsMode.el, smartRows, creaseRows,
       h('div', { class: 'row' },
-        h('button', { type: 'button', id: 'parts-fill', class: 'primary', title: 'The selection in the highlighted colour', onclick: () => this.fillSelection() }, 'Fill it'),
+        h('button', { type: 'button', id: 'parts-fill', class: 'primary', title: 'Fill the selection with the colour chosen', onclick: () => this.fillSelection() }, 'Fill it'),
         h('button', { type: 'button', id: 'parts-clear', onclick: () => this.clearSelection() }, 'Clear')),
-      this.limit.el, this.partsInfo];
+      this.partsInfo, h('p', { class: 'small muted' }, 'The part picked is the selection: every paint tool stays inside it until you clear it.')];
   }
 
   private segmentsNow() {
@@ -1132,44 +1150,34 @@ export class PaintTools {
 
   private selectionFaces(): number[] {
     const out: number[] = [];
-    if (this.selection) for (let f = 0; f < this.selection.length; f++) if (this.selection[f]) out.push(f);
+    const set = this.pickedSet(), sel = this.host.selection();
+    if (set && sel) for (const f of set) out.push(f);
     return out;
   }
 
   private setSelection(sel: Uint8Array | null, text: string) {
-    const paint = this.host.paint();
-    this.selection = sel;
-    this.selectionCount = sel ? sel.reduce((a, b) => a + b, 0) : 0;
-    if (this.selectionMesh) { this.selectionMesh.geometry.dispose(); (this.selectionMesh.material as THREE.Material).dispose(); this.selectionMesh = null; }
-    if (sel && paint) {
-      const P = paint.mesh.positions, T = paint.mesh.triangles;
-      const pos = new Float32Array(this.selectionCount * 9);
-      let k = 0;
-      for (let f = 0; f < sel.length; f++) if (sel[f]) for (let c = 0; c < 3; c++) { const v = T[f * 3 + c] * 3; pos[k++] = P[v]; pos[k++] = P[v + 1]; pos[k++] = P[v + 2]; }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      this.selectionMesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x4aa3ff, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-      this.selectionMesh.renderOrder = 5;
-    }
     this.partsInfo.textContent = text;
-    this.host.status(text);
+    this.host.select(sel, text);
     this.showPatternWhere();
     this.drawOverlay();
   }
 
   private clearSelection() { this.smart = null; this.setSelection(null, 'Nothing picked.'); }
 
-  private fillSelection() {
+  /** Fills every triangle selected with the colour chosen (Fill the selection, and a Fill click inside it). */
+  fillSelection(): number {
     const paint = this.host.paint();
-    if (!paint || !this.selection) { this.host.status('Pick a part first: click the model.'); return; }
+    const faces = this.selectionFaces();
+    if (!paint || !faces.length) { this.host.status('Select something first: a way to select is on the bar over the view, or pick a part.'); return 0; }
     paint.snapshot();
-    const n = paintField(paint, solidField(this.host.active()), { faces: this.selectionFaces(), allow: this.allow() });
+    const n = paintField(paint, solidField(this.host.active()), { faces, allow: this.allow() });
     this.host.painted();
-    this.host.status(`The part is colour ${this.host.active() + 1} now: ${plural(n, 'triangle')}.`);
+    this.host.status(n ? `The selection is colour ${this.host.active() + 1} now: ${plural(faces.length, 'triangle')}.` : `The selection is colour ${this.host.active() + 1} already.`);
+    return n;
   }
 
   /** The selection for the page (smoke test): how many triangles. */
-  get selected(): number { return this.selection ? this.selectionCount : 0; }
+  get selected(): number { const sel = this.host.selection(); let n = 0; if (sel) for (const x of sel) n += x; return n; }
 
   // ---------- Clean up ----------
 

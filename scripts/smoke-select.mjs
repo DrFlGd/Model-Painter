@@ -125,8 +125,10 @@ export async function smokeSelect({ page, check, open, out, png }) {
     if (spec.leftmost) out.sort((a, b) => a.x - b.x);
     return out[0] ?? null;
   }, spec);
-  const mode = (m) => page.click(`label:has(#select-mode-${m})`);
-  const selectOn = async () => { if ((await page.getAttribute('#clean-pick', 'aria-pressed')) !== 'true') await page.click('#clean-pick'); };
+  // a way to select taken up on the bar over the view (pressed only when it is not lit already: pressed lit, it goes down)
+  const mode = async (m) => { if (!(await page.evaluate((m) => window.modelPainter.selectTool.selecting() && window.modelPainter.selectTool.mode() === m, m))) await page.click(`#view-select-${m}`); };
+  const selectOn = async () => { if (!(await page.evaluate(() => window.modelPainter.selectTool.selecting()))) await page.click('#rail-model-select'); };
+  const tick = async (id, on) => { if ((await page.isChecked(id)) !== on) await page.click(`label:has(${id})`); };
 
   // the section, after Open a model (the parts are in Scene, on the right); nothing to select before it is turned on
   const sections = await page.evaluate(() => [...document.querySelectorAll('#tab-model details.section > summary h2')].map((h) => h.textContent).join(', '));
@@ -134,9 +136,10 @@ export async function smokeSelect({ page, check, open, out, png }) {
     `Select is a section of Model, after Open a model (Resize and Rotate on the bar over the view): ${sections}`);
   check(await page.isChecked('#select-mode-surface') && await page.isChecked('#select-compare-clicked') && await page.isChecked('#select-stop-material') && !(await page.isChecked('#select-stop-seams')),
     'it starts on Surface, compared with the face clicked, stopping at another material and not at UV seams');
-  check(/use Select on the Model tab/.test(await page.textContent('#clean-pick-moved')), 'Repair says where picking faces went');
-  await page.click('#clean-pick');
-  check(await page.evaluate(() => document.querySelector('#stage > canvas').classList.contains('picking-faces')) && /Selecting/.test(await page.textContent('#clean-pick')), 'Select on the model turns selecting on');
+  check(/Select icons on the bar over the view/.test(await page.textContent('#clean-pick-moved')), 'Repair says where picking faces went');
+  await page.click('#rail-model-select');
+  check(await page.evaluate(() => document.querySelector('#stage > canvas').classList.contains('picking-faces')) && await page.evaluate(() => window.modelPainter.selectTool.selecting())
+    && (await page.getAttribute('#view-select-surface', 'aria-pressed')) === 'true', 'Select on the rail turns selecting on, Surface lit on the bar over the view');
 
   // Surface: the front wall's half (its UVs split) or all of it, with the hover showing it first
   const wall = await face({ group: 0, material: 0 });
@@ -147,22 +150,22 @@ export async function smokeSelect({ page, check, open, out, png }) {
   check(hovered === 8 && (await selected()) === 0, `hovering shows what a click would select (the front wall): ${hovered} faces`);
   await page.mouse.click(wall.x, wall.y);
   check((await selected()) === 8 && /^8 faces selected, 800 mm²\.$/.test(await pickedText()), `a click selects the front wall: ${await pickedText()}`);
-  await page.check('#select-stop-seams');
+  await tick('#select-stop-seams', true);
   await page.mouse.click(wall.x, wall.y);
   check((await selected()) === 4, `stopping at UV seams, its half: ${await selected()} faces`);
-  await page.uncheck('#select-stop-seams');
+  await tick('#select-stop-seams', false);
   await page.fill('#clean-angle', '91');
   await page.click('label:has(#select-compare-neighbour)');
   await page.mouse.click(wall.x, wall.y);
   check((await selected()) === 40, `bending less than 91° from each neighbour, stopping at another material: the walls and floor, ${await selected()} faces`);
-  await page.uncheck('#select-stop-material');
+  await tick('#select-stop-material', false);
   await page.mouse.click(wall.x, wall.y);
   check((await selected()) === 48, `and with the roof: the whole house, ${await selected()} faces`);
   await page.click('label:has(#select-compare-clicked)');
   await page.mouse.click(wall.x, wall.y);
   check((await selected()) === 40, `compared with the face clicked, not the back wall facing away: ${await selected()} faces`);
   await page.fill('#clean-angle', '30');
-  await page.check('#select-stop-material');
+  await tick('#select-stop-material', true);
 
   // Face: one face, Shift adds, Alt takes away; a drag selects the faces it passes and the view stays still
   await mode('face');
@@ -197,7 +200,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await page.click('#select-invert');
   const inverted = await selected();
   await page.click('#clean-pick-clear');
-  check(grown > 1 && shrunk === 1 && inverted === 59 && (await selected()) === 0 && (await pickedText()) === '' && await page.isDisabled('#select-make-part'),
+  check(grown > 1 && shrunk === 1 && inverted === 59 && (await selected()) === 0 && (await pickedText()) === 'Nothing selected.' && await page.isDisabled('#select-make-part') && await page.isHidden('#select-bar'),
     `Grow ${grown}, Shrink ${shrunk}, Invert ${inverted}, Clear 0`);
 
   // Piece, Material, Part
@@ -230,21 +233,31 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await goRight(page, 'history');
   await page.hover('#clean-parts li[data-part="2"]');
   check(await page.evaluate(() => window.modelPainter.cleanTab.hoverOverlay.mesh.geometry.attributes.position?.count / 3) === 8, 'hovering the part shows it');
-  await page.click('#clean-parts li[data-part="2"] .eye');
+  check((await selected()) === 8, `the faces made a part are still selected: ${await selected()}`);
+  await page.click('#clean-parts li[data-part="2"] .part-name');
+  await page.click('#scene-part-leave');
   await page.waitForFunction(() => window.modelPainter.loaded.model.mesh.triangles.length / 3 === 52, null, { timeout: 30000 });
-  check((await partRows(page))[2] === 'Front|8|made under Select, left out' && (await page.getAttribute('#clean-parts li[data-part="2"] .eye', 'aria-pressed')) === 'false', 'its eye shut, it is left out and still listed');
-  await page.click('#clean-parts li[data-part="2"] .eye');
+  check((await partRows(page))[2] === 'Front|8|made under Select, left out', 'Leave out takes it out of the model; it is still listed');
+  await page.click('#scene-part-leave');
   await page.waitForFunction(() => window.modelPainter.loaded.model.mesh.triangles.length / 3 === 60, null, { timeout: 30000 });
-  check((await model()).front === 8, 'ticked again, it is back');
+  check((await model()).front === 8, 'put back, it is back');
+  await page.keyboard.press('Escape');
 
   // Paint's Whole part fills the made part, not the house round it
   await goTab(page, 'paint');
   await page.click('#paint-tools button[data-tool="bucket"]');
   await page.check('#fill-modes input[value="part"]');
   await page.keyboard.press('2');
+  // with the front wall selected (on Model), Fill fills the selection
+  check(await page.isVisible('#fill-selection') && /8 faces selected/.test(await page.textContent('#select-stats')), `Paint has the selection made on Model, and Fill the selection: ${await page.textContent('#select-stats')}`);
   await page.mouse.click(wall.x, wall.y);
   await page.waitForTimeout(200);
-  check(/The part \(8 triangles\) is colour 2 now/.test(await page.textContent('#status')), `Whole part fills the part made: ${await page.textContent('#status')}`);
+  check(/The selection is colour 2 now: 8 triangles/.test(await page.textContent('#status')), `a Fill click inside the selection fills it: ${await page.textContent('#status')}`);
+  await page.click('#clean-pick-clear');
+  await page.keyboard.press('3');
+  await page.mouse.click(wall.x, wall.y);
+  await page.waitForTimeout(200);
+  check(/The part \(8 triangles\) is colour 3 now/.test(await page.textContent('#status')), `with nothing selected, Whole part fills the part made: ${await page.textContent('#status')}`);
   await goTab(page, 'model');
   await selectOn();
 
@@ -299,7 +312,19 @@ export async function smokeSelect({ page, check, open, out, png }) {
   const edited = await page.evaluate(() => { const mp = window.modelPainter, m = mp.loaded.model; return { shown: mp.shown, front: Array.from(m.faceGroup).filter((g) => g === 2).length, names: m.groupNames }; });
   check(edited.shown === 'finished' && edited.front > 0 && JSON.stringify(edited.names) === '["","","Front"]', `Make watertight carries the part to the edited model: ${JSON.stringify(edited)}`);
   await goTab(page, 'model');
-  check(/Start from original/.test(await page.textContent('#select-note')) && await page.isDisabled('#clean-pick') && await page.isDisabled('#select-mode-face'), `Select says to start from the original: ${await page.textContent('#select-note')}`);
+  // on the edited model faces can be selected, but Remove changes the original: it says to start from it
+  await selectOn();
+  await mode('piece');
+  const piece = await face({});
+  await page.mouse.click(piece.x, piece.y);
+  const n0 = await faces();
+  check((await selected()) > 0 && (await page.getAttribute('#clean-remove-picked', 'aria-disabled')) === 'true', `the edited model's faces can be selected (${await selected()}), Remove marked as not to be used`);
+  await page.click('#clean-remove-picked', { force: true });
+  await page.waitForTimeout(200);
+  check((await faces()) === n0 && /Start from original/.test(await page.textContent('#status')), `Remove says to start from the original: ${await page.textContent('#status')}`);
+  await page.click('#clean-pick-clear');
+  await mode('piece');
+  await page.click('#view-select-piece');
 
   // Displace after a part made and faces removed: the relief as without them, the part a part still
   await open(['plate-grid.glb']);

@@ -133,7 +133,7 @@ export const VIEW_TOOLS_TABS: readonly string[] = ['model', 'repair', 'textures'
  * holding the controls themselves.
  */
 export function setupViewTools(): { close(): void } {
-  const wraps = [...document.querySelectorAll<HTMLElement>('#view-tools .pop-wrap')];
+  const wraps = [...document.querySelectorAll<HTMLElement>('#view-tools-bar .pop-wrap')];
   let open: HTMLElement | null = null;
   const parts = (w: HTMLElement) => ({ button: w.querySelector<HTMLButtonElement>('.tool-button')!, pop: w.querySelector<HTMLElement>('.popover')! });
   const close = (focus = false) => {

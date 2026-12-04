@@ -3,9 +3,8 @@
 // that tool's settings in the panel and nothing else, its name and what it
 // does at the panel's head (with a ? for its help, hints.ts), and its main
 // button fixed at the panel's foot.
-// - Model: Open, then the five ways Select picks faces (pressing one shows
-//   Select, ticks that choice and turns Select on the model on; pressing the
-//   lit one turns it off; the rail follows Select's own controls too).
+// - Model: Open, then Select (its settings, and selecting turned on in the
+//   way chosen; the ways to select are on the bar over the view, select-tool.ts).
 // - Paint: the paint tools (main.ts listens to them by `data-tool`), and More
 //   for the rarer ones; each shows the tool's settings with the colours.
 // - Every other workspace: its sections, each a tool, in groups where they
@@ -60,7 +59,7 @@ export const SHORT: Record<string, string> = {
 /** What each tool does, in a line under its name at the panel's head (by its section's key). */
 export const LINES: Record<string, string> = {
   'model-open': 'Open a model, or its folder so its textures come with it.',
-  'model-select': 'Click the model to select faces, then remove them, make them a part or keep only them.',
+  'model-select': 'Pick a way to select on the bar over the view, then click the model.',
   'pose-pose': 'Turn the bones to pose the model.',
   'pose-saved': 'Keep a pose by name and use it again on this skeleton.',
   'pose-attached': 'Put another model on a bone so it moves with it.',
@@ -156,6 +155,8 @@ export interface RailHost {
   panelShut(): boolean;
   /** opens the settings panel */
   openPanel(): void;
+  /** Select on Model's rail button: selecting turned on in the way chosen */
+  selectOn(): void;
 }
 
 const TOOLS_KEY = 'model-workshop-tools';
@@ -180,40 +181,18 @@ export function setupRail(host: RailHost): Rail {
   // a tool's heading is the panel's head: its section stays open
   for (const d of document.querySelectorAll<HTMLDetailsElement>('#panel-body details.section')) d.addEventListener('toggle', () => { if (!d.open && d.classList.contains('tool-on')) d.open = true; });
 
-  // ---------- Model: Open, and the ways Select picks faces ----------
-  const pick = $<HTMLButtonElement>('clean-pick');
+  // ---------- Model: Open, and Select ----------
   const openButton = $<HTMLButtonElement>('rail-model-open');
-  const modeButtons = [...rail.querySelectorAll<HTMLButtonElement>('[data-select-mode]')];
-  const mode = () => document.querySelector<HTMLInputElement>('input[name="select-mode"]:checked')?.value ?? 'surface';
-  const selecting = () => pick.getAttribute('aria-pressed') === 'true';
+  const selectButton = $<HTMLButtonElement>('rail-model-select');
   const renderSelect = () => {
-    const on = shownTool === 'model-select';
-    for (const b of modeButtons) {
-      const lit = selecting() && b.dataset.selectMode === mode();
-      b.classList.toggle('active', lit);
-      b.setAttribute('aria-pressed', String(lit));
-      // Select shown but not on the model: its mode marked lightly
-      b.classList.toggle('current', on && !selecting() && b.dataset.selectMode === mode());
-      b.disabled = pick.disabled;
+    for (const [b, key] of [[openButton, 'model-open'], [selectButton, 'model-select']] as const) {
+      const on = tab === 'model' && shownTool === key;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
     }
-    const open = tab === 'model' && shownTool === 'model-open';
-    openButton.classList.toggle('active', open);
-    openButton.setAttribute('aria-pressed', String(open));
   };
-  for (const b of modeButtons) b.addEventListener('click', () => {
-    if (tab === 'model') show('model-select');
-    if (selecting() && b.dataset.selectMode === mode()) { pick.click(); return; }
-    const radio = $<HTMLInputElement>(`select-mode-${b.dataset.selectMode}`);
-    if (!radio.checked) {
-      radio.checked = true;
-      radio.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-    if (!selecting()) pick.click();
-    renderSelect();
-  });
   openButton.addEventListener('click', () => show('model-open'));
-  new MutationObserver(renderSelect).observe(pick, { attributes: true, attributeFilter: ['aria-pressed', 'disabled'] });
-  $('select-mode').addEventListener('change', renderSelect);
+  selectButton.addEventListener('click', () => { show('model-select'); host.selectOn(); });
 
   // ---------- Paint: the tool in use, lit, and named at the panel's head ----------
   const more = $<HTMLButtonElement>('rail-paint-more');
