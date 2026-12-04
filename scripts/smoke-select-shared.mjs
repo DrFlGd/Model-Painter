@@ -259,7 +259,11 @@ export async function smokeSelectShared({ page, check, open }) {
   await page.click(houseRow, { button: 'right' });
   await page.click(item('rename'));
   check(await page.isVisible('#scene-part-name'), 'Scene Rename opens the existing name editor');
+  const oldName = await page.inputValue('#scene-part-name');
+  await page.fill('#scene-part-name', 'A name not to keep');
   await page.keyboard.press('Escape');
+  await page.waitForSelector('#scene-part-name', { state: 'detached' });
+  check(await page.textContent(houseRow + ' .part-label') === oldName, 'Escape cancels Rename and restores the original label');
   await page.click(houseRow, { button: 'right' });
   await page.click(item('variant'));
   check(await page.isVisible('#variant-name-no'), 'Scene Keep as a variant opens the variant name dialog');

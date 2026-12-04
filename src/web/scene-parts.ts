@@ -562,6 +562,9 @@ export class PartsList {
     input.addEventListener('click', (e) => e.stopPropagation());
     input.addEventListener('dblclick', (e) => e.stopPropagation());
     label.replaceWith(input);
+    // The inline editor changes the DOM outside render(); even an unchanged name
+    // needs a fresh row when editing ends (Escape or Enter).
+    this.rowMarkup = null;
     if (focus) { input.focus(); input.select(); }
   }
 
