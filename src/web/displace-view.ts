@@ -24,6 +24,7 @@ import { reliefGreys, type ReliefView, type ViewSettings } from '../core/relief/
 import type { ViewMap, ViewRequest } from './displace-view-worker.ts';
 import { icon } from './icons.ts';
 import './displace-view.css';
+import { lengthWords } from './units.ts';
 
 export interface DisplaceViewHost {
   stage: Stage;
@@ -224,6 +225,8 @@ export class DisplaceView {
     const settings: Partial<ViewSettings> = {
       source: s.source, strength: s.strength, materialStrength: s.materialStrength, green: s.green, depth: s.depth,
       detail: s.detail, detailStrength: s.detailStrength, detailFraction: s.detailFraction, maxDisplacement: s.maxDisplacement,
+      // the notes name each material as the screen does
+      materialNames: t.model.materials.map((m) => m.name),
     };
     const maps: ViewMap[] = overrideMaps(inp.maps, inp.overrides).map(({ bytes, ...m }) => ({ ...m, ref: refOf(bytes), bytes }));
     // resized or turned on Model since: measured again
@@ -385,7 +388,7 @@ export class DisplaceView {
     const legend = $('displace-view-legend');
     const v = this.view && this.viewKey === this.wantKey ? this.view : null;
     legend.classList.toggle('hidden', !this.on || this.mode !== 'relief' || !v);
-    if (v) { $('displace-view-in').textContent = `${fmt(v.most)} mm in`; $('displace-view-out').textContent = `${fmt(v.most)} mm out`; }
+    if (v) { $('displace-view-in').textContent = `${lengthWords(v.most, fmt(v.most), 2)} in`; $('displace-view-out').textContent = `${lengthWords(v.most, fmt(v.most), 2)} out`; }
     const info = $('displace-view-info');
     info.classList.toggle('warn', !!this.error);
     if (!this.on) { info.textContent = noUvs ? 'This model has no UVs, so its maps can\'t be drawn on it.' : ''; return; }

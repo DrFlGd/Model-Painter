@@ -63,10 +63,12 @@ export class ApplyBar {
       notes);
     this.parts = { icon, name, text, bar, fill, stop, apply, cancel, notes };
     decorateIcons(this.el);
-    // over the view, between the bar on the left and the view's own tools on the right
+    // over the view, in the middle between the bar on the left and the view's own tools on the right, over the notices
+    const centre = document.getElementById('view-centre');
     const tools = document.querySelector('.stage-tools');
     const corner = document.getElementById('views');
-    if (tools && corner && corner.parentElement === tools) tools.insertBefore(this.el, corner); else (tools ?? document.body).append(this.el);
+    if (centre) { centre.prepend(this.el); clearOfSelectBar(centre, this.el); }
+    else if (tools && corner && corner.parentElement === tools) tools.insertBefore(this.el, corner); else (tools ?? document.body).append(this.el);
     window.addEventListener('keydown', (e) => {
       if (this.now !== 'preview' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
       if (e.key === 'Enter' && !typing(e.target) && !(e.target as HTMLElement)?.closest?.('button, a, summary, [role^="menuitem"]')) { e.preventDefault(); this.actions?.apply(); }
@@ -150,3 +152,25 @@ export class ApplyBar {
 
 /** The one bar over the view. */
 export const applyBar = new ApplyBar();
+
+/**
+ * The selection's bar hangs under the tools at the top left of the view; when
+ * the Apply bar would sit over it, the Apply bar moves down under it.
+ */
+function clearOfSelectBar(centre: HTMLElement, applyBar: HTMLElement): void {
+  const bar = document.getElementById('select-bar');
+  if (!bar) return;
+  const place = () => {
+    centre.style.marginTop = '';
+    if (bar.classList.contains('hidden') || applyBar.classList.contains('hidden')) return;
+    const a = bar.getBoundingClientRect(), c = centre.getBoundingClientRect();
+    if (!a.width || c.left >= a.right || c.right <= a.left) return;
+    const push = a.bottom + 8 - c.top;
+    if (push > 0) centre.style.marginTop = `${Math.ceil(push)}px`;
+  };
+  const seen = new MutationObserver(place);
+  for (const el of [bar, applyBar]) seen.observe(el, { attributes: true, attributeFilter: ['class'] });
+  // neither changes size when the Apply bar moves, so this never loops
+  const sized = new ResizeObserver(place);
+  for (const el of [bar, document.querySelector('.view-tools-bar'), document.getElementById('stage')]) if (el) sized.observe(el);
+}

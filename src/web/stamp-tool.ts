@@ -7,6 +7,7 @@
 // placed or moved it snaps to the model's centre planes, and a ruler under it
 // gives its size and where it is. The Stamps panel lists them (stamps-panel.ts).
 
+import { lengthNumber, lengthWords, sizeLengths } from './units.ts';
 import * as THREE from 'three';
 import type { Stage } from './stage.ts';
 import type { PaintView } from './paint-view.ts';
@@ -319,7 +320,7 @@ export class StampTool {
     if (!d) return false;
     this.drag = null;
     const p = this.pending;
-    if (p && p !== d.record) void this.commit(p, `${p.name} ${d.kind === 'move' ? 'moved' : d.kind === 'scale' ? `now ${p.width.toFixed(1)} mm wide` : `turned to ${p.angle}°`}`);
+    if (p && p !== d.record) void this.commit(p, `${p.name} ${d.kind === 'move' ? 'moved' : d.kind === 'scale' ? `now ${lengthWords(p.width, p.width.toFixed(1))} wide` : `turned to ${p.angle}°`}`);
     else { this.pending = null; this.host.redraw(); }
     return true;
   }
@@ -336,7 +337,7 @@ export class StampTool {
     this.pending = e.altKey ? { ...r, angle: ((((r.angle - dir * 5 + 180) % 360) + 360) % 360) - 180 } : { ...r, width: Math.round(Math.max(0.5, Math.min(500, r.width * (dir < 0 ? 1.05 : 1 / 1.05))) * 10) / 10 };
     this.host.redraw();
     clearTimeout(this.wheelTimer);
-    this.wheelTimer = window.setTimeout(() => { const p = this.pending; if (p) void this.commit(p, `${p.name} ${e.altKey ? `turned to ${p.angle}°` : `now ${p.width.toFixed(1)} mm wide`}`); }, 350);
+    this.wheelTimer = window.setTimeout(() => { const p = this.pending; if (p) void this.commit(p, `${p.name} ${e.altKey ? `turned to ${p.angle}°` : `now ${lengthWords(p.width, p.width.toFixed(1))} wide`}`); }, 350);
     return true;
   }
 
@@ -407,7 +408,7 @@ export class StampTool {
     for (const p of [p0, p1]) { ctx.moveTo(p[0] - nx * 4, p[1] - ny * 4); ctx.lineTo(p[0] + nx * 4, p[1] + ny * 4); }
     ctx.stroke();
     const o = place.origin;
-    const where = `${(e.maxX - e.minX).toFixed(1)} × ${(e.maxY - e.minY).toFixed(1)} mm · X ${o[0].toFixed(1)} Y ${o[1].toFixed(1)} Z ${o[2].toFixed(1)}${r.angle ? ` · ${r.angle}°` : ''}`;
+    const where = `${sizeLengths([e.maxX - e.minX, e.maxY - e.minY])} · X ${lengthNumber(o[0])} Y ${lengthNumber(o[1])} Z ${lengthNumber(o[2])}${r.angle ? ` · ${r.angle}°` : ''}`;
     const snap = this.snapped?.axes.length ? ` · on the middle in ${this.snapped.axes.map((x) => AXIS_NAMES[x]).join(', ')}` : '';
     ctx.font = '12px system-ui, sans-serif';
     const text = where + snap;

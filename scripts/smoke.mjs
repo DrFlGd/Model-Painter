@@ -34,7 +34,8 @@
 // turned, sized and dropped to the bed, by numbers and by a drag (smoke-handles.mjs), the Cut tab: its directions
 // and handles, the cut's card and the Cut list, and Cut it as a step in History, kept by a project (smoke-cut.mjs),
 // History as one list of every step, undone in order whatever each was, Original the model as opened
-// (smoke-history.mjs), and last Preferences: the mouse, the orthographic camera, Zoom to selected, inches, the theme and the printer, kept over a
+// (smoke-history.mjs), notices over the view, the placement menus as pictures and lengths in inches (smoke-notes.mjs), and
+// last Preferences: the mouse, the orthographic camera, Zoom to selected, inches, the theme and the printer, kept over a
 // reload (smoke-prefs.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
@@ -63,6 +64,7 @@ import { smokeRings } from './smoke-rings.mjs';
 import { smokePrefs } from './smoke-prefs.mjs';
 import { smokeCut } from './smoke-cut.mjs';
 import { smokeHistory } from './smoke-history.mjs';
+import { smokeNotes } from './smoke-notes.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab (one view since the Basic and Advanced parts were joined); every fold opened, so the checks reach what is in them
@@ -2550,6 +2552,9 @@ await smokeCut({ page, check, open, out });
 // pose, resize, a repair, paint) undone with Ctrl+Z step by step and done again, a step clicked, a repair's × and a
 // project reopened with its steps (smoke-history.mjs)
 await smokeHistory({ page, check, open, out });
+// notices over the view (a failure that stays, a result with Undo that fades, Go to another workspace), Rotate, Flip and
+// Mirror's menus as pictures that still turn the model the right way, and lengths in inches (smoke-notes.mjs)
+await smokeNotes({ page, check, open, out });
 
 // Preferences: the mouse controls of other programs, the orthographic camera (and the tools working in it), turning round
 // and zooming to the pointer, Zoom to selected, inches, the theme and the printer, kept over a reload; last, as it

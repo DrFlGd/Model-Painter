@@ -17,6 +17,7 @@
 // a Scene row): a view state, not a change to the model. Hidden faces are not
 // drawn, picked or selected, and are exported as ever.
 
+import { areaWords } from './units.ts';
 import { dialog, h } from './prepare-image.ts';
 import { openSection } from './shell.ts';
 import { FaceFinder, FaceIdMap, FaceOverlay } from './face-overlay.ts';
@@ -675,11 +676,11 @@ export class SelectTool {
     const n = this.count();
     const area = n && this.sel ? this.sel.selector.area(this.faces()) : 0;
     const mm = area >= 100 ? Math.round(area).toLocaleString('en-GB') : area.toFixed(1);
-    $('clean-picked').textContent = n ? `${plural(n, 'face')} selected, ${mm} mm².` : this.model() ? 'Nothing selected.' : '';
+    $('clean-picked').textContent = n ? `${plural(n, 'face')} selected, ${areaWords(area, mm)}.` : this.model() ? 'Nothing selected.' : '';
     const bar = $('select-bar');
     bar.classList.toggle('hidden', !n || !this.active);
     $('select-bar-count').textContent = n ? plural(n, 'face') : '';
-    $('select-bar-count').title = n ? `${plural(n, 'face')} selected, ${mm} mm²` : '';
+    $('select-bar-count').title = n ? `${plural(n, 'face')} selected, ${areaWords(area, mm)}` : '';
     const blocked = !!this.control.host.blocked();
     for (const id of ['select-grow', 'select-shrink', 'clean-pick-clear', 'select-hide', 'select-show-only']) $<HTMLButtonElement>(id).disabled = !n;
     for (const id of ['clean-remove-picked', 'select-make-part', 'select-keep']) {

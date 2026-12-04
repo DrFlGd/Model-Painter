@@ -315,11 +315,13 @@ export async function smokePrefs({ page, check, open, out }) {
   await page.waitForFunction(() => /0\.787 in/.test(document.getElementById('rtab-history').textContent), null, { timeout: 5000 }).catch(() => {});
   {
     const shown = await page.evaluate(() => ({
-      stats: document.getElementById('model-stats').textContent, height: document.getElementById('size-height').value,
+      stats: document.getElementById('model-stats').textContent,
+      // what the box shows (its value reads in mm: length-boxes.ts)
+      height: Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').get.call(document.getElementById('size-height')), heightMm: document.getElementById('size-height').value,
       unit: document.getElementById('size-height').parentElement.querySelector('.unit').textContent, info: document.getElementById('size-info').textContent,
       scene: document.getElementById('rtab-history').textContent,
     }));
-    check(/1\.575 × 1\.181 × 0\.787 in$/.test(shown.stats) && shown.height === '0.787' && shown.unit === 'in' && /1\.575 × 1\.181 × 0\.787 in/.test(shown.info) && /1\.575 × 1\.181 × 0\.787 in/.test(shown.scene),
+    check(/1\.575 × 1\.181 × 0\.787 in$/.test(shown.stats) && shown.height === '0.787' && Number(shown.heightMm) === 20 && shown.unit === 'in' && /1\.575 × 1\.181 × 0\.787 in/.test(shown.info) && /1\.575 × 1\.181 × 0\.787 in/.test(shown.scene),
       `inches: the status bar, Resize and Scene: ${JSON.stringify({ ...shown, scene: undefined })}`);
     // a height typed in inches: 1 in is 25.4 mm
     await page.fill('#size-height', '1');

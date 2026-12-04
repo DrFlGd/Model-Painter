@@ -7,6 +7,7 @@
 
 import { dialog, h } from './prepare-image.ts';
 import type { CutSection } from '../core/cut.ts';
+import { lengthWords } from './units.ts';
 
 export interface CutViewOptions {
   title: string;
@@ -111,8 +112,8 @@ export function placeByHand(o: CutViewOptions): Promise<[number, number][] | nul
     };
     const changed = () => { byHand = true; draw(); };
     help.textContent = (sec.room.length
-      ? `Green is where a ${o.diameter} mm ${o.what} fits with the wall round it. Click there to add one, click one to take it away, drag one to move it.`
-      : `Nowhere on this cut is there room for a ${o.diameter} mm ${o.what} with the wall round it: make it smaller or the wall thinner.`)
+      ? `Green is where a ${lengthWords(o.diameter)} ${o.what} fits with the wall round it. Click there to add one, click one to take it away, drag one to move it.`
+      : `Nowhere on this cut is there room for a ${lengthWords(o.diameter)} ${o.what} with the wall round it: make it smaller or the wall thinner.`)
       + ' Seen from the side the cut\'s arrow points to. Scroll to zoom, drag the background to move. Each is still made shorter where it would break through, or left out.';
 
     let down: { x: number; y: number; i: number; from: [number, number]; box: typeof box; moved: boolean } | null = null;
@@ -152,7 +153,7 @@ export function placeByHand(o: CutViewOptions): Promise<[number, number][] | nul
       const to = landing(u, v);
       if (!to) {
         count.textContent = insideLoops(sec.outline, u, v)
-          ? `There is no room there for a ${o.diameter} mm ${o.what}${sites.some(([a, b]) => Math.hypot(a - u, b - v) < 2 * sec.hole + 0.5) ? ', or it is too near another' : ''}. Green shows where one fits.`
+          ? `There is no room there for a ${lengthWords(o.diameter)} ${o.what}${sites.some(([a, b]) => Math.hypot(a - u, b - v) < 2 * sec.hole + 0.5) ? ', or it is too near another' : ''}. Green shows where one fits.`
           : 'Click on the green part of the cut.';
         return;
       }

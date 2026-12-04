@@ -22,7 +22,7 @@ const out = args[0] ?? 'icon-sheet.png';
 const FAMILIES = {
   Workspaces: ['cube', 'pose', 'repair', 'texture', 'paint', 'remesh', 'cut', 'review'],
   'Select modes': ['face', 'surface', 'piece', 'material', 'part'],
-  'Place and turn': ['pick', 'move', 'rotate', 'resize', 'flip', 'mirror', 'layFlat', 'reset', 'autoOrient', 'symmetry'],
+  'Place and turn': ['pick', 'move', 'rotate', 'resize', 'flip', 'mirror', 'layFlat', 'reset', 'autoOrient', 'symmetry', 'turnX', 'turnY', 'turnZ', 'flipX', 'flipY', 'flipZ', 'mirrorY', 'mirrorZ', 'rings'],
   'With the selection': ['grow', 'shrink', 'invert', 'clear', 'remove', 'keepOnly', 'merge', 'selectFaces', 'dropToBed', 'seam', 'weld', 'duplicate'],
   'How it is drawn': ['textured', 'clay', 'wireframe', 'vertexColours', 'painted', 'overhang', 'thickness', 'sideBySide', 'compare'],
   'View': ['eye', 'eyeOff', 'fit', 'hand', 'perspective', 'home', 'zoomIn', 'zoomOut', 'grid', 'light', 'dark', 'measure', 'ruler', 'angle', 'section'],

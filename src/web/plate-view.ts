@@ -9,6 +9,7 @@ import { arrange, clashes, type Bed } from '../core/beds.ts';
 import { box, plateObjects, type PlateItem } from '../core/plate.ts';
 import { objects3mf } from '../core/export.ts';
 import { join } from '../core/zip-write.ts';
+import { lengthUnit, sizeLengths } from './units.ts';
 
 export interface PlateHost {
   bed(): Bed;
@@ -95,7 +96,7 @@ export function openPlate(host: PlateHost): void {
     const n = wrong.size;
     info.textContent = !items.length ? 'Nothing on the plate yet: add the model shown, its cut pieces or models from files.'
       : n ? `${plural(n, 'object')} ${n === 1 ? 'is' : 'are'} off the bed or touching another (red): move ${n === 1 ? 'it' : 'them'}, or arrange them again.`
-      : `${plural(items.length, 'object')} on the ${bed.size[0]} × ${bed.size[1]} mm bed.`;
+      : `${plural(items.length, 'object')} on the ${lengthUnit() === 'in' ? sizeLengths(bed.size, 0) : `${bed.size[0]} × ${bed.size[1]} mm`} bed.`;
     save.disabled = slicer.disabled = !items.length;
   };
   const renderList = () => {
@@ -103,7 +104,7 @@ export function openPlate(host: PlateHost): void {
       const [w, dd] = size(p);
       return h('li', { class: i === selected ? 'selected' : '', 'data-item': String(i), onclick: () => { selected = i; renderList(); draw(); } },
         h('i', { class: 'piece-swatch', style: { background: COLOURS[i % COLOURS.length] } }),
-        h('span', null, `${i + 1}. ${p.item.name}`, h('small', null, `${w.toFixed(0)} × ${dd.toFixed(0)} × ${p.h.toFixed(0)} mm · ${plural(p.item.palette.length, 'colour')}`)),
+        h('span', null, `${i + 1}. ${p.item.name}`, h('small', null, `${sizeLengths([w, dd, p.h], 0)} · ${plural(p.item.palette.length, 'colour')}`)),
         h('span', { class: 'plate-buttons' },
           h('button', { type: 'button', title: 'Turn a quarter round', 'aria-label': `Turn ${p.item.name}`, onclick: (e: Event) => { e.stopPropagation(); p.turned = !p.turned; renderList(); draw(); } }, '⟳'),
           h('button', { type: 'button', title: 'Another one', 'aria-label': `Copy ${p.item.name}`, onclick: (e: Event) => { e.stopPropagation(); add([p.item], false); } }, '+1'),

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MOUSE_PRESETS, mouseHint, mouseShortcuts, orbitControlsButton, presetById, viewAction } from '../src/web/mouse-presets.ts';
-import { formatLength, fromUnit, lengthNumber, measureLength, sizeLengths, toUnit } from '../src/web/units.ts';
+import { areaWords, formatLength, fromUnit, lengthNumber, lengthWords, measureLength, sizeLengths, toUnit } from '../src/web/units.ts';
 import { DEFAULT_PREFERENCES, readPreferences } from '../src/web/preferences.ts';
 import { statsText } from '../src/web/statusbar.ts';
 
@@ -84,6 +84,16 @@ test('lengths in millimetres or inches', () => {
   assert.equal(measureLength(25.4, 'in'), '1.000 in');
   assert.equal(sizeLengths([25.4, 50.8, 12.7], 1, 'in'), '1.000 × 2.000 × 0.500 in');
   assert.equal(statsText({ triangles: 12, materials: 1, parts: 1, size: [40, 40, 40] }), '12 triangles · 1 material · 1 part · 40.0 × 40.0 × 40.0 mm');
+});
+
+test('lengths and areas in words: millimetres as each place writes them, else inches', () => {
+  assert.equal(lengthWords(12.3, '12.3'), '12.3 mm');
+  assert.equal(lengthWords(0.2, '0.20', 2, 'mm'), '0.20 mm');
+  assert.equal(lengthWords(25.4, 25.4, 1, 'in'), '1.000 in');
+  assert.equal(lengthWords(5, 5, 0, 'in'), '0.20 in');
+  assert.equal(areaWords(800, 800, 'mm'), '800 mm²');
+  assert.equal(areaWords(645.16, 645.16, 'in'), '1.00 in²');
+  assert.equal(areaWords(64.516, 64.516, 'in'), '0.100 in²');
 });
 
 test('preferences read back as kept, anything unknown the default', () => {

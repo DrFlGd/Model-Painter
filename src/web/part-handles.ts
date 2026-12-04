@@ -19,6 +19,7 @@ import { icon } from './icons.ts';
 import type { PartsList } from './scene-parts.ts';
 import type { ImportedModel } from '../core/model.ts';
 import type { MoveHow } from '../core/clean/steps.ts';
+import { fromUnit, lengthUnit, sizeLengths } from './units.ts';
 import {
   about, dragWords, IDENTITY, middleOf, moveWords, partsBox, shiftOf, translation, turnXYZ, viewToModel, type Affine, type Vec3,
 } from '../core/part-move.ts';
@@ -223,12 +224,12 @@ export class PartHandles {
     if (!this.on) return;
     const m = this.on;
     $('handles-name').textContent = NAME[m];
-    $('handles-unit').textContent = UNIT[m];
+    $('handles-unit').textContent = m === 'move' ? lengthUnit() : UNIT[m];
     const words = { move: 'Move along', turn: 'Turn round', size: 'Size along' }[m];
     for (const a of ['x', 'y', 'z']) {
       const box = $<HTMLInputElement>(`handles-${a}`);
-      box.setAttribute('aria-label', `${words} ${a.toUpperCase()}, in ${m === 'move' ? 'mm' : m === 'turn' ? 'degrees' : 'percent'}`);
-      box.step = m === 'size' ? '5' : m === 'turn' ? '15' : '1';
+      box.setAttribute('aria-label', `${words} ${a.toUpperCase()}, in ${m === 'move' ? (lengthUnit() === 'in' ? 'inches' : 'mm') : m === 'turn' ? 'degrees' : 'percent'}`);
+      box.step = m === 'size' ? '5' : m === 'turn' ? '15' : lengthUnit() === 'in' ? '0.05' : '1';
       box.min = m === 'size' ? '1' : '';
     }
     const same = $('handles-same');
@@ -238,7 +239,7 @@ export class PartHandles {
     same.replaceChildren();
     same.prepend(icon(this.same ? 'lock' : 'unlock', 16));
     same.title = this.same ? 'Same on every axis: one number sizes it every way (click to size each axis on its own)' : 'Each axis on its own (click to size it the same every way)';
-    const where = size ? `The parts selected are ${size.map((v) => v.toFixed(1)).join(' × ')} mm` : '';
+    const where = size ? `The parts selected are ${sizeLengths(size)}` : '';
     bar.title = where;
     for (const id of ['handles-apply', 'handles-drop']) $<HTMLButtonElement>(id).disabled = !size;
   }
@@ -326,7 +327,9 @@ export class PartHandles {
   /** The numbers under the view, as one step: Move by mm, Turn by degrees (X, then Y, then Z), Size to percent; round the parts' middle. */
   async applyNumbers(): Promise<boolean> {
     if (!this.on || this.busy) return false;
-    const v = ['x', 'y', 'z'].map((a) => Number($<HTMLInputElement>(`handles-${a}`).value));
+    // Move by: typed in the unit chosen in Preferences, made mm
+    const typed = ['x', 'y', 'z'].map((a) => Number($<HTMLInputElement>(`handles-${a}`).value));
+    const v = this.on === 'move' ? typed.map((x) => fromUnit(x)) : typed;
     if (!v.every(Number.isFinite)) { this.host.status('Type a number in each box.'); return false; }
     const c = this.centre.toArray() as Vec3;
     let view: Affine;
@@ -337,7 +340,7 @@ export class PartHandles {
       view = about(c, [v[0] / 100, 0, 0, 0, v[1] / 100, 0, 0, 0, v[2] / 100]);
     }
     if (view.every((x, i) => Math.abs(x - IDENTITY[i]) < 1e-9)) { this.host.status(this.on === 'size' ? 'At 100% it stays the size it is.' : 'Nothing to do: every number is 0.'); return false; }
-    const ok = await this.commit(view, this.on, moveWords(this.on, v));
+    const ok = await this.commit(view, this.on, moveWords(this.on, this.on === 'move' ? typed : v, this.on === 'move' ? lengthUnit() : 'mm'));
     if (ok) this.resetNumbers();
     return ok;
   }

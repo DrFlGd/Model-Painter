@@ -16,6 +16,7 @@
 // the work left back (kept as a variant too, or let go when asked), and
 // History lists the variant opened after the steps before it.
 
+import { sizeLengths } from './units.ts';
 import * as THREE from 'three';
 import type { Stage } from './stage.ts';
 import type { SideBySide, SplitPair } from './side-by-side.ts';
@@ -392,7 +393,7 @@ export class VariantsPanel {
     const open = v.id === this.current;
     const changed = open && this.changed;
     const n = v.numbers;
-    const size = `${n.size.map((x) => x.toFixed(0)).join(' × ')} mm`;
+    const size = sizeLengths(n.size, 0);
     const thumb = this.thumb(v);
     const main = h('button', {
       type: 'button', class: 'variant-open', 'data-variant': v.id, 'aria-current': open ? 'true' : 'false',

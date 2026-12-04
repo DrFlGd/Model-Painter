@@ -61,10 +61,49 @@ export class StatsLine {
   }
 }
 
-/** The status line's whole text as its tooltip, for when the bar cuts it short. */
+/** The messages the status line has shown, oldest first (the last hundred). */
+export const statusLog: { at: Date; text: string }[] = [];
+const LOG_SIZE = 100;
+
+/**
+ * The status line's whole text as its tooltip, for when the bar cuts it
+ * short, and every message it shows kept in the log that Messages (the
+ * button before it) opens: the running log of what the app said, notices
+ * included (notices.ts).
+ */
 export function setupStatusBar(): void {
   const status = document.getElementById('status')!;
-  const title = () => { status.title = status.textContent ?? ''; };
-  new MutationObserver(title).observe(status, { childList: true, characterData: true, subtree: true });
-  title();
+  const said = () => {
+    const text = (status.textContent ?? '').trim();
+    status.title = text;
+    if (text && statusLog.at(-1)?.text !== text) {
+      statusLog.push({ at: new Date(), text });
+      if (statusLog.length > LOG_SIZE) statusLog.shift();
+      if (!log?.classList.contains('hidden')) fill();
+    }
+  };
+  const open = document.getElementById('status-log-open');
+  const log = document.getElementById('status-log');
+  const list = document.getElementById('status-log-list');
+  const time = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const fill = () => list?.replaceChildren(...statusLog.slice().reverse().map((m) => {
+    const li = document.createElement('li');
+    const t = document.createElement('time');
+    t.textContent = time(m.at);
+    li.append(t, m.text);
+    return li;
+  }));
+  const show = (on: boolean) => {
+    if (!log || !open) return;
+    log.classList.toggle('hidden', !on);
+    open.setAttribute('aria-expanded', String(on));
+    if (on) fill();
+  };
+  if (open && log) {
+    open.onclick = (e) => { e.stopPropagation(); show(log.classList.contains('hidden')); };
+    document.addEventListener('pointerdown', (e) => { if (!log.classList.contains('hidden') && !log.contains(e.target as Node) && e.target !== open && !open.contains(e.target as Node)) show(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !log.classList.contains('hidden')) { show(false); open.focus(); } });
+  }
+  new MutationObserver(said).observe(status, { childList: true, characterData: true, subtree: true });
+  said();
 }

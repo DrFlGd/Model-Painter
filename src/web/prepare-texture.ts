@@ -24,6 +24,7 @@
 // mixSourceText, spoolList), so the Texture tab's Colours section shows them as
 // the dialog does.
 
+import { lengthWords } from './units.ts';
 import { dialog, h, hex } from './prepare-image.ts';
 import { reducedPicture, MAX_COLOURS, type Picture, type TextureSettings } from '../core/texpaint.ts';
 import { parseHex, type RGB } from '../core/colour.ts';
@@ -266,7 +267,7 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
       slider('tex-exposure', 'Exposure', -2, 2, 0.1, () => s.exposure, (v) => (s = { ...s, exposure: v }), recount, (v) => v.toFixed(1)),
       slider('tex-contrast', 'Contrast', -1, 1, 0.05, () => s.contrast, (v) => (s = { ...s, contrast: v }), recount, (v) => v.toFixed(2)),
       slider('tex-saturation', 'Saturation', -1, 1, 0.05, () => s.saturation, (v) => (s = { ...s, saturation: v }), recount, (v) => v.toFixed(2)),
-      slider('tex-feature', 'Smallest feature', 0.1, 2, 0.05, () => s.feature, (v) => (s = { ...s, feature: v }), () => {}, (v) => `${v.toFixed(2)} mm`),
+      slider('tex-feature', 'Smallest feature', 0.1, 2, 0.05, () => s.feature, (v) => (s = { ...s, feature: v }), () => {}, (v) => lengthWords(v, v.toFixed(2), 2)),
       h('p', { class: 'small muted' }, 'Painting splits each triangle until its pieces are one colour or this small. Smaller follows the texture more closely and makes a bigger file for the slicer.'),
       status);
     d.body.append(h('div', { class: 'prep' }, textures.length ? views : h('div', { class: 'prep-empty muted' }, 'This model has no textures to look at: it is painted from its colours.'), controls));

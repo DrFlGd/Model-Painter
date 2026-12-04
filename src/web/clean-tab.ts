@@ -9,6 +9,7 @@
 // in History (on the right), whose × takes it away. The paint stays on the
 // faces that remain.
 
+import { areaWords, lengthWords } from './units.ts';
 import { h } from './prepare-image.ts';
 import { icon, type IconName } from './icons.ts';
 import { FaceOverlay } from './face-overlay.ts';
@@ -139,7 +140,7 @@ export class CleanTab {
       // the model as shown is in millimetres
       const { regions, more } = findSheets(m.model.mesh, t);
       this.regions = { list: regions, more, ticked: new Set(), key: `${this.stamp()}` };
-      this.control.host.status(regions.length ? `${plural(regions.length, 'sheet')} thinner than ${t} mm${more ? `, and ${plural(more, 'smaller one')}` : ''}: tick those to remove.` : `No sheets thinner than ${t} mm.`);
+      this.control.host.status(regions.length ? `${plural(regions.length, 'sheet')} thinner than ${lengthWords(t)}${more ? `, and ${plural(more, 'smaller one')}` : ''}: tick those to remove.` : `No sheets thinner than ${lengthWords(t)}.`);
     } finally { this.control.host.progress(null); }
     this.render();
   }
@@ -200,7 +201,7 @@ export class CleanTab {
       box.onchange = () => { if (box.checked) r.ticked.add(i); else r.ticked.delete(i); this.render(); };
       const area = region.area;
       const li = h('li', null, h('label', { class: 'check' }, box, h('span', null, `${KIND[region.kind]}`,
-        h('small', { class: 'block muted' }, `${plural(region.faces.length, 'face')}, ${area >= 100 ? area.toFixed(0) : area.toFixed(1)} mm²${region.thickness ? `, ${region.thickness.toFixed(2)} mm thick` : ''}`))));
+        h('small', { class: 'block muted' }, `${plural(region.faces.length, 'face')}, ${areaWords(area, area >= 100 ? area.toFixed(0) : area.toFixed(1))}${region.thickness ? `, ${lengthWords(region.thickness, region.thickness.toFixed(2), 2)} thick` : ''}`))));
       li.onmouseenter = () => this.hover(region.faces);
       li.onmouseleave = () => this.hover(null);
       return li;

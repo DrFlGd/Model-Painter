@@ -34,6 +34,8 @@ import type { Projection } from '../core/relief/texture-relief.ts';
 import { TexturedView, type MaterialLook } from './textured.ts';
 import { applyBar } from './apply-bar.ts';
 import './relief.css';
+import { notify, notifyFailure } from './notices.ts';
+import { lengthWords } from './units.ts';
 
 export interface ReliefHost {
   stage: Stage;
@@ -48,6 +50,8 @@ export interface ReliefHost {
   nameOf(i: number): string;
   /** puts a made model in place of the one shown (one step of History); returns the new model's id */
   replace(m: FinishedModel, what: string): number;
+  /** an Undo for a notice: takes back the step just made while it is still the last one */
+  undoNext(): () => void;
   /**
    * lists a picture chosen from a file with the model shown (and the other
    * one, edited or original), so a project keeps it as it keeps the model's
@@ -377,8 +381,8 @@ export class ReliefTab {
       const msg = (e as Error)?.message ?? String(e);
       if (msg === 'Stopped') this.host.status(`${what}: stopped.`);
       else {
-        this.host.status(`${what} failed: ${msg}`);
         this.failed(button, msg);
+        notifyFailure(`${RUN_NAME[button] ?? what} stopped.`, e, { text: "It couldn't be finished on this model, so nothing was changed.", log: `${what} failed: ${msg}` });
       }
       return null;
     } finally {
@@ -502,7 +506,13 @@ export class ReliefTab {
     this.clearOutcomes();
     const id = this.host.replace(p.model, p.what);
     if (p.inlays?.length) this.inlaysOf.set(id, p.inlays);
-    this.host.status(`${p.what} applied${p.inlays?.length ? `; ${plural(p.inlays.length, 'inlay')} go into Split by colour` : ''}. Undo last, under Model steps on History, takes it back.`);
+    // Undo on the notice takes this step back while it is still the last one
+    const undo = this.host.undoNext();
+    notify(`${p.what} applied.`, {
+      text: p.inlays?.length ? `${plural(p.inlays.length, 'inlay')} go into Split by colour.` : undefined,
+      log: `${p.what} applied${p.inlays?.length ? `; ${plural(p.inlays.length, 'inlay')} go into Split by colour` : ''}. Ctrl+Z or Undo takes it back.`,
+      undo: () => { undo(); this.render(); },
+    });
     this.render();
   }
 
@@ -522,7 +532,7 @@ export class ReliefTab {
   private async makeColours(): Promise<void> {
     const w = this.watertight(), src = this.source();
     if (!w || !src) return;
-    if (!w.paint) { this.host.status('Paint the model first: the relief follows its colours.'); return; }
+    if (!w.paint) { notify('Paint the model first.', { tone: 'warn', text: 'Colour relief raises and sinks the model by its colours.', go: { name: 'Paint', tab: 'paint' }, log: 'Paint the model first: the relief follows its colours.' }); return; }
     const baked = w.paint.baked();
     const { cls, classes, byStamps } = reliefClasses({ baked, painted: w.paint.mesh, colours: this.colours, stamps: w.stamps, stampInlays: $<HTMLInputElement>('relief-stamp-inlays').checked });
     if (!classes.length || !cls.some((c) => c >= 0)) { this.host.status('Give a colour (or a stamp\'s layer) a height first: + raises it, − sinks it.'); return; }
@@ -577,7 +587,7 @@ export class ReliefTab {
     };
     const name = $<HTMLSelectElement>('relief-pattern').selectedOptions[0]?.textContent ?? 'Pattern';
     const out = await this.run(`Bump mesh (${name.toLowerCase()})`, 'relief-texture-run', (p) => this.host.jobs.textureRelief(src, pattern, area, settings, p));
-    if (out) this.showPending(out.model, `Bump mesh: ${name.toLowerCase()}, ${settings.scale} mm, ${settings.depth} mm deep`, out.notes);
+    if (out) this.showPending(out.model, `Bump mesh: ${name.toLowerCase()}, ${lengthWords(settings.scale)}, ${lengthWords(settings.depth, settings.depth, 2)} deep`, out.notes);
   }
 
   // ---------- Refine mesh and Displace ----------
@@ -809,7 +819,7 @@ export class ReliefTab {
     if (!out) return;
     // displaced as it is: no word of the mesh kept as it is
     const notes = plan.keep ? out.notes.filter((x) => !/so its mesh is kept as it is/.test(x)) : out.notes;
-    const what = out.most > 0 ? `Displaced by its maps (${plural(out.vertices, 'vertex')}, up to ${out.most.toFixed(2)} mm)`
+    const what = out.most > 0 ? `Displaced by its maps (${plural(out.vertices, 'vertex')}, up to ${lengthWords(out.most, out.most.toFixed(2), 2)})`
       : plan.keep ? `Displaced by its maps (${plural(out.vertices, 'vertex')}, nothing moved)` : refinedName(plan.settings.method, out.vertices);
     this.showPending(out.model, what, notes);
     if (!none && !(out.most > 0)) this.note('relief-displace-run', plan.keep
@@ -845,7 +855,7 @@ export class ReliefTab {
     this.thick.show(mesh.positions, mesh.triangles, colour, true);
     let thin = 0, least = Infinity;
     for (const x of t) if (x > 0) { least = Math.min(least, x); if (x < min) thin++; }
-    $('relief-thickness-info').textContent = `${thin ? `${plural(thin, 'vertex')} on walls thinner than ${min} mm (red); ` : `No wall is thinner than ${min} mm; `}the thinnest is ${Number.isFinite(least) ? least.toFixed(2) : '—'} mm.`;
+    $('relief-thickness-info').textContent = `${thin ? `${plural(thin, 'vertex')} on walls thinner than ${lengthWords(min, min, 2)} (red); ` : `No wall is thinner than ${lengthWords(min, min, 2)}; `}the thinnest is ${Number.isFinite(least) ? lengthWords(least, least.toFixed(2), 2) : 'not known'}.`;
     $('relief-thickness-run').textContent = 'Hide thickness';
   }
 }

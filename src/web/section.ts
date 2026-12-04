@@ -19,6 +19,7 @@
 // were. section-clip.ts clips what the view draws and makes the tools pick
 // what shows.
 
+import { lengthWords } from './units.ts';
 import * as THREE from 'three';
 import type { Stage } from './stage.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
@@ -387,6 +388,6 @@ export class Section {
     const canvas = this.host.stage.renderer.domElement;
     canvas.releasePointerCapture?.(d.id);
     canvas.style.cursor = '';
-    this.host.status(`Section at ${this.mm().toFixed(1)} mm on ${AXES[this.axis].toUpperCase()}.`);
+    this.host.status(`Section at ${lengthWords(this.mm(), this.mm().toFixed(1))} on ${AXES[this.axis].toUpperCase()}.`);
   }
 }
