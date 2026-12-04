@@ -36,6 +36,11 @@ export function openContextMenu(x: number, y: number, label: string, actions: Co
   const enabled = () => [...el.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
   enabled()[0]?.focus({ preventScroll: true });
   el.addEventListener('keydown', (e) => {
+    // Global keyboard shortcuts still work: dismiss the menu and let them reach the app.
+    if (e.ctrlKey || e.metaKey) {
+      if (e.key !== 'Control' && e.key !== 'Meta') close(true);
+      return;
+    }
     const items = enabled(), i = items.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); close(true); return; }
     if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key) && items.length) {
