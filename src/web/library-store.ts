@@ -56,6 +56,19 @@ class DesktopStore implements LibraryStore {
 }
 
 // ---------- browser: IndexedDB ----------
+// A browser keeps one value of at most about 127 MB (Chromium's limit); a
+// bigger put aborts the whole transaction. A million-vertex project is
+// bigger than that, so a big file is kept in parts of PART bytes: its own
+// key holds where the parts are, each part a key of its own after it.
+
+/** bytes in one stored part: well under the browser's limit on one value */
+export const PART = 32 * 1024 * 1024;
+interface Parts { parts: number; size: number }
+const isParts = (v: unknown): v is Parts => !!v && typeof v === 'object' && !(v instanceof ArrayBuffer) && !ArrayBuffer.isView(v) && typeof (v as Parts).parts === 'number';
+const partKey = (key: string, k: number) => `${key}#part${k}`;
+/** the keys of a file's parts */
+const partsOf = (key: string) => IDBKeyRange.bound(`${key}#part`, `${key}#part\uffff`);
+
 class BrowserStore implements LibraryStore {
   readonly kind = 'browser' as const;
   private db: Promise<IDBDatabase> | null = null;
@@ -71,51 +84,92 @@ class BrowserStore implements LibraryStore {
       req.onerror = () => reject(req.error ?? new Error('the browser would not open its storage'));
     }));
   }
-  private async tx<T>(stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => IDBRequest<T> | void): Promise<T> {
+  /**
+   * One transaction: `fn` asks for what it needs (it may ask for more as
+   * answers come), and its result is what `done` gives once everything is
+   * written. When a request fails the transaction is undone, and the error
+   * is the browser's own reason (such as a value too large), not a later
+   * request's complaint that the transaction has finished.
+   */
+  private async tx<T>(stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => (() => T) | IDBRequest<T> | void): Promise<T> {
     const db = await this.open();
     return new Promise<T>((resolve, reject) => {
       const t = db.transaction(stores, mode);
-      const req = fn(t);
-      let out: T;
-      if (req) req.onsuccess = () => { out = req.result; };
-      t.oncomplete = () => resolve(out);
-      t.onerror = () => reject(t.error);
-      t.onabort = () => reject(t.error ?? new Error('the browser\'s storage is full or blocked'));
+      let result: (() => T) | IDBRequest<T> | void;
+      let thrown: unknown = null;
+      try { result = fn(t); } catch (e) { thrown = e; try { t.abort(); } catch { /* already over */ } }
+      t.oncomplete = () => resolve(typeof result === 'function' ? result() : result ? result.result : (undefined as T));
+      t.onabort = () => reject(t.error ?? thrown ?? new Error('the browser\'s storage is full or blocked'));
     });
+  }
+  /** writes one file: as it is, or in parts when big; any parts of an earlier, bigger copy go */
+  private put(fs: IDBObjectStore, key: string, data: Uint8Array) {
+    fs.delete(partsOf(key));
+    if (data.byteLength <= PART) { fs.put(data.byteOffset || data.byteLength !== data.buffer.byteLength ? data.slice() : data, key); return; }
+    const parts = Math.ceil(data.byteLength / PART);
+    // slices, not views: a view would store the whole buffer under it
+    for (let k = 0; k < parts; k++) fs.put(data.slice(k * PART, Math.min(data.byteLength, (k + 1) * PART)), partKey(key, k));
+    fs.put({ parts, size: data.byteLength } satisfies Parts, key);
+  }
+  /** reads one file, joining its parts; `done` gets it (null when there is none) */
+  private get(fs: IDBObjectStore, key: string, done: (v: Uint8Array | null) => void) {
+    const head = fs.get(key);
+    head.onsuccess = () => {
+      const v = head.result as ArrayBuffer | Uint8Array | Parts | undefined;
+      if (!v) { done(null); return; }
+      if (!isParts(v)) { done(v instanceof Uint8Array ? v : new Uint8Array(v)); return; }
+      const out = new Uint8Array(v.size);
+      let left = v.parts, broken = false;
+      for (let k = 0; k < v.parts; k++) {
+        const r = fs.get(partKey(key, k));
+        r.onsuccess = () => {
+          const p = r.result as ArrayBuffer | Uint8Array | undefined;
+          if (!p || k * PART + p.byteLength > v.size) broken = true;
+          else out.set(p instanceof Uint8Array ? p : new Uint8Array(p), k * PART);
+          if (--left === 0) done(broken ? null : out);
+        };
+      }
+    };
   }
   async where() { return 'this browser'; }
   async list() { return (await this.tx<unknown[]>(['meta'], 'readonly', (t) => t.objectStore('meta').getAll())).filter(validMeta); }
   async read(id: string, name: string) {
-    const v = await this.tx<ArrayBuffer | Uint8Array | undefined>(['files'], 'readonly', (t) => t.objectStore('files').get(`${id}/${name}`));
-    return v ? (v instanceof Uint8Array ? v : new Uint8Array(v)) : null;
+    return this.tx<Uint8Array | null>(['files'], 'readonly', (t) => {
+      let out: Uint8Array | null = null;
+      this.get(t.objectStore('files'), `${id}/${name}`, (v) => { out = v; });
+      return () => out;
+    });
   }
   async save(meta: ProjectMeta, files: Record<string, Uint8Array>) {
     await this.tx(['meta', 'files'], 'readwrite', (t) => {
       const fs = t.objectStore('files');
-      for (const [name, data] of Object.entries(files)) fs.put(data, `${meta.id}/${name}`);
+      for (const [name, data] of Object.entries(files)) this.put(fs, `${meta.id}/${name}`, data);
       t.objectStore('meta').put(meta);
     });
   }
   async rename(id: string, from: string, to: string) {
-    const data = await this.read(id, from);
-    if (!data) return;
     await this.tx(['files'], 'readwrite', (t) => {
       const fs = t.objectStore('files');
-      fs.put(data, `${id}/${to}`);
-      fs.delete(`${id}/${from}`);
+      this.get(fs, `${id}/${from}`, (data) => {
+        if (!data) return;
+        this.put(fs, `${id}/${to}`, data);
+        fs.delete(`${id}/${from}`);
+        fs.delete(partsOf(`${id}/${from}`));
+      });
     });
   }
   async remove(id: string) {
     await this.tx(['meta', 'files'], 'readwrite', (t) => {
       t.objectStore('meta').delete(id);
-      t.objectStore('files').delete(IDBKeyRange.bound(`${id}/`, `${id}/￿`));
+      t.objectStore('files').delete(IDBKeyRange.bound(`${id}/`, `${id}/\uffff`));
     });
   }
   async removePath(id: string, path: string) {
     await this.tx(['files'], 'readwrite', (t) => {
       const fs = t.objectStore('files');
       fs.delete(`${id}/${path}`);
-      fs.delete(IDBKeyRange.bound(`${id}/${path}/`, `${id}/${path}/￿`));
+      fs.delete(partsOf(`${id}/${path}`));
+      fs.delete(IDBKeyRange.bound(`${id}/${path}/`, `${id}/${path}/\uffff`));
     });
   }
 }

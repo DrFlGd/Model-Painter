@@ -883,6 +883,34 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     return m && { name: m.name, named: m.named, auto: m.auto, triangles: m.triangles };
   });
   check(auto?.auto && !auto.named && auto.triangles === 12, `changed work never saved is autosaved to the library: ${JSON.stringify(auto)}`);
+  // a project bigger than a browser keeps in one stored value (about 127 MB, as a million-vertex game model
+  // with its refined copy makes) is kept in parts: saved, read back, moved into its history and removed whole
+  const big = await page.evaluate(async () => {
+    const store = window.modelPainter.library.store, id = 'smoke-big';
+    const n = 140 * 1024 * 1024 + 123, data = new Uint8Array(n);
+    for (let i = 0; i < n; i += 4093) data[i] = (i / 4093) & 255;
+    data[n - 1] = 7;
+    const same = (b) => !!b && b.length === n && b[n - 1] === 7 && b[4093 * 30000] === (30000 & 255) && b[4093 * 34000] === (34000 & 255);
+    const keys = () => new Promise((res) => {
+      const q = indexedDB.open('model-painter-library');
+      q.onsuccess = () => { const r = q.result.transaction('files').objectStore('files').getAllKeys(IDBKeyRange.bound(`${id}/`, `${id}/\uffff`)); r.onsuccess = () => { q.result.close(); res(r.result.length); }; };
+    });
+    const meta = { version: 1, id, name: 'Big', created: 1, updated: 1, auto: true, named: false, triangles: 1, colours: [], watertight: false, pieces: 0, size: n, files: ['project.mpaint'], history: [] };
+    const out = {};
+    try { await store.save(meta, { 'project.mpaint': data }); out.saved = true; } catch (e) { out.saved = String(e.message ?? e); }
+    out.read = same(await store.read(id, 'project.mpaint'));
+    out.keys = await keys();
+    await store.rename(id, 'project.mpaint', 'history/1.mpaint');
+    out.moved = same(await store.read(id, 'history/1.mpaint')) && !(await store.read(id, 'project.mpaint'));
+    await store.save(meta, { 'history/1.mpaint': new Uint8Array([1, 2, 3]) });
+    out.smallOver = (await store.read(id, 'history/1.mpaint'))?.length === 3 && (await keys()) === 1;
+    await store.removePath(id, 'history/1.mpaint');
+    out.removed = !(await store.read(id, 'history/1.mpaint')) && (await keys()) === 0;
+    await store.remove(id);
+    return out;
+  });
+  check(big.saved === true && big.read && big.keys > 1 && big.moved && big.smallOver && big.removed,
+    `a project over the browser's limit for one stored value is saved in parts, read back, moved and removed whole: ${JSON.stringify(big)}`);
   await page.evaluate(() => { document.getElementById('status').textContent = ''; });
   await page.setInputFiles('#model-file', file);
   await page.waitForFunction(() => /as it was saved|couldn't|:/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
