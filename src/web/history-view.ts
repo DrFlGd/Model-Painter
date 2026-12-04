@@ -75,6 +75,7 @@ export class HistoryPanel {
   private shotTimer = 0;
   private urls: string[] = [];
   private shooting = false;
+  private currentRows = new Map<string, HistoryRow>();
 
   constructor(private list: HTMLElement, private info: HTMLElement | null, private host: HistoryHost) {}
 
@@ -104,18 +105,19 @@ export class HistoryPanel {
   render(): void {
     clearTimeout(this.timer);
     const rows = this.host.rows();
+    this.currentRows = new Map(rows.map((r) => [r.key, r]));
     if (!rows.length) {
       this.list.replaceChildren(h('li', { class: 'muted small' }, 'Open a model and each step you take shows here.'));
       if (this.info) this.info.textContent = '';
       return;
     }
-    this.list.replaceChildren(...rows.map((r) => {
+    const items = rows.map((r) => {
       const go = r.go;
       const button = h('button', {
         type: 'button', class: 'history-step', 'aria-current': r.state === 'current' ? 'step' : 'false', 'data-key': r.key,
         title: `${r.title ? `${r.title}. ` : ''}${STATE_TIP[r.state]}`,
         'aria-disabled': !go && r.state !== 'current' ? 'true' : undefined,
-        onclick: () => { if (go && r.state !== 'current') go(); },
+        onclick: () => { const live = this.currentRows.get(r.key); if (live && live.state !== 'current') live.go?.(); },
       },
       h('span', { class: 'history-icon', 'aria-hidden': 'true' }, icon(r.icon, 16)),
       h('span', { class: 'history-text' },
@@ -125,12 +127,17 @@ export class HistoryPanel {
       const remove = r.remove;
       const x = remove ? h('button', {
         type: 'button', class: 'history-x', title: remove.blocked ?? 'Take this step away, keeping what came after it', 'aria-label': 'Take this step away',
-        disabled: remove.blocked ? true : undefined, onclick: () => remove.run(),
+        disabled: remove.blocked ? true : undefined, onclick: () => { const live = this.currentRows.get(r.key)?.remove; if (live && !live.blocked) live.run(); },
       }, icon('close', 14)) : null;
       return h('li', { class: `${r.state}${x ? ' removable' : ''}`, 'data-icon-name': r.icon }, button, x);
-    }));
+    });
+    // A delayed update with the same rows must not remove a button under the pointer or keyboard focus.
+    const unchanged = this.list.children.length === items.length && items.every((item, i) => item.isEqualNode(this.list.children[i]));
+    if (!unchanged) {
+      this.list.replaceChildren(...items);
+      this.list.querySelector('li.current')?.scrollIntoView({ block: 'nearest' });
+    }
     if (this.info) this.info.textContent = this.host.info();
-    this.list.querySelector('li.current')?.scrollIntoView({ block: 'nearest' });
   }
 
   /** Forgets the pictures (another model). */

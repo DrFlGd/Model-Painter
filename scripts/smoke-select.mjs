@@ -232,6 +232,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
     `the part is made and listed in Scene: ${parts.join(' / ')}; ${JSON.stringify(await model())}`);
   await goRight(page, 'history');
   await page.hover('#clean-parts li[data-part="2"]');
+  await page.waitForFunction(() => window.modelPainter.cleanTab.hoverOverlay.mesh.geometry.attributes.position?.count / 3 === 8, null, { timeout: 5000 });
   check(await page.evaluate(() => window.modelPainter.cleanTab.hoverOverlay.mesh.geometry.attributes.position?.count / 3) === 8, 'hovering the part shows it');
   check((await selected()) === 8, `the faces made a part are still selected: ${await selected()}`);
   await page.click('#clean-parts li[data-part="2"] .part-name');

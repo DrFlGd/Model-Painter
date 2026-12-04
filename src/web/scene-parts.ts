@@ -69,6 +69,8 @@ export class PartsList {
   private rows: Row[] = [];
   private session: SourceSession | null = null;
   private blocked: string | null = null;
+  private rowMarkup: string | null = null;
+  private rowModel: object | null = null;
   /** the parts selected, shown on the model */
   private overlay: FaceOverlay;
   /** Select its faces: the faces are selected under Select on Model (main.ts turns the Model tab on first) */
@@ -171,8 +173,9 @@ export class PartsList {
     note.classList.remove('refused');
     // the edited model shown, cut on Cut: its pieces are its parts
     const cutModel = blocked ? host.cutModel?.() ?? null : null;
-    if (cutModel?.pieces?.length) { this.renderPieces(cutModel.model, list); return; }
+    if (cutModel?.pieces?.length) { this.rowMarkup = null; this.rowModel = null; this.renderPieces(cutModel.model, list); return; }
     if (!s || (blocked && !host.original)) {
+      this.rowMarkup = null; this.rowModel = null;
       this.rows = [];
       list.replaceChildren();
       $('clean-parts-none').classList.add('hidden');
@@ -243,7 +246,13 @@ export class PartsList {
     });
     const shown = items.length > 1;
     const hadFocus = document.activeElement === list || list.contains(document.activeElement);
-    list.replaceChildren(...(shown ? items : []));
+    // Repeated updates for the same model and rows should not interrupt hover or clicks.
+    const markup = shown ? items.map((item) => item.outerHTML).join('') : '';
+    if (this.editing || this.rowModel !== working || this.rowMarkup !== markup) {
+      list.replaceChildren(...(shown ? items : []));
+      this.rowMarkup = this.editing ? null : markup;
+      this.rowModel = working;
+    }
     $('clean-parts-none').classList.toggle('hidden', shown);
     if (!shown) { this.picked = []; this.focus = null; this.editing = null; }
     if (this.editing) this.showEditor(hadFocus);
