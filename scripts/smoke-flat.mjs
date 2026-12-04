@@ -81,14 +81,14 @@ export async function smokeFlat({ page, check, open, out }) {
   check(!!target && target.facing > 0.3, `a side of the box faces the camera: ${JSON.stringify(target)}`);
   const before = await facts(target.f);
 
-  // Select on the model on: Lay flat taken up puts it down, and lights its rail button and its panel button
+  // Select on the model on: Lay flat taken up puts it down, and lights its button on the bar over the view
   await page.click('#rail-select-surface');
   check((await page.getAttribute('#clean-pick', 'aria-pressed')) === 'true', 'Select on the model is on');
-  check(!(await page.isDisabled('#rail-lay-flat')), 'Lay flat is on the rail and can be pressed with a model open');
-  await page.click('#rail-lay-flat');
-  check(await page.evaluate(() => window.modelPainter.layFlat.active) && (await page.getAttribute('#rail-lay-flat', 'aria-pressed')) === 'true'
-    && (await page.getAttribute('#turn-lay-flat', 'aria-pressed')) === 'true' && (await page.getAttribute('#clean-pick', 'aria-pressed')) === 'false',
-  'the rail\'s Lay flat takes the tool up (both its buttons lit) and puts Select on the model down');
+  check(await page.isVisible('#view-tools #turn-lay-flat') && !(await page.isDisabled('#turn-lay-flat')), 'Lay flat is on the bar over the view and can be pressed with a model open');
+  await page.click('#turn-lay-flat');
+  check(await page.evaluate(() => window.modelPainter.layFlat.active) && (await page.getAttribute('#turn-lay-flat', 'aria-pressed')) === 'true'
+    && (await page.getAttribute('#clean-pick', 'aria-pressed')) === 'false',
+  'the bar\'s Lay flat takes the tool up (its button lit) and puts Select on the model down');
   check(/Esc: put Lay flat down/.test(await page.textContent('#view-hint')), `the status bar says what a click does: ${await page.textContent('#view-hint')}`);
 
   // pointing at the side tints it: its 8 triangles, not round the corner
@@ -101,7 +101,7 @@ export async function smokeFlat({ page, check, open, out }) {
   // Escape puts it down and nothing turns
   await page.keyboard.press('Escape');
   const still = await facts(target.f);
-  check(!(await page.evaluate(() => window.modelPainter.layFlat.active)) && (await page.getAttribute('#rail-lay-flat', 'aria-pressed')) === 'false'
+  check(!(await page.evaluate(() => window.modelPainter.layFlat.active)) && (await page.getAttribute('#turn-lay-flat', 'aria-pressed')) === 'false'
     && Math.abs(still.n[2] - before.n[2]) < 1e-6 && (await page.evaluate(() => window.modelPainter.layFlat.tinted)) === 0, 'Escape puts Lay flat down without turning');
 
   // a click on the side: it faces straight down and the model stands on the bed; the tool puts itself down

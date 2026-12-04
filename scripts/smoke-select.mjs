@@ -306,8 +306,8 @@ export async function smokeSelect({ page, check, open, out, png }) {
     await goTab(page, 'relief');
     await page.fill('#relief-d-vertices', '20');
     await page.click('#relief-displace-run');
-    await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
-    await page.click('#relief-apply');
+    await page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+    await page.click('#apply-bar-apply');
     await page.waitForFunction(() => /Displaced/.test(document.getElementById('relief-history').textContent), null, { timeout: 30000 });
     return page.evaluate(() => {
       // the top's height in the disc and well off it (the plate is laid flat, Z up)

@@ -32,6 +32,7 @@ import { reliefClasses, type ColourHeight } from '../core/relief/relief-classes.
 import { PATTERNS, patternGrid, pictureGrid, type PatternId } from '../core/relief/patterns.ts';
 import type { Projection } from '../core/relief/texture-relief.ts';
 import { TexturedView, type MaterialLook } from './textured.ts';
+import { applyBar } from './apply-bar.ts';
 import './relief.css';
 
 export interface ReliefHost {
@@ -100,6 +101,8 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const num = (id: string, lo: number, hi: number, d: number) => { const v = Number($<HTMLInputElement>(id).value); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
 const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 const plural = (n: number, w: string) => `${n.toLocaleString('en')} ${n === 1 ? w : w === 'vertex' ? 'vertices' : `${w}s`}`;
+/** How far new vertices bend onto the curve the shading describes with Round off curved surfaces ticked (Dark STL's amount). */
+export const ROUND_OFF = 0.5;
 const refinedName = (method: Method, n: number) => `Refined mesh (${METHOD_NAME[method]}, ${plural(n, 'vertex')})`;
 
 /** Small pictures of maps for the materials' rows, made once per picture (a file the browser can't show, DDS or TGA, has none unless read for it). */
@@ -164,6 +167,12 @@ class Drawn {
     this.stage.render();
   }
   get shown(): boolean { return !!this.object; }
+  /** Shown or hidden for a moment (Original | Preview), kept as it is. */
+  setVisible(on: boolean): void {
+    if (!this.object || this.object.visible === on) return;
+    this.object.visible = on;
+    this.stage.render();
+  }
 }
 
 const srgb = (c: RGB): [number, number, number] => [(c[0] / 255) ** 2.2, (c[1] / 255) ** 2.2, (c[2] / 255) ** 2.2];
@@ -198,6 +207,8 @@ export class ReliefTab {
   private preview: Drawn;
   /** the preview in the model's textures or vertex colours, when the look under the view asks for them */
   private previewTextured: TexturedView | null = null;
+  /** Original chosen under the view while a preview is up: the model shown as it is */
+  private comparing = false;
   /** how the preview is drawn now ('' for not drawn) */
   private drawnAs = '';
   private thick: Drawn;
@@ -221,14 +232,22 @@ export class ReliefTab {
     for (const id of ['relief-d-vertices', 'relief-d-method', 'relief-d-source']) $(id).addEventListener('change', () => this.render());
     $('relief-d-map-file').addEventListener('change', (e) => { const input = e.target as HTMLInputElement; void this.readMapFile(input.files?.[0] ?? null); input.value = ''; });
     $('relief-go-finish').onclick = () => (host.hasWatertight() ? host.showWatertight() : host.goFinish());
-    $('relief-colours-run').onclick = () => void this.makeColours();
-    $('relief-texture-run').onclick = () => void this.makeTexture();
-    $('relief-refine-run').onclick = () => void this.makeRefine();
-    $('relief-displace-run').onclick = () => void this.makeDisplace();
-    $('relief-simplify-run').onclick = () => void this.makeSimplify();
+    // each tool's job runs, and its preview is applied or put away, on the Apply bar over the view (apply-bar.ts)
+    const tool = (id: string, name: string, icon: IconName, make: () => Promise<void>) => { $(id).onclick = () => { applyBar.using(name, icon); void make(); }; };
+    tool('relief-colours-run', 'Colour relief', 'relief', () => this.makeColours());
+    tool('relief-texture-run', 'Bump', 'bump', () => this.makeTexture());
+    tool('relief-refine-run', 'Refine', 'refine', () => this.makeRefine());
+    tool('relief-displace-run', 'Displace', 'displace', () => this.makeDisplace());
+    tool('relief-simplify-run', 'Simplify', 'simplify', () => this.makeSimplify());
+    // the settings Displace shares with Refine, in step both ways (data-twin names Refine's)
+    for (const copy of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#tab-relief [data-twin]')) {
+      const main = $<HTMLInputElement | HTMLSelectElement>(copy.dataset.twin!);
+      copy.addEventListener('change', () => {
+        if (copy instanceof HTMLInputElement && copy.type === 'checkbox') (main as HTMLInputElement).checked = copy.checked; else main.value = copy.value;
+        main.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
     $('relief-thickness-run').onclick = () => void this.showThickness();
-    $('relief-apply').onclick = () => this.apply();
-    $('relief-discard').onclick = () => { this.discard(); this.clearOutcomes(); host.status('The preview is gone; the model is as it was.'); };
     $('relief-undo').onclick = () => { this.discard(); if (host.undo()) host.status('The last step is undone.'); this.render(); };
     $('relief-restart').onclick = () => { this.discard(); const t = host.target(); if (host.restart()) host.status(`Back to the ${t?.watertight ? 'edited model' : 'model as opened'} as it was before the steps listed.`); this.render(); };
   }
@@ -341,8 +360,13 @@ export class ReliefTab {
     $('relief-pattern-file-row').classList.toggle('hidden', $<HTMLSelectElement>('relief-pattern').value !== 'picture');
     this.renderRefine(t?.model ?? null);
     this.renderDisplace(t?.model ?? null, !!w);
-    $('relief-preview').classList.toggle('hidden', !this.pending);
     this.displaceView?.changed(!!this.pending);
+    // Displace's copies of Refine's settings, as Refine's are (a project puts back Refine's)
+    for (const copy of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#tab-relief [data-twin]')) {
+      const main = $<HTMLInputElement | HTMLSelectElement>(copy.dataset.twin!);
+      if (copy instanceof HTMLInputElement && copy.type === 'checkbox') copy.checked = (main as HTMLInputElement).checked;
+      else if (document.activeElement !== copy) copy.value = main.value;
+    }
   }
 
   /** The steps applied to the model shown, with Undo last and Back (under Model steps on History). */
@@ -388,7 +412,8 @@ export class ReliefTab {
     const id = `${button}-outcome`;
     let box = document.getElementById(id);
     if (!box) {
-      box = h('div', { id, class: 'relief-outcome', 'aria-live': 'polite' });
+      // kept with the button's row, at the panel's foot too (rail.ts)
+      box = h('div', { id, class: 'relief-outcome', 'aria-live': 'polite', 'data-foot-note': '' });
       $(button).closest('.actions')!.after(box);
     }
     return box;
@@ -414,21 +439,24 @@ export class ReliefTab {
   }
 
   private clearOutcomes(): void {
-    for (const el of document.querySelectorAll<HTMLElement>('#tab-relief .relief-outcome')) { el.className = 'relief-outcome'; el.removeAttribute('role'); el.replaceChildren(); }
+    for (const el of document.querySelectorAll<HTMLElement>('#tab-relief .relief-outcome, #panel-foot .relief-outcome')) { el.className = 'relief-outcome'; el.removeAttribute('role'); el.replaceChildren(); }
   }
 
   /** Shows a result in place of the model until it is applied or discarded. */
   private showPending(model: FinishedModel, what: string, notes: string[], inlays?: InlayPart[]): void {
     this.host.hideModel(true);
     this.pending = { model, what, inlays };
+    this.comparing = false;
     this.drawnAs = '';
     this.drawPending();
     const n = model.mesh.triangles.length / 3;
-    $('relief-preview-text').textContent = `${what}: ${plural(n, 'triangle')}${inlays?.length ? `, ${plural(inlays.length, 'inlay')}` : ''}.`;
-    $('relief-notes').replaceChildren(...notes.map((x) => h('li', null, x)));
+    applyBar.show({
+      apply: () => this.apply(),
+      cancel: () => { this.discard(); this.clearOutcomes(); this.host.status('The preview is gone; the model is as it was.'); },
+      // Original | Preview under the view: the model as it is, or the preview
+      compare: (before) => { this.comparing = before; this.showPreview(); },
+    }, `${what}: ${plural(n, 'triangle')}${inlays?.length ? `, ${plural(inlays.length, 'inlay')}` : ''}.`, notes);
     this.render();
-    // the preview heads the tab: brought into sight from a section further down
-    $('relief-preview').scrollIntoView?.({ block: 'start' });
   }
 
   /**
@@ -456,13 +484,22 @@ export class ReliefTab {
       this.previewTextured = new TexturedView(shape, looks);
       this.previewTextured.object.name = 'relief-preview';
       this.host.stage.extras.add(this.previewTextured.object);
-      this.host.stage.render();
+      this.showPreview();
       return;
     }
     const palette = this.host.palette();
     const grey = srgb(BARE);
     const pc = as === 'paint' ? m.paint?.colour : null;
     this.preview.show(m.mesh.positions, m.mesh.triangles, (f) => (pc ? srgb(palette[pc[f]] ?? palette[0]) : grey));
+    this.showPreview();
+  }
+
+  /** The preview shown in place of the model, or the model as it is while Original is chosen under the view. */
+  private showPreview(): void {
+    this.preview.setVisible(!this.comparing);
+    if (this.previewTextured) this.previewTextured.object.visible = !this.comparing;
+    this.host.hideModel(!this.comparing);
+    this.host.stage.render();
   }
 
   private dropTextured(): void {
@@ -497,7 +534,7 @@ export class ReliefTab {
     this.drawnAs = '';
     this.pending = null;
     this.host.hideModel(false);
-    if (this.active) $('relief-preview').classList.add('hidden');
+    applyBar.hide();
     this.displaceView?.changed(false);
   }
 
@@ -566,12 +603,12 @@ export class ReliefTab {
 
   // ---------- Refine mesh and Displace ----------
 
-  /** Refine mesh's settings: the vertex count, the method and smooth. */
+  /** Refine mesh's settings: the vertex count, the method and how far it rounds off curved surfaces. */
   private refineSettings(): { targetVertices: number; method: Method; smooth: number } {
     return {
       targetVertices: Math.round(num('relief-d-vertices', 1, 3000, 300) * 1000),
       method: $<HTMLSelectElement>('relief-d-method').value === 'isotropic' ? 'isotropic' : 'subdivide',
-      smooth: num('relief-d-smooth', 0, 1, 0.5),
+      smooth: $<HTMLInputElement>('relief-d-round').checked ? ROUND_OFF : 0,
     };
   }
 

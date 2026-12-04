@@ -90,6 +90,7 @@
           <div class="menu hidden" id="menu-help" role="menu" aria-labelledby="menu-help-button">
             <button type="button" role="menuitem" id="formats" title="What a model file must hold for textures, relief and posing (INTERCHANGE.md)">File formats…</button>
             <button type="button" role="menuitem" id="shortcuts">Keyboard shortcuts…</button>
+            <button type="button" role="menuitemcheckbox" id="show-hints" data-check="hints" aria-checked="false" title="The explanations under the controls, in the panels as well as in the help and the tips">Show hints</button>
             <div class="menu-sep" role="separator"></div>
             <button type="button" role="menuitem" id="about">About Model Workshop</button>
           </div>
@@ -116,6 +117,8 @@
       <!-- ============ The tool rail: the workspace's tools, or a map of its sections (rail.ts) ============ -->
       <nav id="rail" class="rail" aria-label="Tools">
         <div class="rail-tools" data-rail="model" role="toolbar" aria-orientation="vertical" aria-label="Model tools">
+          <button type="button" class="rail-btn" id="rail-model-open" data-icon="folder" aria-pressed="false" title="Open a model, and what was found in it"><span class="rail-name">Open</span></button>
+          <div class="rail-sep" aria-hidden="true"></div>
           <div class="rail-group" id="rail-select" role="group" aria-label="Select on the model">
             <button type="button" class="rail-btn" id="rail-select-face" data-select-mode="face" data-icon="face" aria-pressed="false" title="Select faces: the face clicked, or every face a drag passes" disabled><span class="rail-name">Face</span></button>
             <button type="button" class="rail-btn" id="rail-select-surface" data-select-mode="surface" data-icon="surface" aria-pressed="false" title="Select a surface: the faces joined across edges bending less than the angle" disabled><span class="rail-name">Surface</span></button>
@@ -123,55 +126,6 @@
             <button type="button" class="rail-btn" id="rail-select-material" data-select-mode="material" data-icon="material" aria-pressed="false" title="Select a material: every face of the material clicked" disabled><span class="rail-name">Material</span></button>
             <button type="button" class="rail-btn" id="rail-select-part" data-select-mode="part" data-icon="part" aria-pressed="false" title="Select a part: the whole part clicked" disabled><span class="rail-name">Part</span></button>
           </div>
-          <div class="rail-sep" aria-hidden="true"></div>
-          <div class="model-tools" id="view-tools" role="group" aria-label="Model tools">
-            <div class="pop-wrap">
-              <button type="button" id="tool-resize" class="tool-button rail-btn" data-icon="resize" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-resize" title="Resize the model" disabled><span class="rail-name">Resize</span></button>
-              <div class="popover hidden" id="pop-resize" role="dialog" aria-label="Resize">
-                <h3 class="popover-title">Resize</h3>
-                <div class="field"><span>Height</span><span class="val"><input type="number" id="pop-size-height" min="1" max="2000" step="1" value="100" aria-label="Height" /><span class="unit">mm</span></span></div>
-                <div class="field"><span>Width</span><span class="val"><input type="number" id="pop-size-width" min="1" max="2000" step="1" value="100" aria-label="Width" /><span class="unit">mm</span></span></div>
-                <p class="small muted" id="pop-size-info"></p>
-              </div>
-            </div>
-            <div class="pop-wrap">
-              <button type="button" id="tool-rotate" class="tool-button rail-btn" data-icon="rotate" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-rotate" title="Rotate the model by any angle" disabled><span class="rail-name">Rotate</span></button>
-              <div class="popover hidden" id="pop-rotate" role="dialog" aria-label="Rotate">
-                <h3 class="popover-title">Rotate</h3>
-                <div class="row turn-any">
-                  <span class="val"><input type="number" id="pop-turn-angle" min="-360" max="360" step="1" value="15" aria-label="Angle" /><span class="unit">°</span></span>
-                  <button type="button" id="pop-turn-x" title="Rotate round X by the angle">X</button>
-                  <button type="button" id="pop-turn-y" title="Rotate round Y by the angle">Y</button>
-                  <button type="button" id="pop-turn-z" title="Rotate round Z (up) by the angle">Z</button>
-                </div>
-                <div class="row"><button type="button" id="pop-turn-free" aria-pressed="false" title="Rings in the view: drag one to rotate the model round that axis (5° steps)">Rotate in the view</button></div>
-              </div>
-            </div>
-            <div class="pop-wrap">
-              <button type="button" id="tool-flip" class="tool-button rail-btn" data-icon="flip" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-flip" title="Flip: a quarter turn round X, Y or Z" disabled><span class="rail-name">Flip</span></button>
-              <div class="popover hidden" id="pop-flip" role="dialog" aria-label="Flip">
-                <h3 class="popover-title">Flip</h3>
-                <div class="row">
-                  <button type="button" id="pop-flip-x" title="A quarter turn round the X axis">Flip X</button>
-                  <button type="button" id="pop-flip-y" title="A quarter turn round the Y axis">Flip Y</button>
-                  <button type="button" id="pop-flip-z" title="A quarter turn round the Z axis (up)">Flip Z</button>
-                </div>
-              </div>
-            </div>
-            <div class="pop-wrap">
-              <button type="button" id="tool-mirror" class="tool-button rail-btn" data-icon="mirror" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-mirror" title="Mirror the model, its paint with it" disabled><span class="rail-name">Mirror</span></button>
-              <div class="popover hidden" id="pop-mirror" role="dialog" aria-label="Mirror">
-                <h3 class="popover-title">Mirror</h3>
-                <div class="row">
-                  <button type="button" id="pop-mirror-x" title="Mirror across X: left becomes right">Left–right</button>
-                  <button type="button" id="pop-mirror-y" title="Mirror across Y: front becomes back">Front–back</button>
-                  <button type="button" id="pop-mirror-z" title="Mirror across Z: the top becomes the bottom">Up–down</button>
-                </div>
-              </div>
-            </div>
-          </div>
-          <button type="button" class="rail-btn" id="rail-turn-auto" data-press="turn-auto" data-icon="autoOrient" title="Least support: stand it the way up that needs the least support, painted faces counting most" disabled><span class="rail-name">Least support</span></button>
-          <button type="button" class="rail-btn" id="rail-lay-flat" data-press="turn-lay-flat" data-icon="layFlat" aria-pressed="false" title="Lay flat: click a face of the model and it turns so that face lies on the bed (Esc puts it down)" disabled><span class="rail-name">Lay flat</span></button>
         </div>
         <div class="rail-tools hidden" data-rail="paint" role="toolbar" aria-orientation="vertical" aria-label="Paint tools">
           <div class="rail-group" id="paint-tools" role="group" aria-label="Paint tools">
@@ -194,9 +148,15 @@
         </div>
       </nav>
       <aside id="panel" class="side left" aria-label="Settings">
-        <div class="panel-head">
-          <span class="ws-icon" id="panel-ws-icon" data-icon="cube" aria-hidden="true"></span>
-          <h2 class="ws-name" id="panel-ws-name">Model</h2>
+        <!-- the tool shown: its workspace, its name and what it does, and its help (rail.ts, hints.ts) -->
+        <div class="panel-head tool-head">
+          <div class="tool-head-text">
+            <span class="ws-crumb"><span class="ws-icon" id="panel-ws-icon" data-icon="cube" aria-hidden="true"></span><span class="ws-name" id="panel-ws-name">Model</span></span>
+            <h2 class="tool-name" id="panel-tool-name"><span class="tool-icon" id="panel-tool-icon" aria-hidden="true"></span><span id="panel-tool-title"></span></h2>
+            <p class="tool-line" id="panel-tool-line"></p>
+          </div>
+          <button type="button" class="icon tool-help" id="tool-help" data-icon="help" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-pop" aria-label="Help on this tool" title="Help on this tool"></button>
+          <div class="popover hidden tool-help-pop" id="tool-help-pop" role="dialog" aria-label="Help"></div>
         </div>
         <div class="panel-body" id="panel-body">
         <!-- ============ Model ============ -->
@@ -252,24 +212,6 @@
               <button type="button" id="select-keep" title="Take every face off the model but those selected" disabled>Keep only this</button>
             </div>
             <p class="small muted">Each is a step under Model steps on History, where you can take it away. The faces that remain keep their textures, UVs and maps, so Refine mesh and Displace on Remesh work on them as before.</p>
-          </div>
-          <div class="step" data-fold="model-resize">
-            <h2 data-icon="resize">Resize</h2>
-            <div class="field"><span>Height</span><span class="val"><input type="number" id="size-height" min="1" max="2000" step="1" value="100" disabled /><span class="unit">mm</span></span></div>
-            <div class="field"><span>Width</span><span class="val"><input type="number" id="size-width" min="1" max="2000" step="1" value="100" disabled /><span class="unit">mm</span></span></div>
-            <p id="size-info" class="small muted"></p>
-          </div>
-          <div class="step" data-fold="model-orientation">
-            <h2 data-icon="rotate">Orientation</h2>
-            <span class="field-label">Flip</span>
-            <div class="row turn">
-              <button id="turn-x" disabled title="A quarter turn round the X axis">Flip X</button>
-              <button id="turn-y" disabled title="A quarter turn round the Y axis">Flip Y</button>
-              <button id="turn-z" disabled title="A quarter turn round the Z axis (up)">Flip Z</button>
-            </div>
-            <div id="orient-slot"></div>
-            <div class="row"><button id="turn-reset" disabled title="Back to the way up it came in, at its size now">As it came</button></div>
-            <p class="small muted">It always stands on the plate. Paint stays where it is when the model is rotated, flipped or resized.</p>
           </div>
         </section>
 
@@ -335,7 +277,7 @@
             <div class="step" data-fold="repair-hidden-parts">
               <h2 data-icon="hidden">Remove hidden parts</h2>
               <p class="small muted">Parts entirely inside others, like a body under armour. To leave out a part you choose, shut its eye in Scene, on the right.</p>
-              <div class="row"><button type="button" id="clean-hidden-parts" title="Parts entirely inside others, like a body under armour">Remove parts hidden inside others</button></div>
+              <div class="actions"><button type="button" id="clean-hidden-parts" class="primary" title="Parts entirely inside others, like a body under armour">Remove hidden parts</button></div>
             </div>
             <div class="step" data-fold="repair-more" data-closed="">
               <h2 data-icon="repair">More surface repairs</h2>
@@ -681,24 +623,24 @@
 
         <!-- ============ Remesh (relief-tab.ts) ============ -->
         <section id="tab-relief" class="tab hidden" role="tabpanel" aria-labelledby="relief-tab-button">
-          <div id="relief-preview" class="step hidden">
-            <h2 data-icon="eye">Preview</h2>
-            <p id="relief-preview-text" class="small"></p>
-            <ul id="relief-notes" class="notes info"></ul>
-            <div class="actions"><button type="button" id="relief-apply" class="primary">Apply</button><button type="button" id="relief-discard">Discard</button></div>
-          </div>
-          <div class="step" data-fold="remesh-refine">
+          <div class="step" data-fold="remesh-refine" data-rail-group="mesh">
             <h2 data-icon="refine">Refine mesh</h2>
             <p class="small muted">The surface remade with its vertices spread evenly over it, without moving it: no maps needed. It works on the model shown: the model as opened, or the edited model once it is made.</p>
             <div class="field"><span>Vertices</span><span class="val"><input type="number" id="relief-d-vertices" min="1" max="3000" step="1" value="300" /><span class="unit">thousand</span></span></div>
             <div class="field"><span>Method</span><select id="relief-d-method" aria-label="Method"><option value="subdivide">Adaptive subdivision</option><option value="isotropic">Isotropic remeshing</option></select></div>
             <p class="relief-hint">Adaptive subdivision only adds vertices, keeping sharp edges and the UVs exact, and is quick. Isotropic remeshing spaces the vertices evenly and can go below the model's count; it takes tens of seconds at 300 thousand.</p>
-            <div class="field"><span>Smooth</span><span class="val"><input type="number" id="relief-d-smooth" min="0" max="1" step="0.1" value="0.5" /></span></div>
-            <p class="relief-hint">0 to 1: how far new vertices bend onto the curve the model's shading describes, so low-poly curves print round.</p>
+            <label class="check" title="New vertices follow the curve the model's shading describes, so low-poly cylinders and blades print round instead of faceted. Flat-shaded parts stay flat."><input type="checkbox" id="relief-d-round" checked /><span>Round off curved surfaces</span></label>
+            <p class="relief-hint">New vertices follow the curve the model's shading describes, so low-poly cylinders and blades print round instead of faceted. Flat-shaded parts stay flat.</p>
             <p id="relief-refine-why" class="small"></p>
             <div class="actions"><button type="button" id="relief-refine-run" class="primary" disabled>Preview refined mesh</button></div>
           </div>
-          <div class="step" data-fold="remesh-displace">
+          <div class="step" data-fold="remesh-simplify" data-rail-group="mesh">
+            <h2 data-icon="simplify">Simplify</h2>
+            <p class="small muted">Fewer triangles, keeping paint borders, UV seams and sharp edges.</p>
+            <div class="field"><span>Triangles</span><span class="val"><input type="number" id="relief-simplify-to" min="1" max="5000" step="10" value="100" /><span class="unit">thousand</span></span></div>
+            <div class="actions"><button type="button" id="relief-simplify-run" class="primary" disabled>Preview simplified</button></div>
+          </div>
+          <div class="step" data-fold="remesh-displace" data-rail-group="relief">
             <h2 data-icon="displace">Displace</h2>
             <!-- Show on the model (displace-view.ts): the maps, or the relief they make, drawn on the model -->
             <div id="displace-view" class="displace-view">
@@ -724,6 +666,10 @@
             <p class="relief-hint">For a height map that doesn't give its own: how far white stands above black.</p>
             <div class="field"><span>Normal map green</span><select id="relief-d-green" aria-label="Normal map green"><option value="auto">Auto</option><option value="opengl">OpenGL (green up)</option><option value="directx">DirectX (green down)</option></select></div>
             <p class="relief-hint">Which way a normal map's green channel points. Auto takes what the file says, else reads it from the picture; if the relief comes out inside out, choose the other.</p>
+            <span class="field-label">Mesh, as on Refine</span>
+            <div class="field" title="Displace refines the mesh to this many vertices first, as Refine does"><span>Vertices</span><span class="val"><input type="number" id="relief-disp-vertices" min="1" max="3000" step="1" value="300" data-twin="relief-d-vertices" /><span class="unit">thousand</span></span></div>
+            <div class="field"><span>Method</span><select id="relief-disp-method" aria-label="Method" data-twin="relief-d-method"><option value="subdivide">Adaptive subdivision</option><option value="isotropic">Isotropic remeshing</option></select></div>
+            <label class="check" title="New vertices follow the curve the model's shading describes, so low-poly cylinders and blades print round instead of faceted. Flat-shaded parts stay flat."><input type="checkbox" id="relief-disp-round" checked data-twin="relief-d-round" /><span>Round off curved surfaces</span></label>
             <details class="more" id="relief-displace-more">
               <summary>More settings</summary>
               <label class="check"><input type="checkbox" id="relief-d-detail" checked /><span>Add detail normal maps<small class="block muted">A fine tiled normal map (leather grain, cloth weave) added on top as extra relief.</small></span></label>
@@ -746,13 +692,7 @@
             <div class="actions"><button type="button" id="relief-displace-run" class="primary" disabled>Preview displace</button></div>
             <p id="relief-displace-why" class="small"></p>
           </div>
-          <div class="step" data-fold="remesh-simplify">
-            <h2 data-icon="simplify">Simplify</h2>
-            <p class="small muted">Fewer triangles, keeping paint borders, UV seams and sharp edges.</p>
-            <div class="field"><span>Triangles</span><span class="val"><input type="number" id="relief-simplify-to" min="1" max="5000" step="10" value="100" /><span class="unit">thousand</span></span></div>
-            <div class="actions"><button type="button" id="relief-simplify-run" disabled>Preview simplified</button></div>
-          </div>
-          <div class="step" data-fold="remesh-colours">
+          <div class="step" data-fold="remesh-colours" data-rail-group="relief">
             <h2 data-icon="relief">Colour-based texture</h2>
             <p class="small muted">Each colour raised (+) or sunk (−) by its height in mm, its walls standing square to the surface in its own colour.</p>
             <div id="relief-need" class="hidden">
@@ -769,7 +709,7 @@
             </details>
             <div class="actions"><button type="button" id="relief-colours-run" class="primary" disabled>Make relief</button></div>
           </div>
-          <div class="step" data-fold="remesh-bump">
+          <div class="step" data-fold="remesh-bump" data-rail-group="relief">
             <h2 data-icon="bump">Bump mesh</h2>
             <p class="small muted">A pattern laid over the surface and made real: knurling for grip, stone, wood, leather…</p>
             <div class="field"><span>Pattern</span><select id="relief-pattern" aria-label="Pattern"></select></div>
@@ -801,22 +741,69 @@
             <h2 data-icon="thickness">Wall thickness</h2>
             <p class="small muted">The model's walls coloured by how thick they are: red under the thinnest wall set, amber up to twice it.</p>
             <div class="field"><span>Thinnest wall</span><span class="val"><input type="number" id="relief-min-wall" min="0.1" max="20" step="0.1" value="1.2" /><span class="unit">mm</span></span></div>
-            <div class="actions"><button type="button" id="relief-thickness-run" disabled>Show thickness</button></div>
+            <div class="actions"><button type="button" id="relief-thickness-run" class="primary" disabled>Show thickness</button></div>
             <p id="relief-thickness-info" class="small"></p>
           </div>
           <div class="step" id="look-step" data-fold="print-look">
             <h2 data-icon="look">How it will look</h2>
             <p class="small muted">Smooth shading, each filament's finish, layer lines, and what is too thin to print, shown in the view.</p>
-            <div class="row"><button type="button" id="view-look" aria-pressed="false" title="How the print will look: smooth shading, each filament's look, layer lines, and what is too thin to print">How the print will look…</button></div>
+            <div class="actions"><button type="button" id="view-look" aria-pressed="false" title="How the print will look: smooth shading, each filament's look, layer lines, and what is too thin to print">How the print will look…</button></div>
           </div>
         </section>
         </div>
+        <!-- the tool's main button, kept at the bottom of the panel (rail.ts moves it here) -->
+        <div class="panel-foot" id="panel-foot"></div>
       </aside>
 
       <div id="stage" class="stage">
         <canvas id="overlay"></canvas>
         <div id="look-panel" class="look-panel hidden" role="dialog" aria-label="How it will look"></div>
         <div class="stage-tools">
+          <!-- ============ The model's placement over the view, in the workspaces that move the model (shell.ts places the menus) ============ -->
+          <div class="view-tools-bar" id="view-tools-bar">
+            <div class="tool-group model-tools" id="view-tools" role="toolbar" aria-label="Place the model">
+              <div class="pop-wrap">
+                <button type="button" id="tool-resize" class="tool-button icon" data-icon="resize" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-resize" aria-label="Resize" title="Resize the model" disabled></button>
+                <div class="popover hidden" id="pop-resize" role="dialog" aria-label="Resize">
+                  <h3 class="popover-title">Resize</h3>
+                  <div class="field"><span>Height</span><span class="val"><input type="number" id="size-height" min="1" max="2000" step="1" value="100" disabled /><span class="unit">mm</span></span></div>
+                  <div class="field"><span>Width</span><span class="val"><input type="number" id="size-width" min="1" max="2000" step="1" value="100" disabled /><span class="unit">mm</span></span></div>
+                  <p id="size-info" class="small muted"></p>
+                </div>
+              </div>
+              <div class="pop-wrap">
+                <button type="button" id="tool-rotate" class="tool-button icon" data-icon="rotate" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-rotate" aria-label="Rotate" title="Rotate the model by any angle" disabled></button>
+                <div class="popover hidden" id="pop-rotate" role="dialog" aria-label="Rotate">
+                  <h3 class="popover-title">Rotate</h3>
+                  <div id="orient-slot"></div>
+                  <div class="row"><button id="turn-reset" disabled title="Back to the way up it came in, at its size now">As it came</button></div>
+                  <p class="small muted">It always stands on the plate. Paint stays where it is when the model is rotated, flipped or resized.</p>
+                </div>
+              </div>
+              <div class="pop-wrap">
+                <button type="button" id="tool-flip" class="tool-button icon" data-icon="flip" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-flip" aria-label="Flip" title="Flip: a quarter turn round X, Y or Z" disabled></button>
+                <div class="popover hidden" id="pop-flip" role="dialog" aria-label="Flip">
+                  <h3 class="popover-title">Flip</h3>
+                  <div class="row turn">
+                    <button id="turn-x" disabled title="A quarter turn round the X axis">Flip X</button>
+                    <button id="turn-y" disabled title="A quarter turn round the Y axis">Flip Y</button>
+                    <button id="turn-z" disabled title="A quarter turn round the Z axis (up)">Flip Z</button>
+                  </div>
+                </div>
+              </div>
+              <div class="pop-wrap">
+                <button type="button" id="tool-mirror" class="tool-button icon" data-icon="mirror" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-mirror" aria-label="Mirror" title="Mirror the model, its paint with it" disabled></button>
+                <div class="popover hidden" id="pop-mirror" role="dialog" aria-label="Mirror">
+                  <h3 class="popover-title">Mirror</h3>
+                  <div id="mirror-slot"></div>
+                </div>
+              </div>
+              <span class="sep" aria-hidden="true"></span>
+              <span id="which-way-slot"></span>
+            </div>
+            <!-- room for Select's tools (item 10): a group of their own, shown once they are here -->
+            <div class="tool-group hidden" id="view-select-tools" role="toolbar" aria-label="Select"></div>
+          </div>
           <div class="view-corner view-cube" id="views" role="group" aria-label="The view">
             <div class="cube-faces">
               <button type="button" class="cube-face" data-view="front" title="From the front (numpad 1)">Front</button>

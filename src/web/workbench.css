@@ -60,8 +60,6 @@
 .rail-name { display: block; max-width: 100%; padding: 0 1px; hyphens: manual; overflow-wrap: normal; }
 /* a tool in use, or its popover open */
 .rail-btn.active, .rail-btn[aria-pressed='true'], .rail-btn.on, .rail-btn.active:hover:not(:disabled), .rail-btn[aria-pressed='true']:hover:not(:disabled), .rail-btn.on:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); font-weight: 600; }
-/* the section in sight, on a map of the sections */
-#rail-map .rail-btn.active, #rail-map .rail-btn.active:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .rail-btn:disabled { opacity: 0.4; }
 .rail-sep { flex: none; width: 36px; height: 1px; margin: 6px 0; background: var(--line); }
 .rail-foot { margin-top: auto; padding-top: 8px; }

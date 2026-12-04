@@ -73,7 +73,7 @@ export function sceneBadges(f: SceneFacts): Badge[] {
     const bedSize = sizeLengths([f.bed.size[0], f.bed.size[1], f.bed.height], 0);
     out.push(fit.fits
       ? { id: 'bed', tone: 'ok', icon: 'bed', text: 'Fits the printer\'s bed', title: `It fits on the ${f.bed.name} (${bedSize})${fit.turned ? ', turned a quarter round' : ''}. Set the printer in Edit, Preferences.` }
-      : { id: 'bed', tone: 'err', icon: 'bed', text: 'Too big for the bed', title: `Too big for the ${f.bed.name}: ${fit.why}. Make it smaller under Resize on Model, or click to cut it into pieces that fit on Cut.`, go: 'cut' });
+      : { id: 'bed', tone: 'err', icon: 'bed', text: 'Too big for the bed', title: `Too big for the ${f.bed.name}: ${fit.why}. Make it smaller with Resize, at the top left of the view, or click to cut it into pieces that fit on Cut.`, go: 'cut' });
   }
   if (f.walls) {
     const { red, amber, nozzle } = f.walls;

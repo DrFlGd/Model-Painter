@@ -2,9 +2,8 @@
 // heading the summary, open or shut as it was left), the side panels shut and
 // opened again (both remembered; the settings panel's button is at the foot
 // of the tool rail, which stays), the right panel's History and Export tabs,
-// and the Model tools on the rail
-// (Resize, Rotate, Flip, Mirror), each a small popover beside its button with
-// the Model tab's controls, kept in step with them.
+// and the bar over the view (Resize, Rotate, Flip, Mirror, each a small menu
+// under its button).
 
 import { decorateIcons } from './icons.ts';
 
@@ -45,8 +44,13 @@ export function foldSections(root: ParentNode): void {
   }
 }
 
-/** Opens the fold `el` is in (to show something in it). */
+/** What brings a tool into the panel when something in it is to be shown (rail.ts: one tool at a time). */
+let revealer: ((el: Element) => void) | null = null;
+export function onReveal(f: (el: Element) => void): void { revealer = f; }
+
+/** Shows the tool `el` is in, and opens the fold it is in (to show something in it). */
 export function openSection(el: Element | null): void {
+  if (el) revealer?.(el);
   for (let d = el?.closest('details'); d; d = d.parentElement?.closest('details') ?? null) d.open = true;
 }
 
@@ -120,18 +124,15 @@ export function arrowKeys(list: HTMLElement): void {
 }
 
 // ---------- the tools over the view ----------
-export interface ViewToolsHost {
-  /** the Resize popover's height or width typed: the Model tab's box set to it and the model sized */
-  resize(axis: 'height' | 'width', mm: number): void;
-}
+/** The workspaces the bar over the view (Resize, Rotate, Flip, Mirror, Least support, Lay flat) shows in: where the model's place may change. */
+export const VIEW_TOOLS_TABS: readonly string[] = ['model', 'repair', 'textures', 'paint', 'relief', 'print'];
 
 /**
- * Resize, Rotate, Flip and Mirror over the view: each opens a popover under
- * its button (one at a time; Escape or a click outside shuts it) with the
- * Model tab's controls, which its buttons press, so both do the same and
- * show the same values.
+ * Resize, Rotate, Flip and Mirror on the bar over the view: each opens a
+ * menu under its button (one at a time; Escape or a click outside shuts it)
+ * holding the controls themselves.
  */
-export function setupViewTools(host: ViewToolsHost): { sync(): void; close(): void } {
+export function setupViewTools(): { close(): void } {
   const wraps = [...document.querySelectorAll<HTMLElement>('#view-tools .pop-wrap')];
   let open: HTMLElement | null = null;
   const parts = (w: HTMLElement) => ({ button: w.querySelector<HTMLButtonElement>('.tool-button')!, pop: w.querySelector<HTMLElement>('.popover')! });
@@ -144,32 +145,30 @@ export function setupViewTools(host: ViewToolsHost): { sync(): void; close(): vo
     open = null;
     if (focus) button.focus();
   };
-  /** Beside its button, to the right of the rail, kept inside the window. */
+  /** Under its button, kept inside the window. */
   const place = (w: HTMLElement) => {
     const { button, pop } = parts(w);
     const r = button.getBoundingClientRect();
-    pop.style.left = `${Math.round(r.right + 8)}px`;
-    pop.style.top = `${Math.round(Math.max(8, Math.min(r.top - 4, innerHeight - pop.offsetHeight - 8)))}px`;
+    pop.style.left = `${Math.round(Math.max(8, Math.min(r.left - 4, innerWidth - pop.offsetWidth - 8)))}px`;
+    pop.style.top = `${Math.round(Math.min(r.bottom + 8, innerHeight - pop.offsetHeight - 8))}px`;
   };
   const openOne = (w: HTMLElement) => {
     close();
     const { button, pop } = parts(w);
-    sync();
     pop.classList.remove('hidden');
     place(w);
     button.setAttribute('aria-expanded', 'true');
     button.classList.add('on');
     open = w;
-    pop.querySelector<HTMLElement>('input, button')?.focus();
+    pop.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')?.focus();
   };
   window.addEventListener('resize', () => { if (open) place(open); });
-  $('rail').addEventListener('scroll', () => { if (open) place(open); }, { passive: true });
   for (const w of wraps) {
     const { button, pop } = parts(w);
     button.addEventListener('click', () => (open === w ? close() : openOne(w)));
     pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); } });
   }
-  // Escape anywhere, or a click outside the popover and its button, shuts it
+  // Escape anywhere, or a click outside the menu and its button, shuts it
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !open || document.querySelector('dialog[open]')) return;
     e.preventDefault();
@@ -177,44 +176,5 @@ export function setupViewTools(host: ViewToolsHost): { sync(): void; close(): vo
     close(open.contains(document.activeElement));
   }, { capture: true });
   document.addEventListener('pointerdown', (e) => { if (open && !open.contains(e.target as Node)) close(); }, { capture: true });
-
-  // the Model tab's controls, pressed by the popovers' buttons
-  const press = (from: string, to: string) => $(from).addEventListener('click', () => $(to).click());
-  for (const a of ['x', 'y', 'z']) {
-    press(`pop-flip-${a}`, `turn-${a}`);
-    press(`pop-mirror-${a}`, `mirror-${a}`);
-    press(`pop-turn-${a}`, `turn-any-${a}`);
-  }
-  press('pop-turn-free', 'turn-free');
-  // the angle, the same in both places
-  const twin = (a: string, b: string) => {
-    const x = $<HTMLInputElement>(a), y = $<HTMLInputElement>(b);
-    x.addEventListener('input', () => { y.value = x.value; });
-    y.addEventListener('input', () => { x.value = y.value; });
-    x.addEventListener('change', () => { y.value = x.value; });
-    y.addEventListener('change', () => { x.value = y.value; });
-  };
-  twin('pop-turn-angle', 'turn-angle');
-  for (const axis of ['height', 'width'] as const) {
-    const box = $<HTMLInputElement>(`pop-size-${axis}`);
-    box.addEventListener('change', () => { const v = Number(box.value); if (v > 0) host.resize(axis, v); });
-  }
-  // Rotate in the view: on or off as the Model tab's button is
-  const free = $('turn-free'), popFree = $('pop-turn-free');
-  new MutationObserver(() => {
-    const on = free.getAttribute('aria-pressed') === 'true';
-    popFree.setAttribute('aria-pressed', String(on));
-    popFree.classList.toggle('active', on);
-  }).observe(free, { attributes: true, attributeFilter: ['aria-pressed'] });
-
-  /** The popovers' values from the Model tab's. */
-  function sync() {
-    for (const axis of ['height', 'width'] as const) {
-      const box = $<HTMLInputElement>(`pop-size-${axis}`);
-      if (document.activeElement !== box) box.value = $<HTMLInputElement>(`size-${axis}`).value;
-    }
-    $('pop-size-info').textContent = $('size-info').textContent;
-    $<HTMLInputElement>('pop-turn-angle').value = $<HTMLInputElement>('turn-angle').value;
-  }
-  return { sync, close: () => close() };
+  return { close: () => close() };
 }

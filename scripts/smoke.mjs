@@ -378,6 +378,23 @@ const page = await browser.newPage({ viewport: { width: 1400, height: 880 }, acc
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(url);
+// One tool at a time (rail.ts): a control in a tool not in the panel, or in a menu of the bar over the view, is
+// brought into sight before it is clicked, filled or ticked, as a person presses its tool on the rail or opens its
+// menu first (the rail's own checks below press the rail themselves)
+{
+  const reveal = (sel) => page.evaluate((s) => {
+    let el = null;
+    try { el = document.querySelector(s); } catch { return; }
+    if (!el) return;
+    const menu = el.closest('#view-tools .popover.hidden');
+    if (menu) menu.parentElement.querySelector('.tool-button')?.click();
+    window.modelPainter?.rail?.reveal(el);
+  }, sel).catch(() => {});
+  for (const m of ['click', 'dblclick', 'fill', 'check', 'uncheck', 'setChecked', 'selectOption', 'hover', 'focus', 'press', 'type', 'tap']) {
+    const real = page[m].bind(page);
+    page[m] = async (sel, ...rest) => { if (typeof sel === 'string') await reveal(sel); return real(sel, ...rest); };
+  }
+}
 
 // the workspaces across the top bar (Pose only for a rigged model), Scene and Export on the right, the rarer settings folded away
 {
@@ -391,7 +408,10 @@ await page.goto(url);
   check(!(await page.$('#steps')) && !(await page.$('#chain')) && !(await page.$('#subtabs')), 'no steps in the header, chain over the view or second row of tabs');
   const numbered = await page.$$eval('#panel h2', (hs) => hs.filter((h) => /^\s*\d/.test(h.textContent)).length);
   const sections = await page.evaluate(() => [...document.querySelectorAll('#tab-model details.section > summary h2')].map((h) => h.textContent).join(', '));
-  check(numbered === 0 && sections === 'Open a model, Select, Resize, Orientation', `the Model tab's sections fold, unnumbered: ${sections}`);
+  check(numbered === 0 && sections === 'Open a model, Select', `the Model tab's tools, unnumbered (Resize and Orientation are on the bar over the view): ${sections}`);
+  const bar = await page.evaluate(() => [...document.querySelectorAll('#view-tools > .pop-wrap > .tool-button, #view-tools > .tool-button')].map((b) => b.getAttribute('aria-label')).join(', '));
+  check(bar === 'Resize, Rotate, Flip, Mirror, Least support, Lay flat' && await page.isVisible('#view-tools') && !(await page.$('#rail #tool-resize, #rail #turn-auto, #rail #turn-lay-flat')),
+    `Resize, Rotate, Flip, Mirror, Least support and Lay flat are on the bar over the view, not the rail: ${bar}`);
   check(await page.isVisible('#export-3mf') && await page.isHidden('#export-stl') && await page.isHidden('#export-mixing'), 'one main Save button, the other formats folded, mixing only for a mixing palette');
   check(await page.isDisabled('#tool-resize') && await page.isDisabled('#tool-flip') && await page.isHidden('#show-which'), 'the tools over the view wait for a model, and so does Original | Edited');
 }
@@ -419,26 +439,59 @@ await page.goto(url);
   const next = await page.evaluate(() => ({ open: !document.getElementById('menu-help').classList.contains('hidden'), focus: document.activeElement?.closest('[role="menu"]')?.id }));
   await page.keyboard.press('Escape');
   check(/Fit in view/.test(first) && next.open && next.focus === 'menu-help', `the arrow keys: down into View's first item (${first}), right to Help: ${JSON.stringify(next)}`);
-  // the switcher: the workspace chosen lit and named over the panel, its sections mapped on the rail
+  // the switcher: the workspace chosen lit and named over the panel, its tools down the rail
   await page.click('#tabs button[data-tab="relief"]');
   const ws = await page.evaluate(() => ({
     selected: document.querySelector('#tabs button[aria-selected="true"]')?.dataset.tab,
     name: document.getElementById('panel-ws-name').textContent,
     rail: [...document.querySelectorAll('#rail [data-rail]')].filter((g) => !g.classList.contains('hidden')).map((g) => g.dataset.rail).join(),
-    map: [...document.querySelectorAll('#rail-map .rail-btn')].map((b) => b.textContent.trim()).join(', '),
+    map: [...document.querySelectorAll('#rail-map .rail-btn, #rail-map .rail-sep')].map((b) => (b.classList.contains('rail-sep') ? '|' : b.textContent.trim())).join(', '),
   }));
-  check(ws.selected === 'relief' && ws.name === 'Remesh' && ws.rail === 'map' && /^Refine, Displace, Simplify, Colour relief, Bump/.test(ws.map) && await page.isVisible('#tab-relief'),
-    `the switcher shows Remesh, its sections down the rail: ${JSON.stringify(ws)}`);
+  check(ws.selected === 'relief' && ws.name === 'Remesh' && ws.rail === 'map' && ws.map === 'Refine, Simplify, |, Displace, Colour relief, Bump' && await page.isVisible('#tab-relief'),
+    `the switcher shows Remesh, its tools down the rail in two groups: ${JSON.stringify(ws)}`);
+  // one tool at a time: a rail button shows that tool alone, named at the head, its main button at the panel's foot
+  const toolShown = () => page.evaluate(() => ({
+    shown: [...document.querySelectorAll('#tab-relief details.section')].filter((d) => d.getBoundingClientRect().height > 0).map((d) => d.dataset.fold).join(),
+    title: document.getElementById('panel-tool-title').textContent,
+    line: document.getElementById('panel-tool-line').textContent,
+    foot: [...document.querySelectorAll('#panel-foot button')].map((b) => b.id).join(),
+    lit: [...document.querySelectorAll('#rail-map .rail-btn[aria-pressed="true"]')].map((b) => b.dataset.section).join(),
+  }));
   await page.click('#rail-map .rail-btn[data-section="remesh-bump"]');
-  await page.waitForTimeout(900);
-  const bump = await page.evaluate(() => {
-    const d = document.querySelector('details[data-fold="remesh-bump"]'), panel = document.getElementById('panel');
-    const r = d.getBoundingClientRect(), p = panel.getBoundingClientRect();
-    return { open: d.open, inSight: r.top >= p.top - 1 && r.top < p.bottom - 40, lit: document.querySelector('#rail-map [aria-current="location"]')?.dataset.section };
-  });
-  check(bump.open && bump.inSight && bump.lit === 'remesh-bump', `a section on the map opens and comes into sight, marked on the rail: ${JSON.stringify(bump)}`);
+  const bump = await toolShown();
+  check(bump.shown === 'remesh-bump' && bump.title === 'Bump mesh' && /pattern/.test(bump.line) && bump.foot === 'relief-texture-run' && bump.lit === 'remesh-bump',
+    `Bump on the rail shows Bump alone, its run button at the foot: ${JSON.stringify(bump)}`);
+  await page.click('#rail-map .rail-btn[data-section="remesh-refine"]');
+  const refine = await toolShown();
+  check(refine.shown === 'remesh-refine' && refine.title === 'Refine mesh' && refine.foot === 'relief-refine-run' && refine.lit === 'remesh-refine' && await page.isVisible('#relief-d-round') && !(await page.$('#relief-d-smooth')),
+    `Refine shows Refine alone, with Round off curved surfaces for Smooth: ${JSON.stringify(refine)}`);
+  const foot = await page.evaluate(() => { const f = document.getElementById('panel-foot').getBoundingClientRect(), p = document.getElementById('panel').getBoundingClientRect(); return Math.abs(f.bottom - p.bottom); });
+  check(foot < 2, `the main button sits at the bottom of the panel (${foot.toFixed(1)} px off)`);
+  // the workspace remembers its tool
+  await page.click('#tabs button[data-tab="repair"]');
+  await page.click('#tabs button[data-tab="relief"]');
+  check((await toolShown()).shown === 'remesh-refine', 'back on Remesh, Refine is still the tool shown');
   const labels = await page.$$eval('#rail-map .rail-name', (ns) => ns.map((n) => ({ t: n.textContent, lines: Math.round(n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight)), clipped: n.scrollWidth > n.clientWidth + 1 })));
   check(labels.every((l) => l.lines <= 2 && !l.clipped), `the rail's labels take two lines at most, none cut short: ${JSON.stringify(labels)}`);
+  // the explanations: hidden in the panel, the tip of what they explain, all in the tool's help; Show hints brings them back
+  const hint = await page.evaluate(() => {
+    const p = document.querySelector('#tab-relief details[data-fold="remesh-refine"] .relief-hint');
+    return { hint: p.classList.contains('hint'), shown: p.getBoundingClientRect().height > 0, tip: document.getElementById('relief-d-method').closest('.field').title };
+  });
+  check(hint.hint && !hint.shown && /Adaptive subdivision only adds vertices/.test(hint.tip), `Refine's explanations are hidden in the panel and are the tips of their controls: ${JSON.stringify(hint)}`);
+  await page.click('#tool-help');
+  const help = await page.textContent('#tool-help-pop');
+  check(await page.isVisible('#tool-help-pop') && /^Refine mesh/.test(help) && /Method\. Adaptive subdivision only adds vertices/.test(help) && /Round off curved surfaces\. New vertices follow the curve/.test(help) && !/Split the model with planes|The usual repair in one go/.test(help) && (await page.evaluate(() => document.getElementById("tool-help-pop").parentElement === document.body)), `the ? shows Refine's help alone, over the view's bars: ${help.slice(0, 160)}`);
+  await page.keyboard.press('Escape');
+  check(await page.isHidden('#tool-help-pop'), 'Escape shuts the help');
+  await page.click('#menu-help-button');
+  await page.click('#show-hints');
+  const shown = await page.evaluate(() => ({ on: document.documentElement.classList.contains('show-hints'), kept: localStorage.getItem('model-workshop-hints'), visible: document.querySelector('#tab-relief details[data-fold="remesh-refine"] .relief-hint').getBoundingClientRect().height > 0 }));
+  await page.click('#menu-help-button');
+  const ticked = await page.getAttribute('#show-hints', 'aria-checked');
+  await page.click('#show-hints');
+  check(shown.on && shown.kept === '1' && shown.visible && ticked === 'true' && !(await page.evaluate(() => document.documentElement.classList.contains('show-hints'))),
+    `Show hints in the Help menu brings the explanations back into the panel, ticked and remembered, and takes them away again: ${JSON.stringify(shown)}`);
   await page.click('#tabs button[data-tab="model"]');
   check(await page.isVisible('#rail-select') && (await page.textContent('#panel-ws-name')) === 'Model', 'back on Model, its tools on the rail');
   // Help: the keyboard shortcuts
@@ -523,8 +576,8 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check((await page.evaluate(() => window.__fits())) === 1 && await page.isHidden('#menu-view'), 'View, Fit in view presses Fit and shuts the menu');
   // Model's rail: a select mode lit turns Select on in that mode; the Select section's own choice lights the rail
   await page.click('#rail-select-piece');
-  const lit = await page.evaluate(() => ({ pressed: document.getElementById('rail-select-piece').getAttribute('aria-pressed'), selecting: document.getElementById('clean-pick').getAttribute('aria-pressed'), mode: document.querySelector('input[name="select-mode"]:checked')?.value }));
-  check(lit.pressed === 'true' && lit.selecting === 'true' && lit.mode === 'piece', `the rail's Piece turns selecting on, by pieces: ${JSON.stringify(lit)}`);
+  const lit = await page.evaluate(() => ({ pressed: document.getElementById('rail-select-piece').getAttribute('aria-pressed'), selecting: document.getElementById('clean-pick').getAttribute('aria-pressed'), mode: document.querySelector('input[name="select-mode"]:checked')?.value, tool: document.getElementById('panel-tool-title').textContent, open: document.getElementById('open-model').getBoundingClientRect().height > 0 }));
+  check(lit.pressed === 'true' && lit.selecting === 'true' && lit.mode === 'piece' && lit.tool === 'Select' && !lit.open, `the rail's Piece shows Select alone and turns selecting on, by pieces: ${JSON.stringify(lit)}`);
   await page.click('label:has(#select-mode-face)');
   await page.waitForTimeout(100);
   const synced = await page.evaluate(() => [...document.querySelectorAll('#rail-select [aria-pressed="true"]')].map((b) => b.dataset.selectMode).join());
@@ -540,8 +593,9 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const line = await page.evaluate(() => ({ more: document.getElementById('rail-paint-more').getAttribute('aria-pressed'), name: document.getElementById('paint-tool-name').textContent, bucket: document.querySelector('#paint-tools [data-tool="bucket"]').getAttribute('aria-pressed') }));
   await page.click('#paint-tools button[data-tool="brush"]');
   const brush = await page.evaluate(() => ({ brush: document.querySelector('#paint-tools [data-tool="brush"]').getAttribute('aria-pressed'), more: document.getElementById('rail-paint-more').getAttribute('aria-pressed'), name: document.getElementById('paint-tool-name').textContent }));
-  check(fill.bucket === 'true' && fill.brush === 'false' && fill.name === 'Fill' && line.more === 'true' && line.name === 'Line' && line.bucket === 'false' && brush.brush === 'true' && brush.more === 'false' && brush.name === 'Brush',
-    `the paint tools switch on the rail, the Tool section named after the one in use: ${JSON.stringify({ fill, line, brush })}`);
+  const head = await page.evaluate(() => ({ title: document.getElementById('panel-tool-title').textContent, colours: document.getElementById('palette').getBoundingClientRect().height > 0 }));
+  check(fill.bucket === 'true' && fill.brush === 'false' && fill.name === 'Fill' && line.more === 'true' && line.name === 'Line' && line.bucket === 'false' && brush.brush === 'true' && brush.more === 'false' && brush.name === 'Brush' && head.title === 'Brush' && head.colours,
+    `the paint tools switch on the rail, the panel named after the one in use, with the colours: ${JSON.stringify({ fill, line, brush, head })}`);
   // Export in the top bar: the right panel opened if shut, on its Export tab
   await goRight(page, 'history');
   await page.click('#right-collapse');
@@ -1932,7 +1986,7 @@ await smokeTexture({ page, check, open, out, unzip });
   check(/Mirrored left to right/.test(await say()) && areas1 === areas0, `mirrored with its paint: ${areas1}`);
   await page.click('#turn-auto');
   check(/support/.test(await page.textContent('#orient-info')), `least support: ${await page.textContent('#orient-info')}`);
-  // the tools over the view press the Model tab's buttons: Flip X from its popover turns it as Flip X on the tab does
+  // the bar over the view: each button opens its menu under it, which holds the controls themselves
   const quarterOf = async (flip) => {
     await page.click('#turn-reset');
     await page.fill('#turn-angle', '45');
@@ -1940,27 +1994,42 @@ await smokeTexture({ page, check, open, out, unzip });
     await flip();
     return page.textContent('#size-info');
   };
-  const byTab = await quarterOf(() => page.click('#turn-x'));
-  const byPop = await quarterOf(async () => { await page.click('#tool-flip'); await page.click('#pop-flip-x'); });
-  check(/^56\.6 × 40\.0 × 56\.6/.test(byTab) && byPop === byTab && await page.isVisible('#pop-flip'), `Flip X over the view does what Flip X on the Model tab does: ${byTab} / ${byPop}`);
-  // one popover open at a time; Escape shuts it and gives the focus back to its button
+  await page.mouse.click(5, 5);
+  const byMenu = await quarterOf(async () => { await page.click('#tool-flip'); await page.click('#turn-x'); });
+  check(/^56\.6 × 40\.0 × 56\.6/.test(byMenu) && await page.isVisible('#pop-flip') && (await page.getAttribute('#tool-flip', 'aria-expanded')) === 'true', `Flip opens its menu under its button, and Flip X there turns the model: ${byMenu}`);
+  const menuAt = await page.evaluate(() => { const b = document.getElementById('tool-flip').getBoundingClientRect(), m = document.getElementById('pop-flip').getBoundingClientRect(); return { below: m.top >= b.bottom, near: Math.abs(m.left - b.left) < 12 }; });
+  check(menuAt.below && menuAt.near, `the menu opens under its button: ${JSON.stringify(menuAt)}`);
+  // one menu open at a time; Escape shuts it and gives the focus back to its button
   await page.click('#tool-rotate');
-  check(await page.isVisible('#pop-rotate') && await page.isHidden('#pop-flip') && (await page.getAttribute('#tool-rotate', 'aria-expanded')) === 'true'
-    && (await page.inputValue('#pop-turn-angle')) === (await page.inputValue('#turn-angle')), 'Rotate opens its popover (with the same angle as the Model tab) and shuts Flip');
+  check(await page.isVisible('#pop-rotate') && await page.isHidden('#pop-flip') && (await page.getAttribute('#tool-rotate', 'aria-expanded')) === 'true' && await page.isVisible('#turn-angle') && await page.isVisible('#turn-free'),
+    'Rotate opens its menu (the angle, Rotate in the view, As it came) and shuts Flip');
   await page.keyboard.press('Escape');
   check(await page.isHidden('#pop-rotate') && (await page.evaluate(() => document.activeElement?.id)) === 'tool-rotate', 'Escape shuts it, the focus back on its button');
   await page.click('#turn-reset');
-  // a height typed in Resize sizes the model as the Model tab's box does
+  // a height typed in Resize sizes the model
   await page.click('#tool-resize');
-  check(await page.isVisible('#pop-resize') && Number(await page.inputValue('#pop-size-height')) === 40, `Resize shows the height: ${await page.inputValue('#pop-size-height')}`);
-  await page.fill('#pop-size-height', '30');
-  await page.dispatchEvent('#pop-size-height', 'change');
+  check(await page.isVisible('#pop-resize') && Number(await page.inputValue('#size-height')) === 40, `Resize shows the height: ${await page.inputValue('#size-height')}`);
+  await page.fill('#size-height', '30');
+  await page.dispatchEvent('#size-height', 'change');
   const resized = await page.textContent('#size-info');
-  check(Number(await page.inputValue('#size-height')) === 30 && /^30\.0 × 30\.0 × 30\.0/.test(resized) && (await page.textContent('#pop-size-info')) === resized, `Resize over the view sets the Model tab's height: ${await page.inputValue('#size-height')} (${resized})`);
-  await page.fill('#pop-size-height', '40');
-  await page.dispatchEvent('#pop-size-height', 'change');
+  check(/^30\.0 × 30\.0 × 30\.0/.test(resized) && await page.isVisible('#size-info'), `Resize over the view sizes the model: ${await page.inputValue('#size-height')} (${resized})`);
+  await page.fill('#size-height', '40');
+  await page.dispatchEvent('#size-height', 'change');
   await page.mouse.click(5, 5);
   check(await page.isHidden('#pop-resize') && Number(await page.inputValue('#size-height')) === 40, 'a click outside shuts it; back to 40 mm');
+  // the bar is in every workspace that places the model, and works there as on Model; not on Cut, where the planes are placed on the model
+  const barIn = {};
+  for (const t of ['repair', 'textures', 'paint', 'relief', 'cut', 'print', 'model']) { await page.click(`#tabs button[data-tab="${t}"]`); barIn[t] = await page.isVisible('#view-tools'); }
+  check(Object.entries(barIn).every(([t, on]) => on === (t !== 'cut')), `the bar over the view shows on Model, Repair, Texture, Paint, Remesh and Print Review, not on Cut: ${JSON.stringify(barIn)}`);
+  await goTab(page, 'repair');
+  await page.click('#tool-rotate');
+  await page.fill('#turn-angle', '45');
+  await page.click('#turn-any-z');
+  const onRepair = await page.textContent('#size-info');
+  await page.click('#turn-reset');
+  await page.mouse.click(5, 5);
+  check(/^56\.6 × 56\.6 × 40\.0/.test(onRepair), `Rotate works the same on Repair: ${onRepair}`);
+  await goTab(page, 'model');
   // the side panels shut to a rail and open again, as they were
   {
     const width = () => page.evaluate(() => window.modelPainter.stage.renderer.domElement.getBoundingClientRect().width);
@@ -2192,7 +2261,7 @@ await smokeTexture({ page, check, open, out, unzip });
     for (let i = 2; i < m.mesh.positions.length; i += 3) { lo = Math.min(lo, m.mesh.positions[i]); hi = Math.max(hi, m.mesh.positions[i]); }
     return { n: m.mesh.triangles.length / 3, id: mp.loaded.id, shown: mp.shown, painted: mp.paint ? mp.paint.count : 0, height: hi - lo, uvs: !!m.uvs, materials: m.materials.length, history: document.getElementById('relief-history').textContent };
   });
-  const waitPreview = (timeout = 120000) => page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout });
+  const waitPreview = (timeout = 120000) => page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed/.test(document.getElementById('status').textContent), null, { timeout });
   check(await page.isDisabled('#relief-colours-run') && await page.isDisabled('#relief-texture-run') && !(await page.isDisabled('#relief-simplify-run')) && !(await page.isDisabled('#relief-thickness-run')),
     'on the model as opened, Simplify and Show thickness work; raised colours and texture wait for the edited model');
   const why = await page.textContent('#relief-displace-why');
@@ -2205,10 +2274,10 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.selectOption('#relief-d-method', 'subdivide');
   await page.click('#relief-refine-run');
   await waitPreview();
-  const meshText = await page.textContent('#relief-preview-text');
+  const meshText = await page.textContent('#apply-bar-text');
   const meshCount = Number(/^Refined mesh \(adaptive subdivision, ([\d,]+) vertices\): [\d,]+ triangles/.exec(meshText)?.[1].replace(/,/g, ''));
   check(Math.abs(meshCount - 10000) <= 500, `Refine mesh by adaptive subdivision reaches its count on the model as opened: ${meshText}`);
-  await page.click('#relief-apply');
+  await page.click('#apply-bar-apply');
   const meshed = await relief();
   check(meshed.shown === 'original' && meshed.id !== opened.id && meshed.n > 10000 && await vertices() === meshCount && meshed.painted === meshed.n && Math.abs(meshed.height - opened.height) < 0.05 && meshed.uvs && meshed.materials === opened.materials && /Refined mesh \(adaptive subdivision/.test(meshed.history),
     `applied in place of the model as opened, its paint, UVs and materials kept: ${JSON.stringify({ ...opened, history: undefined })} → ${JSON.stringify(meshed)}`);
@@ -2216,9 +2285,9 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.selectOption('#relief-d-method', 'isotropic');
   await page.click('#relief-refine-run');
   await waitPreview();
-  const isoText = await page.textContent('#relief-preview-text');
+  const isoText = await page.textContent('#apply-bar-text');
   check(/^Refined mesh \(isotropic, 4,000 vertices\): [\d,]+ triangles/.test(isoText), `Refine mesh by isotropic remeshing goes below the model's count: ${isoText}`);
-  await page.click('#relief-apply');
+  await page.click('#apply-bar-apply');
   const iso = await relief();
   check(iso.shown === 'original' && await vertices() === 4000 && iso.n < meshed.n && iso.painted === iso.n && Math.abs(iso.height - opened.height) < 0.05 && iso.uvs && /Refined mesh \(isotropic, 4,000 vertices\)/.test(iso.history),
     `applied: 4,000 vertices, its paint, UVs and size kept: ${JSON.stringify(iso)}`);
@@ -2226,7 +2295,7 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.fill('#relief-simplify-to', '1');
   await page.click('#relief-simplify-run');
   await waitPreview();
-  await page.click('#relief-apply');
+  await page.click('#apply-bar-apply');
   const simple = await relief();
   check(simple.shown === 'original' && simple.n <= 1000 && simple.n > 12 && simple.painted === simple.n && simple.uvs && Math.abs(simple.height - opened.height) < 0.05, `Simplify works on it too: ${JSON.stringify(simple)}`);
   // the walls measured, on Print Review
@@ -2289,11 +2358,11 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.fill(`#relief-colour-${green}`, '1.5');
   await page.dispatchEvent(`#relief-colour-${green}`, 'change');
   await page.click('#relief-colours-run');
-  await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
-  const previewText = await page.textContent('#relief-preview-text');
+  await page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const previewText = await page.textContent('#apply-bar-text');
   check(/Raised and sunk colours: [\d,]+ triangles, 1 inlay/.test(previewText), `the colours raised and sunk, previewed: ${previewText}`);
   await page.screenshot({ path: join(out, 'relief-preview.png') });
-  await page.click('#relief-apply');
+  await page.click('#apply-bar-apply');
   const after = await page.evaluate(() => {
     const mp = window.modelPainter, m = mp.loaded.model.mesh;
     let lo = Infinity, hi = -Infinity;
@@ -2331,19 +2400,19 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.fill('#relief-vertices', '60');
   await page.fill('#relief-texture-simplify', '40');
   await page.click('#relief-texture-run');
-  await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout: 180000 });
-  const knurl = await page.textContent('#relief-preview-text');
+  await page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed/.test(document.getElementById('status').textContent), null, { timeout: 180000 });
+  const knurl = await page.textContent('#apply-bar-text');
   check(/Bump mesh: knurling, 4 mm, 0\.6 mm deep: [\d,]+ triangles/.test(knurl), `knurling previewed: ${knurl}`);
   await page.screenshot({ path: join(out, 'relief-knurl.png') });
-  await page.click('#relief-apply');
+  await page.click('#apply-bar-apply');
   const knurled = await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
   check(knurled > before.n && knurled <= 40000, `knurled and simplified: ${knurled} triangles`);
   // simplified further, then the walls measured
   await page.fill('#relief-simplify-to', '10');
   await page.click('#relief-simplify-run');
-  await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
-  check(/Simplified to [\d,]+ triangles/.test(await page.textContent('#relief-preview-text')), `simplified: ${await page.textContent('#relief-preview-text')}`);
-  await page.click('#relief-discard');
+  await page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  check(/Simplified to [\d,]+ triangles/.test(await page.textContent('#apply-bar-text')), `simplified: ${await page.textContent('#apply-bar-text')}`);
+  await page.click('#apply-bar-cancel');
   await goTab(page, 'print');
   await page.click('#relief-thickness-run');
   await page.waitForFunction(() => /thinnest/.test(document.getElementById('relief-thickness-info').textContent) || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
@@ -2363,9 +2432,9 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.fill('#relief-d-vertices', '20');
   await page.click('#relief-displace-run');
   await waitPreview();
-  const dispText = await page.textContent('#relief-preview-text');
+  const dispText = await page.textContent('#apply-bar-text');
   check(/^Displaced by its maps \([\d,]+ vertices, up to (0\.[5-9]|1\.\d)\d* mm\)/.test(dispText), `Displace raises the disc on the plate as opened: ${dispText}`);
-  await page.click('#relief-apply');
+  await page.click('#apply-bar-apply');
   const displaced = await relief();
   check(displaced.shown === 'original' && displaced.n > 20000 && displaced.height > 0.5 && displaced.height < 1.5 && /Displaced by its maps/.test(displaced.history), `applied in place of the plate: ${JSON.stringify(displaced)}`);
   // a project keeps the model as displaced

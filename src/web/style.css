@@ -412,7 +412,7 @@ button.danger { color: var(--err); }
 .views button:hover { color: var(--text); background: var(--panel-2); }
 .view-nav .sep { height: 18px; margin: 0 2px; }
 @media (max-width: 1100px) { .views button { padding: 0 5px; } }
-/* Resize, Rotate, Flip, Mirror on the rail: each popover flies out to the right of the rail (placed by shell.ts) */
+/* the menus of Resize, Rotate, Flip and Mirror over the view, and the tool's help (placed by shell.ts, hints.ts) */
 .pop-wrap { position: relative; }
 .popover { position: fixed; z-index: 30; width: 272px; padding: 12px 14px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); font-size: 13px; }
 .popover-title { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
@@ -421,7 +421,6 @@ button.danger { color: var(--err); }
 .popover p:empty { display: none; }
 .popover .row > button { flex: 1 1 0; padding: 0 8px; }
 .popover .turn-any > button { flex: 1 1 0; min-width: 34px; }
-#pop-turn-free.active { background: var(--accent-soft); color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 /* bottom left of the view: X, Y and Z, turned as the camera looks */
 .axes { position: absolute; left: 6px; bottom: 4px; z-index: 2; width: 88px; height: 88px; pointer-events: none; overflow: visible; }
 .axes line { stroke-width: 2.5; stroke-linecap: round; }

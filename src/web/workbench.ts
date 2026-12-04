@@ -7,6 +7,7 @@ import { decorateIcons } from './icons.ts';
 import { setupMenus, showAbout, showShortcuts } from './menus.ts';
 import { setupRail, type Rail } from './rail.ts';
 import { setupStatusBar } from './statusbar.ts';
+import './tools.css';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 

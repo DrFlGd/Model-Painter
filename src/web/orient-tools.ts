@@ -1,9 +1,10 @@
-// The Model tab's orientation and printer tools: a rotation of any angle
+// The model's orientation and the printer's tools: a rotation of any angle
 // round X, Y or Z, rings in the view to rotate it by hand (three.js
 // TransformControls), mirrors, the way up that needs least support where it
 // shows (orient.ts), and the printer: its bed drawn round the model with
 // whether it fits, and its nozzle (Print Review's checks use it). The
-// Rotate and Mirror popovers over the view press these buttons.
+// Rotate and Mirror menus on the bar over the view hold these buttons, and
+// Least support and Lay flat sit on the bar itself.
 
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -37,7 +38,12 @@ export class OrientTools {
   private freeOn = false;
   private outline = new THREE.Group();
   private active = true;
+  /** Rotate's menu over the view: the angle round X, Y or Z, Rotate in the view, and what Least support did */
   readonly element: HTMLElement;
+  /** Mirror's menu over the view */
+  readonly mirrorElement: HTMLElement;
+  /** Least support and Lay flat, buttons of their own on the bar over the view */
+  readonly whichWayUp: HTMLButtonElement[];
   readonly printerElement: HTMLElement;
   private fit: HTMLElement;
   private info: HTMLElement;
@@ -73,27 +79,27 @@ export class OrientTools {
     const free = h('button', { type: 'button', id: 'turn-free', 'aria-pressed': 'false', title: 'Rings in the view: drag one to rotate the model round that axis (5° steps)' }, 'Rotate in the view');
     free.onclick = () => this.setFree(!this.freeOn);
     this.info = h('p', { class: 'small muted', id: 'orient-info' });
-    const auto = h('button', { type: 'button', id: 'turn-auto', title: 'Stands it the way up that needs the least support, painted faces counting most, as supports leave marks' }, 'Least support');
+    // Least support and Lay flat: icon buttons on the bar over the view, beside Resize, Rotate, Flip and Mirror
+    const auto = h('button', { type: 'button', id: 'turn-auto', class: 'tool-button icon', 'data-icon': 'autoOrient', 'aria-label': 'Least support', title: 'Least support: stand it the way up that needs the least support, painted faces counting most, as supports leave marks', disabled: true });
     auto.onclick = () => this.autoOrient();
     // Lay flat: main.ts takes the tool up and puts it down (lay-flat-tool.ts)
-    const flat = h('button', { type: 'button', id: 'turn-lay-flat', 'aria-pressed': 'false', title: 'Lay flat: click a face of the model and it turns so that face lies on the bed' }, 'Lay flat');
+    const flat = h('button', { type: 'button', id: 'turn-lay-flat', class: 'tool-button icon', 'data-icon': 'layFlat', 'aria-pressed': 'false', 'aria-label': 'Lay flat', title: 'Lay flat: click a face of the model and it turns so that face lies on the bed (Esc puts it down)', disabled: true });
     const mirrorBtn = (axis: Axis, label: string, title: string) => h('button', { type: 'button', id: `mirror-${axis}`, title, onclick: () => host.mirror(axis) }, label);
+    // Rotate's menu: the angle round X, Y or Z, and the rings in the view
     this.element = h('div', { class: 'orient-tools', id: 'orient-tools' },
-      h('span', { class: 'field-label' }, 'Rotate the model'),
       h('div', { class: 'row turn-any' },
         h('span', { class: 'val' }, angle, h('span', { class: 'unit' }, '°')),
         h('button', { type: 'button', id: 'turn-any-x', title: 'Rotate round X by the angle', onclick: by('x') }, 'X'),
         h('button', { type: 'button', id: 'turn-any-y', title: 'Rotate round Y by the angle', onclick: by('y') }, 'Y'),
         h('button', { type: 'button', id: 'turn-any-z', title: 'Rotate round Z (up) by the angle', onclick: by('z') }, 'Z')),
       h('div', { class: 'row' }, free),
-      h('span', { class: 'field-label' }, 'Which way up'),
-      h('div', { class: 'row' }, auto, flat),
-      this.info,
-      h('span', { class: 'field-label' }, 'Mirror'),
-      h('div', { class: 'row' },
-        mirrorBtn('x', 'Left–right', 'Mirror across X: left becomes right'),
-        mirrorBtn('y', 'Front–back', 'Mirror across Y: front becomes back'),
-        mirrorBtn('z', 'Up–down', 'Mirror across Z: the top becomes the bottom')));
+      this.info);
+    // Mirror's menu
+    this.mirrorElement = h('div', { class: 'row' },
+      mirrorBtn('x', 'Left–right', 'Mirror across X: left becomes right'),
+      mirrorBtn('y', 'Front–back', 'Mirror across Y: front becomes back'),
+      mirrorBtn('z', 'Up–down', 'Mirror across Z: the top becomes the bottom'));
+    this.whichWayUp = [auto, flat];
 
     // ---------- the printer ----------
     const p = printer();
@@ -131,10 +137,10 @@ export class OrientTools {
     customRow.classList.toggle('hidden', p.bed !== 'custom');
   }
 
-  /** The tab is shown (the rings and the bed only show on the tabs that turn or place the model). */
-  setActive(on: boolean): void {
+  /** A workspace is shown: the bed shows where `on` (Model, Print Review); the rings stay up only where `turning` (the bar over the view is there). */
+  setActive(on: boolean, turning = on): void {
     this.active = on;
-    if (!on) this.setFree(false);
+    if (!turning) this.setFree(false);
     this.moved();
   }
 
