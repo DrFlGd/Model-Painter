@@ -21,7 +21,7 @@
 // paints their faces alone. The suggestions and the plan come from
 // texture-plan.ts, which a panel uses without the dialog; the chips, the
 // words about the mixes and the spools are made here for both (colourChips,
-// mixSourceText, spoolList), so the Texture tab's Basic part shows them as
+// mixSourceText, spoolList), so the Texture tab's Colours section shows them as
 // the dialog does.
 
 import { dialog, h, hex } from './prepare-image.ts';
@@ -154,7 +154,7 @@ export function prepareTexture(jobs: TextureJobs, textures: TextureChoice[], ini
     /** closed: a suggestion still waiting on its timer must not start (it would keep the worker busy after) */
     let closed = false;
     let onModel: ModelPreview | null = null;
-    const d = dialog('Paint custom texture', true, () => { closed = true; generation++; onModel?.dispose(); onModel = null; resolve(answer); });
+    const d = dialog('Edit material', true, () => { closed = true; generation++; onModel?.dispose(); onModel = null; resolve(answer); });
     d.element.id = 'prepare-texture';
     const original = h('canvas', { class: 'prep-canvas pick', id: 'tex-original', title: 'Click to pick a colour that has to stay' });
     const result = h('canvas', { class: 'prep-canvas', id: 'tex-result' });

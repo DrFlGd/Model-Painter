@@ -512,16 +512,11 @@
 
         <!-- ============ Texture ============ -->
         <section id="tab-textures" class="tab hidden" role="tabpanel" aria-labelledby="textures-tab-button">
-          <div class="sub-strip">
-            <div class="segmented" id="tex-subtabs" role="tablist" aria-label="Texture">
-              <button type="button" role="tab" data-sub="basic" id="tex-sub-basic" aria-controls="tex-basic" aria-selected="true" class="active">Basic</button>
-              <button type="button" role="tab" data-sub="advanced" id="tex-sub-advanced" aria-controls="tex-advanced" aria-selected="false">Advanced</button>
-            </div>
-          </div>
-          <div id="tex-basic" role="tabpanel" aria-labelledby="tex-sub-basic">
+          <div id="tex-basic">
             <div class="step" data-fold="tex-materials">
               <h2 data-icon="material">Materials</h2>
               <div id="materials" class="materials"><p class="small muted">Open a model first.</p></div>
+              <p id="tex-custom-result" class="small muted"></p>
             </div>
             <div class="step" data-fold="tex-colours">
               <h2 data-icon="spool">Colours</h2>
@@ -554,26 +549,13 @@
               </div>
               <p id="paint-result" class="small muted">Each triangle is split where the texture's colours change across it, as the slicers paint, so the model needs no more triangles.</p>
             </div>
-          </div>
-          <div id="tex-advanced" role="tabpanel" aria-labelledby="tex-sub-advanced" class="hidden">
-            <div class="step" data-fold="tex-pick">
-              <h2 data-icon="texture">Materials</h2>
-              <p class="small muted">One texture at a time: pick a material, then paint it on its own. The paint on the other materials stays as it is.</p>
-              <ul id="tex-pick" class="pick-list" role="listbox" aria-label="Materials"><li class="small muted">Open a model first.</li></ul>
-            </div>
-            <div class="step" data-fold="tex-custom">
-              <h2 data-icon="wand">Paint custom texture</h2>
-              <p class="small muted">Choose the colours, clean-up and detail for the material picked above, with its texture and the result side by side, then paint it. Its colours join the model's palette.</p>
-              <div class="row"><button id="prepare-texture" disabled title="Colours, cleanup and detail for the material picked, with its texture and the result side by side">Paint custom texture…</button></div>
-              <p id="tex-custom-result" class="small muted"></p>
-            </div>
-            <div class="step" data-fold="tex-photo">
-              <h2 data-icon="photo">From a photo or a generated picture</h2>
+            <div class="step" data-fold="tex-picture" data-closed>
+              <h2 data-icon="photo">From a picture</h2>
               <div class="row">
                 <button id="photo-paint" disabled title="Line photos of the model up with it, then paint what each sees">Paint from a photo…</button>
                 <button id="ai-generate" title="A texture, or a front or side view to project, made from words by a generator you set up">Generate a texture…</button>
               </div>
-              <p class="small muted">Photos of the real thing (or concept art) from any side, lined up with the model, paint every part they see; a generated picture can be a texture or a view to project.</p>
+              <p class="small muted">Photos of the real thing (or concept art) from any side, lined up with the model, paint every part they see. A generated picture can be a texture or a view to project.</p>
             </div>
           </div>
         </section>
@@ -756,6 +738,18 @@
           </div>
           <div class="step" data-fold="remesh-displace">
             <h2 data-icon="displace">Displace</h2>
+            <!-- Show on the model (displace-view.ts): the maps, or the relief they make, drawn on the model -->
+            <div id="displace-view" class="displace-view">
+              <div class="displace-view-bar">
+                <button type="button" id="displace-view-on" class="toggle" aria-pressed="false" data-icon="eye" disabled title="Draw what Displace will use on the model">Show on the model</button>
+                <div class="segmented" id="displace-view-mode" role="radiogroup" aria-label="What to show on the model">
+                  <button type="button" role="radio" data-view="maps" aria-checked="true" class="active" title="Each material's normal or height map, as the file looks">Maps</button>
+                  <button type="button" role="radio" data-view="relief" aria-checked="false" title="How far each part moves: light is pushed out, dark is pushed in, mid grey does not move">Relief</button>
+                </div>
+              </div>
+              <div id="displace-view-legend" class="displace-view-legend hidden" aria-hidden="true"><span id="displace-view-in"></span><i></i><span id="displace-view-out"></span></div>
+              <p id="displace-view-info" class="small muted" aria-live="polite"></p>
+            </div>
             <p class="small muted">The surface moved in and out by each material's normal, height and detail normal maps, as Dark STL does: the model's own, or others chosen here.</p>
             <input type="checkbox" id="relief-d-mesh-only" class="hidden" tabindex="-1" aria-hidden="true" />
             <div id="relief-d-materials" class="relief-mats"></div>

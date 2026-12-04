@@ -10,6 +10,7 @@ import { glb, fileOf } from './helpers/gltf.ts';
 import { importGltf } from '../src/core/import/gltf.ts';
 import { displaceModel, type DecodedMaps } from '../src/core/relief/displace.ts';
 import { isClosed, faceNormals } from '../src/core/relief/rmesh.ts';
+import { readableNormal } from '../src/core/relief/maps.ts';
 import type { FinishSource } from '../src/core/finish-map.ts';
 import type { Picture } from '../src/core/texpaint.ts';
 
@@ -210,4 +211,61 @@ test('Simplify works on a model as opened: its corners joined first, the open ed
   for (let i = 2; i < out.mesh.positions.length; i += 3) top = Math.max(top, out.mesh.positions[i]);
   assert.ok(Math.abs(top - 10) < 1e-3, `the open top's rim kept at 10 mm: ${top}`);
   assert.ok(out.paint && out.uvs && out.faceMaterial.every((x) => x === 1));
+});
+
+/** The sine relief of the test above, drawn as an OpenGL normal map (64 texels, h = 3 texels at most). */
+function sineNormalMap(): Picture {
+  const W = 64, A = 3;
+  const hOf = (x: number, y: number) => A * Math.sin((2 * Math.PI * x) / 32) * Math.sin((2 * Math.PI * y) / 32);
+  return picture(W, W, (x, y) => {
+    const p = (hOf(x + 0.5 + 0.01, y + 0.5) - hOf(x + 0.5 - 0.01, y + 0.5)) / 0.02, q = (hOf(x + 0.5, y + 0.5 + 0.01) - hOf(x + 0.5, y + 0.5 - 0.01)) / 0.02;
+    const inv = 1 / Math.sqrt(1 + p * p + q * q);
+    return [Math.round((-p * inv * 0.5 + 0.5) * 255), Math.round((q * inv * 0.5 + 0.5) * 255), Math.round((inv * 0.5 + 0.5) * 255)];
+  });
+}
+
+/**
+ * A normal map whose red channel holds a mask, not X, with blue worked out
+ * from red and green: as Dark STL before 0.63.1 exported StarCraft II maps
+ * (the Command Center's). Mostly red 255, green the Y of some grooves.
+ */
+function maskInRed(): Picture {
+  return picture(64, 64, (x, y) => {
+    const r = x > 4 && x < 12 && y > 4 && y < 12 ? 90 : 250, g = y % 16 === 0 ? 200 : y % 16 === 1 ? 60 : 128;
+    const nx = r / 127.5 - 1, ny = g / 127.5 - 1, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+    return [r, g, Math.round((nz * 0.5 + 0.5) * 255)];
+  });
+}
+
+test('a normal map with X in alpha is read as an ordinary one; one with a mask in red is not read at all', () => {
+  const plain = readableNormal(sineNormalMap());
+  assert.ok(!plain.unreadable && !plain.swizzled, 'an ordinary normal map is read as it is');
+  assert.ok(readableNormal(maskInRed()).unreadable, 'a mask in red (most of it leaning steeply) is not a normal map');
+  // DXT5nm: X in alpha, Y in green, red flat, blue black
+  const src = sineNormalMap(), d = src.data, nm = new Uint8Array(d.length);
+  for (let i = 0; i < d.length; i += 4) { nm[i] = 255; nm[i + 1] = d[i + 1]; nm[i + 2] = 0; nm[i + 3] = d[i]; }
+  const r = readableNormal({ width: 64, height: 64, data: nm });
+  assert.ok(r.swizzled && !r.unreadable, 'X in alpha is found');
+  let worst = 0;
+  for (let i = 0; i < d.length; i += 4) worst = Math.max(worst, Math.abs(r.pic.data[i] - d[i]), Math.abs(r.pic.data[i + 2] - d[i + 2]));
+  assert.ok(worst <= 2, `turned back into the ordinary map (worst channel off by ${worst})`);
+});
+
+test('a normal map that is not one leaves its material flat and says why', () => {
+  const out = displaceModel(boxModel(), new Map([[0, { normal: { pic: maskInRed() } }]]), { targetVertices: 20_000, thinParts: false, materialNames: ['Top', 'Sides'] });
+  assert.equal(out.most, 0);
+  assert.ok(out.notes.some((n) => /^The normal map of Top doesn't read as a normal map/.test(n)), out.notes.join(' | '));
+});
+
+test('relief from a normal map is sized by the model: the same box 40 times bigger gets 40 times the relief', () => {
+  const most = (k: number) => {
+    const src = boxModel();
+    src.mesh = { positions: Float32Array.from(src.mesh.positions, (v) => v * k), triangles: src.mesh.triangles };
+    const out = displaceModel(src, new Map([[0, { normal: { pic: sineNormalMap() } }]]), { targetVertices: 20_000, thinParts: false, detailFraction: 0.5 });
+    return out.most;
+  };
+  const small = most(1), big = most(40);
+  // 3 texels of a 64-texel map over 20 mm: about 0.94 mm at most
+  assert.ok(small > 0.6 && small < 1.3, `the 20 mm box: up to ${small} mm`);
+  assert.ok(Math.abs(big / small - 40) < 4, `40 times bigger: ${big} mm, ${big / small} times`);
 });

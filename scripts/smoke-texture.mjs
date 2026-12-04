@@ -1,23 +1,23 @@
-// The Texture tab in the built app (called from smoke.mjs). Basic: the
+// The Texture tab in the built app (called from smoke.mjs). Colours: the
 // colours planned as soon as a textured model is open, shown as chips; one
 // changed and one left out, and the model painted in exactly those; Choose
 // afresh; a new count choosing afresh; Colour mixing (CMYK + white) chosen
 // here painting in mixes and saved as the mixing 3MF; a project keeping the
-// mode, the count and the changed colours. Advanced: a model of two textured
-// materials, one painted on its own (the other's paint left as it was, the
-// palettes merged, one Undo), and a plain palette refused on a model painted
-// in colour mixes, saying why; another texture chosen from a material's row
-// and Basic planning again from it.
+// mode, the count and the changed colours. One view, no Basic and Advanced:
+// each material's Edit material on a model of two textured materials, one
+// painted on its own (the other's paint left as it was, the palettes merged,
+// one Undo), and a plain palette refused on a model painted in colour mixes,
+// saying why; another texture chosen from a material's row and the colours
+// planned again from it; From a picture, closed, at the end.
 
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
-// tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
-const TAB_OF = { clean: 'repair', finish: 'repair', 'textures-advanced': 'textures' };
+// tab (one view since the Basic and Advanced parts were joined); every fold opened, so the checks reach what is in them
+const TAB_OF = { clean: 'repair', finish: 'repair' };
 async function goTab(page, t) {
   await page.click(`#tabs button[data-tab="${TAB_OF[t] ?? t}"]`);
-  if (t === 'textures' || t === 'textures-advanced') await page.click(`#tex-subtabs button[data-sub="${t === 'textures' ? 'basic' : 'advanced'}"]`);
   await openFolds(page);
 }
 const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
@@ -119,12 +119,31 @@ export async function smokeTexture({ page, check, open, out, unzip }) {
   check(await page.isChecked('#tex-basic-mode-palette') && (await page.inputValue('#tex-count')) === '5' && after.entries === before.entries && JSON.stringify(after.chips) === JSON.stringify(before.chips) && !(await page.$('#plan-colours .plan-choosing')),
     `a project opened again has the mode, the count and the colours as changed: ${after.chips.map((c) => `${c.text}${c.on ? '' : ' (out)'}`).join(', ')}`);
 
-  // ---------- Advanced: one material of two painted on its own ----------
+  // ---------- one view: Edit material on each material, From a picture closed at the end ----------
   await open(['two.obj', 'two.mtl', 'quarters.png', 'stripes.png']);
-  await goTab(page, 'textures-advanced');
-  const rows = () => page.$$eval('#tex-pick li[data-material]', (ls) => ls.map((l) => ({ name: l.querySelector('.pick-name').firstChild.textContent, state: l.querySelector('.pick-state').textContent, thumb: !!l.querySelector('.pick-thumb canvas'), choose: !!l.querySelector('.pick-choose select, .pick-choose button'), on: l.getAttribute('aria-selected') === 'true' })));
+  await goTab(page, 'textures');
+  const layout = await page.evaluate(async () => {
+    const tab = document.getElementById('tab-textures');
+    const sections = [...tab.querySelectorAll('details.section')].map((d) => d.querySelector('summary h2').textContent.trim());
+    const last = [...tab.querySelectorAll('details.section')].pop();
+    const html = await (await fetch(location.href)).text();
+    return {
+      sections, switch: !!document.getElementById('tex-subtabs') || !!document.getElementById('tex-advanced') || !!document.getElementById('tex-pick'),
+      lastHolds: !!last.querySelector('#photo-paint') && !!last.querySelector('#ai-generate'),
+      closed: /data-fold="tex-picture" data-closed/.test(html),
+      rail: [...document.querySelectorAll('#rail-map .rail-btn')].map((b) => b.textContent.trim()),
+      seps: document.querySelectorAll('#rail-map .rail-sep').length,
+    };
+  });
+  check(!layout.switch && layout.sections.join(', ') === 'Materials, Colours, Paint the model, From a picture' && layout.lastHolds && layout.closed,
+    `Texture is one view: no Basic and Advanced, no second Materials list, Paint from a photo and Generate a texture in a closed From a picture group at the end: ${JSON.stringify(layout)}`);
+  check(layout.rail.join(', ') === 'Materials, Colours, Paint it, From a picture' && layout.seps === 0, `the rail lists those sections and nothing else: ${layout.rail.join(', ')}`);
+  const rows = () => page.$$eval('#materials .material[data-material]', (ls) => ls.map((l) => ({ name: l.querySelector('.material-name').textContent, state: l.querySelector('.material-state').textContent, thumb: !!l.querySelector('.material-thumb canvas'), choose: !!l.querySelector('.material-row select:nth-child(2), .material-row button:not(.material-edit)'), edit: l.querySelector('button.material-edit')?.textContent.trim(), on: !l.querySelector('button.material-edit').disabled })));
   let list = await rows();
-  check(list.length === 2 && list.every((r) => r.thumb && r.choose && r.state === 'Not painted yet') && list[0].on, `Advanced lists both materials, each with its texture, a way to choose another, and not painted yet: ${JSON.stringify(list)}`);
+  check(list.length === 2 && list.every((r) => r.thumb && r.choose && r.edit === 'Edit material' && r.on && r.state === ''),
+    `each material under Materials has its texture, a way to choose another, an Edit material button, and nothing painted yet: ${JSON.stringify(list)}`);
+  const editOf = (i) => `#materials .material[data-material="${i}"] button.material-edit`;
+  await page.locator('#tex-basic').screenshot({ path: join(out, 'texture-one-view.png') });
   // each face's paint, Body's faces first, then Trim's
   const state = () => page.evaluate(() => {
     const mp = window.modelPainter, p = mp.paint, fm = mp.loaded.model.faceMaterial;
@@ -132,9 +151,9 @@ export async function smokeTexture({ page, check, open, out, unzip }) {
     const faces = Array.from({ length: p.count }, (_, f) => f);
     return [...faces.filter((f) => fm[f] === 0), ...faces.filter((f) => fm[f] === 1)].map((f) => `${p.faceMaterial[f]}:${p.codes.get(f) ?? ''}`);
   });
-  const dialogPaint = async (setup) => {
+  const dialogPaint = async (material, setup) => {
     await page.evaluate(() => { document.getElementById('tex-custom-result').textContent = ''; document.getElementById('status').textContent = ''; });
-    await page.click('#prepare-texture');
+    await page.click(editOf(material));
     await page.waitForSelector('dialog#prepare-texture');
     await page.waitForFunction(() => document.querySelectorAll('#tex-chips .tex-chip').length > 0 && !/Choosing/.test(document.getElementById('tex-status').textContent), null, { timeout: 60000 });
     await setup?.();
@@ -143,26 +162,25 @@ export async function smokeTexture({ page, check, open, out, unzip }) {
     return page.textContent('#tex-custom-result');
   };
   // Trim alone, on the model painted nowhere yet
-  await page.click('#tex-pick li[data-material="1"]');
-  let said = await dialogPaint(async () => {
+  let said = await dialogPaint(1, async () => {
     const one = await page.$$eval('#tex-which', (s) => s.length);
-    check(one === 0 && (await page.textContent('#tex-paint')) === 'Paint this material', 'Paint custom texture opens for the material picked alone');
+    const title = await page.textContent('dialog#prepare-texture .dialog-head h2');
+    check(one === 0 && title === 'Edit material' && (await page.textContent('#tex-paint')) === 'Paint this material', `Edit material opens its window (${title}) for that material alone`);
   });
   let now = await state();
   list = await rows();
-  check(/Trim painted in/.test(said) && now.slice(0, 6).every((s) => s === '0:') && now.slice(6).some((s) => s !== '0:') && list[0].state === 'Not painted yet' && list[1].state === 'Painted',
+  check(/Trim painted in/.test(said) && now.slice(0, 6).every((s) => s === '0:') && now.slice(6).some((s) => s !== '0:') && list[0].state === '' && list[1].state === 'Painted',
     `Trim painted on its own, Body left as it was: ${said} ${JSON.stringify(list.map((r) => r.state))}`);
   await page.click('#undo');
   check((await state()).every((s) => s === '0:'), 'Undo takes it off in one step');
 
-  // the whole model painted on Basic, then Body alone in a colour of its own: Trim's paint as it was, the palettes merged
+  // the whole model painted with Paint from textures, then Body alone in a colour of its own: Trim's paint as it was, the palettes merged
   await goTab(page, 'textures');
   await planned();
   await paintBasic();
   const whole = { state: await state(), palette: await hexes(), names: await page.evaluate(() => window.modelPainter.names.slice()) };
-  await goTab(page, 'textures-advanced');
-  await page.click('#tex-pick li[data-material="0"]');
-  said = await dialogPaint(() => page.evaluate(() => { const c = document.querySelector('#tex-chips .tex-chip input[type="color"]'); c.value = '#0a0b0c'; c.dispatchEvent(new Event('input')); c.dispatchEvent(new Event('change')); }));
+  await goTab(page, 'textures');
+  said = await dialogPaint(0, () => page.evaluate(() => { const c = document.querySelector('#tex-chips .tex-chip input[type="color"]'); c.value = '#0a0b0c'; c.dispatchEvent(new Event('input')); c.dispatchEvent(new Event('change')); }));
   const merged = { state: await state(), palette: await hexes(), names: await page.evaluate(() => window.modelPainter.names.slice()) };
   check(/Body painted in/.test(said) && JSON.stringify(merged.state.slice(6)) === JSON.stringify(whole.state.slice(6)) && JSON.stringify(merged.state.slice(0, 6)) !== JSON.stringify(whole.state.slice(0, 6)),
     `Body painted on its own, Trim's paint exactly as it was: ${said}`);
@@ -170,8 +188,10 @@ export async function smokeTexture({ page, check, open, out, unzip }) {
     `the palettes merged, the model's colours kept in their places: ${whole.palette.join(' ')} → ${merged.palette.join(' ')}`);
   await goTab(page, 'paint');
   check((await page.locator('#palette .swatch').count()) === merged.palette.length, `the Paint tab shows the merged palette (${merged.palette.length} colours)`);
-  await goTab(page, 'textures-advanced');
-  await page.locator('#tex-advanced').screenshot({ path: join(out, 'texture-advanced.png') });
+  await goTab(page, 'textures');
+  list = await rows();
+  check(list.every((r) => r.state === 'Painted'), `both materials say Painted: ${JSON.stringify(list.map((r) => r.state))}`);
+  await page.locator('#tex-basic').screenshot({ path: join(out, 'texture-edited.png') });
   await page.click('#undo');
   check(JSON.stringify(await state()) === JSON.stringify(whole.state) && JSON.stringify(await hexes()) === JSON.stringify(whole.palette), 'Undo puts the paint and the palette back as they were, in one step');
 
@@ -182,17 +202,16 @@ export async function smokeTexture({ page, check, open, out, unzip }) {
   await planned();
   await paintBasic();
   const mixed = await state();
-  await goTab(page, 'textures-advanced');
-  await page.click('#tex-pick li[data-material="1"]');
-  said = await dialogPaint(async () => {
-    check(await page.getAttribute('#tex-mode button.active', 'data-mode') === 'mixing', 'on a model painted in mixes, Paint custom texture starts in colour mixing');
+  await goTab(page, 'textures');
+  said = await dialogPaint(1, async () => {
+    check(await page.getAttribute('#tex-mode button.active', 'data-mode') === 'mixing', 'on a model painted in mixes, Edit material starts in colour mixing');
     await page.click('#tex-mode button[data-mode="palette"]');
     await page.waitForFunction(() => document.querySelectorAll('#tex-chips .tex-chip:not(.tex-mix)').length > 0 && !/Choosing/.test(document.getElementById('tex-status').textContent), null, { timeout: 60000 });
   });
   check(/Trim was not painted\. The model is painted in colour mixes and this texture in plain colours/.test(said) && /Prepare this texture in colour mixing too/.test(said) && JSON.stringify(await state()) === JSON.stringify(mixed),
     `a plain palette on a model painted in mixes is refused, saying why, the paint left alone: ${said}`);
   // in colour mixing it joins the mixes
-  said = await dialogPaint(() => page.click('#tex-mode button[data-mode="mixing"]').then(() => page.waitForFunction(() => document.querySelectorAll('#tex-chips .tex-mix').length > 0 && !/Choosing/.test(document.getElementById('tex-status').textContent), null, { timeout: 60000 })));
+  said = await dialogPaint(1, () => page.click('#tex-mode button[data-mode="mixing"]').then(() => page.waitForFunction(() => document.querySelectorAll('#tex-chips .tex-mix').length > 0 && !/Choosing/.test(document.getElementById('tex-status').textContent), null, { timeout: 60000 })));
   const joined = await page.evaluate(() => ({ names: window.modelPainter.names, n: window.modelPainter.palette.length }));
   check(/Trim painted in/.test(said) && joined.names.length === joined.n && joined.names.every((x) => ID.test(x)) && JSON.stringify((await state()).slice(0, 6)) === JSON.stringify(mixed.slice(0, 6)) && !(await page.isDisabled('#export-mixing')),
     `in colour mixing it is painted, its mixes joining the model's, still saved for mixing: ${joined.names.join(', ')}`);
@@ -203,18 +222,22 @@ export async function smokeTexture({ page, check, open, out, unzip }) {
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   const plans2 = await page.evaluate(() => JSON.stringify([...window.modelPainter.materialPlans].map(([m, p]) => [m, !!p.mixing, p.entries.length])));
   check(plans2 === plans && plans !== '[]', `a project keeps each material's plan: ${plans2}`);
-  // another texture chosen for a material from its row: Basic's colours are planned again from it
+  // another texture chosen for a material from its row: the colours are planned again from it
   await goTab(page, 'textures');
   await mode('palette');
   await planned();
   const was = JSON.stringify(await chips());
-  await goTab(page, 'textures-advanced');
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#tex-pick li[data-material="1"] .pick-choose button')]);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#materials .material[data-material="1"] .material-row button:not(.material-edit)')]);
   await chooser.setFiles(join(out, 'quarters.png'));
-  await page.waitForFunction(() => /quarters\.png/.test(document.querySelector('#tex-pick li[data-material="1"] .pick-name small')?.textContent ?? ''), null, { timeout: 15000 });
-  check(await page.getAttribute('#tex-pick li[data-material="0"]', 'aria-selected') === 'true', 'another texture is chosen for a material from its own row, the material picked staying picked');
-  await goTab(page, 'textures');
+  await page.waitForFunction(() => /quarters\.png/.test(document.querySelector('#materials .material[data-material="1"] .material-tex')?.textContent ?? ''), null, { timeout: 15000 });
+  check(!(await page.isDisabled(editOf(1))), 'another texture is chosen for a material from its own row, and Edit material works on it');
   await planned();
   const replanned = JSON.stringify(await chips());
-  check(replanned !== was, `and Basic's colours are planned again from it: ${(await chips()).map((c) => c.text).join(', ')}`);
+  check(replanned !== was, `and the colours are planned again from it: ${(await chips()).map((c) => c.text).join(', ')}`);
+  // a material painted from something other than its texture can't be edited, and says why
+  await page.selectOption('#materials .material[data-material="0"] select[aria-label^="What"]', 'none');
+  const off = { disabled: await page.isDisabled(editOf(0)), title: await page.getAttribute(editOf(0), 'title') };
+  check(off.disabled && /choose Its texture above/.test(off.title), `Edit material is off for a material not painted from its texture, saying why: ${off.title}`);
+  await page.selectOption('#materials .material[data-material="0"] select[aria-label^="What"]', 'texture');
+  check(!(await page.isDisabled(editOf(0))), 'and on again when it is');
 }

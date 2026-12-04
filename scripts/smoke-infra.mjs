@@ -6,11 +6,10 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
-// tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
-const TAB_OF = { clean: 'repair', finish: 'repair', 'textures-advanced': 'textures' };
+// tab (one view since the Basic and Advanced parts were joined); every fold opened, so the checks reach what is in them
+const TAB_OF = { clean: 'repair', finish: 'repair' };
 async function goTab(page, t) {
   await page.click(`#tabs button[data-tab="${TAB_OF[t] ?? t}"]`);
-  if (t === 'textures' || t === 'textures-advanced') await page.click(`#tex-subtabs button[data-sub="${t === 'textures' ? 'basic' : 'advanced'}"]`);
   await openFolds(page);
 }
 const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
@@ -24,10 +23,10 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
   // ---------- picking: the ray agrees with the GPU ----------
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
 
-  // ---------- Prepare texture shows the texture as it will be painted on the model ----------
+  // ---------- Paint custom texture (Edit material) shows the texture as it will be painted on the model ----------
   {
-    await goTab(page, 'textures-advanced');
-    await page.click('button#prepare-texture');
+    await goTab(page, 'textures');
+    await page.click('#materials .material[data-material="0"] button.material-edit');
     await page.waitForSelector('dialog#prepare-texture .prep-model canvas');
     await page.waitForFunction(() => Number(document.querySelector('dialog#prepare-texture .prep-model')?.dataset.shown) > 0, null, { timeout: 30000 });
     const seen = await page.evaluate(() => {
@@ -103,6 +102,25 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
   check((await paintState()) === afterBrush, 'and the branch left behind can be gone back to');
   check(/step/.test(await page.textContent('#history-info')), `the panel says how much it keeps: ${await page.textContent('#history-info')}`);
   await page.screenshot({ path: join(out, 'history.png') });
+  // a look chosen while a step's picture is still being read stays chosen (the picture used to put Painted back after)
+  await page.evaluate(() => {
+    const st = window.modelPainter.stage, own = st.thumbnail.bind(st);
+    window.__thumbnail = own;
+    st.thumbnail = (s, o) => { const p = own(s, o); return s === 96 ? p.then((r) => new Promise((ok) => setTimeout(() => ok(r), 800))) : p; };
+  });
+  await page.click('#paint-tools button[data-tool="bucket"]');
+  await page.keyboard.press('2');
+  await page.mouse.click(...mid);
+  await page.waitForTimeout(1000);
+  await page.click('#look button[data-look="original"]');
+  await page.waitForTimeout(1000);
+  const chosen = await page.evaluate(() => ({ textured: window.modelPainter.loaded.textured.object.visible, paint: !!window.modelPainter.paint?.object.visible, look: document.querySelector('#look button.active')?.dataset.look }));
+  check(chosen.textured && !chosen.paint && chosen.look === 'original', `Textured chosen while a step's picture is read stays chosen: ${JSON.stringify(chosen)}`);
+  await page.evaluate(() => { window.modelPainter.stage.thumbnail = window.__thumbnail; delete window.__thumbnail; });
+  await page.click('#look button[data-look="painted"]');
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(200);
+  check((await paintState()) === afterBrush, 'and that step undone');
   await goRight(page, 'export');
 
   // ---------- Save › Coloured GLB, with vertex colours and with a baked texture ----------

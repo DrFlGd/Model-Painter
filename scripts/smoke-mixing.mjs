@@ -1,5 +1,5 @@
 // Colour mixing in the built app (called from smoke.mjs): Paint custom
-// texture's Colour mixing (CMYK + white), on Texture's Advanced part, choosing
+// texture's Colour mixing (CMYK + white), from Edit material on Texture, choosing
 // from the built-in recipes, then from a made-up recipe file in Bambu Studio's
 // format given to Load recipes…, the cube's material painted in those mixes
 // and saved as a Bambu mixing 3MF (P3C), and the project saved and opened
@@ -9,11 +9,10 @@ import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
-// tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
-const TAB_OF = { clean: 'repair', finish: 'repair', 'textures-advanced': 'textures' };
+// tab (one view since the Basic and Advanced parts were joined); every fold opened, so the checks reach what is in them
+const TAB_OF = { clean: 'repair', finish: 'repair' };
 async function goTab(page, t) {
   await page.click(`#tabs button[data-tab="${TAB_OF[t] ?? t}"]`);
-  if (t === 'textures' || t === 'textures-advanced') await page.click(`#tex-subtabs button[data-sub="${t === 'textures' ? 'basic' : 'advanced'}"]`);
   await openFolds(page);
 }
 const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
@@ -41,8 +40,8 @@ export async function smokeMixing({ page, check, open, out, unzip }) {
   const recipeFile = join(out, 'standard_color_recipes.json');
   writeFileSync(recipeFile, JSON.stringify(RAW));
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
-  await goTab(page, 'textures-advanced');
-  await page.click('#prepare-texture');
+  await goTab(page, 'textures');
+  await page.click('#materials .material[data-material="0"] button.material-edit');
   await page.waitForSelector('dialog#prepare-texture');
   await page.click('#tex-mode button[data-mode="mixing"]');
   await page.waitForFunction(() => document.querySelectorAll('#tex-chips .tex-mix').length > 0, null, { timeout: 30000 });
@@ -68,7 +67,7 @@ export async function smokeMixing({ page, check, open, out, unzip }) {
   await page.waitForFunction(() => /painted in|was not painted|failed/i.test(document.getElementById('tex-custom-result').textContent + document.getElementById('status').textContent), null, { timeout: 60000 });
   const painted = await page.evaluate(() => ({ names: window.modelPainter.names, palette: window.modelPainter.palette.length, mixing: !!window.modelPainter.mixUsed && !!window.modelPainter.materialPlans.get(0)?.mixing, codes: window.modelPainter.paint.codes.size }));
   check(painted.mixing && painted.names.length === painted.palette && painted.names.every((n) => ID.test(n)) && painted.codes > 0, `the cube is painted in the mixes, each colour named for its recipe: ${JSON.stringify(painted)}`);
-  check(/colour mix/.test(await page.textContent('#tex-custom-result')) && (await page.textContent('#tex-pick li[data-material="0"] .pick-state')) === 'Painted', `the Texture tab says so: ${await page.textContent('#tex-custom-result')}`);
+  check(/colour mix/.test(await page.textContent('#tex-custom-result')) && (await page.textContent('#materials .material[data-material="0"] .material-state')) === 'Painted', `the Texture tab says so: ${await page.textContent('#tex-custom-result')}`);
   check(!(await page.isDisabled('#export-mixing')), 'Bambu mixing 3MF (P3C) can be saved');
 
   // saved as a P3C project
@@ -110,8 +109,8 @@ export async function smokeMixing({ page, check, open, out, unzip }) {
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   const reopened = await page.evaluate(() => ({ palette: window.modelPainter.palette.length, most: Math.max(...window.modelPainter.paint.faceMaterial) }));
   check(reopened.palette === 20 && reopened.most === 19 && !(await page.isDisabled('#export-mixing')), `a project with 20 mixes opens again with all 20: ${JSON.stringify(reopened)}`);
-  await goTab(page, 'textures-advanced');
-  await page.click('#prepare-texture');
+  await goTab(page, 'textures');
+  await page.click('#materials .material[data-material="0"] button.material-edit');
   await page.waitForSelector('dialog#prepare-texture #tex-mode button.active');
   check(await page.getAttribute('#tex-mode button.active', 'data-mode') === 'mixing', 'and Prepare texture opens in Colour mixing');
   // back to the built-in recipes, for what follows

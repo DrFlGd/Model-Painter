@@ -353,51 +353,154 @@ export function calm(normals: Float64Array, weight: Float64Array, pairs: Pairs, 
 
 // ---------- triangles that cross (intersect.py) ----------
 
-function segmentCrosses(p0: number[], p1: number[], a: number[], b: number[], c: number[]): boolean {
-  const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-  const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-  const pv = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]];
-  const det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
-  const scale = Math.hypot(d[0], d[1], d[2]) * Math.hypot(e1[0], e1[1], e1[2]) * Math.hypot(e2[0], e2[1], e2[2]);
+/** Whether segment P[s]-P[e] passes through the inside of triangle P[a] P[b] P[c] (Moller-Trumbore); touching and lying in its plane don't count. */
+function segmentCrosses(P: ArrayLike<number>, s: number, e: number, a: number, b: number, c: number): boolean {
+  const s3 = s * 3, a3 = a * 3, b3 = b * 3, c3 = c * 3, e3 = e * 3;
+  const dx = P[e3] - P[s3], dy = P[e3 + 1] - P[s3 + 1], dz = P[e3 + 2] - P[s3 + 2];
+  const e1x = P[b3] - P[a3], e1y = P[b3 + 1] - P[a3 + 1], e1z = P[b3 + 2] - P[a3 + 2];
+  const e2x = P[c3] - P[a3], e2y = P[c3 + 1] - P[a3 + 1], e2z = P[c3 + 2] - P[a3 + 2];
+  const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+  const det = e1x * px + e1y * py + e1z * pz;
+  const scale = Math.sqrt((dx * dx + dy * dy + dz * dz) * (e1x * e1x + e1y * e1y + e1z * e1z) * (e2x * e2x + e2y * e2y + e2z * e2z));
   if (!(Math.abs(det) > 1e-9 * Math.max(scale, 1e-300))) return false;
   const inv = 1 / det;
-  const tv = [p0[0] - a[0], p0[1] - a[1], p0[2] - a[2]];
-  const u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) * inv;
-  const qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]];
-  const v = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) * inv;
-  const t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) * inv;
+  const tx = P[s3] - P[a3], ty = P[s3 + 1] - P[a3 + 1], tz = P[s3 + 2] - P[a3 + 2];
   const eps = 1e-7;
-  return u > eps && v > eps && u + v < 1 - eps && t > eps && t < 1 - eps;
+  const u = (tx * px + ty * py + tz * pz) * inv;
+  if (!(u > eps)) return false;
+  const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+  const v = (dx * qx + dy * qy + dz * qz) * inv;
+  if (!(v > eps) || !(u + v < 1 - eps)) return false;
+  const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+  return t > eps && t < 1 - eps;
 }
 
-/** Pairs of the chosen triangles that pass through each other (Dark STL's crossing_pairs_among; pairs found by their centres). */
+/** Whether triangles f and g of T pass through each other (those sharing a corner never do). */
+function trianglesCross(P: ArrayLike<number>, T: ArrayLike<number>, f: number, g: number): boolean {
+  const a0 = T[f * 3], a1 = T[f * 3 + 1], a2 = T[f * 3 + 2], b0 = T[g * 3], b1 = T[g * 3 + 1], b2 = T[g * 3 + 2];
+  if (a0 === b0 || a0 === b1 || a0 === b2 || a1 === b0 || a1 === b1 || a1 === b2 || a2 === b0 || a2 === b1 || a2 === b2) return false;
+  return segmentCrosses(P, a0, a1, b0, b1, b2) || segmentCrosses(P, a1, a2, b0, b1, b2) || segmentCrosses(P, a2, a0, b0, b1, b2)
+    || segmentCrosses(P, b0, b1, a0, a1, a2) || segmentCrosses(P, b1, b2, a0, a1, a2) || segmentCrosses(P, b2, b0, a0, a1, a2);
+}
+
+/** candidate pairs one search tests at most, as in Dark STL; past it each triangle is tested against its nearest few */
+export const MAX_PAIRS = 25_000_000;
+const NEAREST = 16;
+/** grid cells the triangles' boxes may cover in all before the search falls back the same way */
+const MAX_CELLS = 40_000_000;
+
+/**
+ * Pairs of the chosen triangles that pass through each other (Dark STL's
+ * crossing_pairs_among). Two triangles can only cross where their boxes
+ * overlap, so each box is dropped into the cells of a grid about two usual
+ * triangles wide, and only triangles sharing a cell are tested, each pair in
+ * the one cell where the overlap of their boxes starts. When the relief makes
+ * long spikes (boxes over many cells, or cells holding very many), each
+ * triangle is tested against its nearest few by centre instead.
+ */
 export function crossingPairs(P: ArrayLike<number>, T: ArrayLike<number>, faces: ArrayLike<number>): [number, number][] {
   const m = faces.length;
   if (m < 2) return [];
-  const centre = new Float64Array(m * 3), rad = new Float64Array(m);
-  const tri = (f: number, k: number) => [P[T[f * 3 + k] * 3], P[T[f * 3 + k] * 3 + 1], P[T[f * 3 + k] * 3 + 2]];
+  const box = new Float64Array(m * 6), rad = new Float64Array(m);
+  const lo = [Infinity, Infinity, Infinity];
   for (let i = 0; i < m; i++) {
     const f = faces[i];
-    for (let k = 0; k < 3; k++) for (let d = 0; d < 3; d++) centre[i * 3 + d] += P[T[f * 3 + k] * 3 + d] / 3;
-    for (let k = 0; k < 3; k++) { const p = tri(f, k); rad[i] = Math.max(rad[i], Math.hypot(p[0] - centre[i * 3], p[1] - centre[i * 3 + 1], p[2] - centre[i * 3 + 2])); }
+    let r2 = 0;
+    for (let d = 0; d < 3; d++) {
+      const x0 = P[T[f * 3] * 3 + d], x1 = P[T[f * 3 + 1] * 3 + d], x2 = P[T[f * 3 + 2] * 3 + d];
+      const l = Math.min(x0, x1, x2), h = Math.max(x0, x1, x2);
+      box[i * 6 + d] = l; box[i * 6 + 3 + d] = h;
+      if (l < lo[d]) lo[d] = l;
+    }
+    for (let k = 0; k < 3; k++) {
+      let q = 0;
+      for (let d = 0; d < 3; d++) { const c = (P[T[f * 3] * 3 + d] + P[T[f * 3 + 1] * 3 + d] + P[T[f * 3 + 2] * 3 + d]) / 3; const x = P[T[f * 3 + k] * 3 + d] - c; q += x * x; }
+      if (q > r2) r2 = q;
+    }
+    rad[i] = Math.sqrt(r2);
   }
   const sorted = Float64Array.from(rad).sort();
   const usual = sorted[Math.min(m - 1, Math.floor(0.99 * (m - 1)))];
-  const widest = sorted[m - 1]; // not Math.max(...rad): spreading a mesh-sized array overflows the call stack
-  const tree = new KdTree(centre);
-  const ci = new Int32Array(64), cd = new Float64Array(64);
   const out: [number, number][] = [];
-  const crosses = (i: number, j: number) => {
-    const f = faces[i], g = faces[j];
-    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) if (T[f * 3 + a] === T[g * 3 + b]) return false;
-    const A = [tri(f, 0), tri(f, 1), tri(f, 2)], B = [tri(g, 0), tri(g, 1), tri(g, 2)];
-    for (const [one, other] of [[A, B], [B, A]]) for (let k = 0; k < 3; k++) if (segmentCrosses(one[k], one[(k + 1) % 3], other[0], other[1], other[2])) return true;
-    return false;
-  };
+  const cell = Math.max(2 * usual, 1e-9);
+  // the cells each box covers, counted before anything is stored
+  const cellOf = (x: number, d: number) => Math.floor((x - lo[d]) / cell);
+  let covered = 0, nx = 1, ny = 1;
   for (let i = 0; i < m; i++) {
-    const reachI = rad[i] > usual ? rad[i] + widest : 2 * usual;
-    const k = tree.query(centre[i * 3], centre[i * 3 + 1], centre[i * 3 + 2], 64, ci, cd, reachI);
-    for (let x = 0; x < k; x++) { const j = ci[x]; if (j > i && crosses(i, j)) out.push([faces[i], faces[j]]); }
+    const cx = cellOf(box[i * 6 + 3], 0) - cellOf(box[i * 6], 0) + 1, cy = cellOf(box[i * 6 + 4], 1) - cellOf(box[i * 6 + 1], 1) + 1, cz = cellOf(box[i * 6 + 5], 2) - cellOf(box[i * 6 + 2], 2) + 1;
+    covered += cx * cy * cz;
+    nx = Math.max(nx, cellOf(box[i * 6 + 3], 0) + 1); ny = Math.max(ny, cellOf(box[i * 6 + 4], 1) + 1);
+    if (covered > MAX_CELLS) return nearestCrossings(P, T, faces, box);
+  }
+  const keyOf = (ix: number, iy: number, iz: number) => ix + nx * (iy + ny * iz);
+  // cell keys to cell numbers through an open-addressed table, then the members of each cell in one array
+  let size = 1;
+  while (size < covered * 2) size *= 2;
+  const slotKey = new Float64Array(size).fill(-1), slotCell = new Int32Array(size);
+  const keys: number[] = [];
+  const entryCell = new Int32Array(covered), entryFace = new Int32Array(covered);
+  let e = 0;
+  for (let i = 0; i < m; i++) {
+    const x0 = cellOf(box[i * 6], 0), x1 = cellOf(box[i * 6 + 3], 0), y0 = cellOf(box[i * 6 + 1], 1), y1 = cellOf(box[i * 6 + 4], 1), z0 = cellOf(box[i * 6 + 2], 2), z1 = cellOf(box[i * 6 + 5], 2);
+    for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const key = keyOf(x, y, z);
+      let s = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & (size - 1);
+      while (slotKey[s] !== -1 && slotKey[s] !== key) s = (s + 1) & (size - 1);
+      if (slotKey[s] === -1) { slotKey[s] = key; slotCell[s] = keys.length; keys.push(key); }
+      entryCell[e] = slotCell[s]; entryFace[e++] = i;
+    }
+  }
+  const cells = keys.length;
+  const start = new Int32Array(cells + 1);
+  for (let k = 0; k < covered; k++) start[entryCell[k] + 1]++;
+  let pairs = 0;
+  for (let c = 0; c < cells; c++) { const k = start[c + 1]; pairs += (k * (k - 1)) / 2; start[c + 1] += start[c]; }
+  if (pairs > MAX_PAIRS) return nearestCrossings(P, T, faces, box);
+  const member = new Int32Array(covered), fill = start.slice(0, cells);
+  for (let k = 0; k < covered; k++) member[fill[entryCell[k]]++] = entryFace[k];
+  for (let c = 0; c < cells; c++) {
+    const key = keys[c];
+    for (let p = start[c]; p < start[c + 1]; p++) {
+      const i = member[p], bi = i * 6;
+      for (let q = p + 1; q < start[c + 1]; q++) {
+        const j = member[q], bj = j * 6;
+        if (box[bi] > box[bj + 3] || box[bj] > box[bi + 3] || box[bi + 1] > box[bj + 4] || box[bj + 1] > box[bi + 4] || box[bi + 2] > box[bj + 5] || box[bj + 2] > box[bi + 5]) continue;
+        // test each pair once: in the cell holding the low corner of the overlap of their boxes
+        if (keyOf(cellOf(Math.max(box[bi], box[bj]), 0), cellOf(Math.max(box[bi + 1], box[bj + 1]), 1), cellOf(Math.max(box[bi + 2], box[bj + 2]), 2)) !== key) continue;
+        if (trianglesCross(P, T, faces[i], faces[j])) out.push(i < j ? [faces[i], faces[j]] : [faces[j], faces[i]]);
+      }
+    }
+  }
+  return out;
+}
+
+/** Each triangle against its nearest few by centre (the search's fallback when the triangles are long spikes). */
+function nearestCrossings(P: ArrayLike<number>, T: ArrayLike<number>, faces: ArrayLike<number>, box: Float64Array): [number, number][] {
+  const m = faces.length;
+  const centre = new Float64Array(m * 3);
+  for (let i = 0; i < m; i++) for (let d = 0; d < 3; d++) for (let k = 0; k < 3; k++) centre[i * 3 + d] += P[T[faces[i] * 3 + k] * 3 + d] / 3;
+  const k = Math.min(m - 1, NEAREST, Math.max(2, Math.floor(MAX_PAIRS / m)));
+  const tree = new KdTree(centre);
+  const near = new Int32Array(m * (k + 1)).fill(-1), cd = new Float64Array(k + 1);
+  const ci = new Int32Array(k + 1);
+  for (let i = 0; i < m; i++) {
+    const got = tree.query(centre[i * 3], centre[i * 3 + 1], centre[i * 3 + 2], k + 1, ci, cd);
+    for (let x = 0; x < got; x++) near[i * (k + 1) + x] = ci[x];
+  }
+  const out: [number, number][] = [];
+  for (let i = 0; i < m; i++) {
+    for (let x = 0; x <= k; x++) {
+      const j = near[i * (k + 1) + x];
+      if (j < 0 || j === i) continue;
+      if (j < i) { // found from both ends: test it from the lower only
+        let both = false;
+        for (let y = 0; y <= k; y++) if (near[j * (k + 1) + y] === i) { both = true; break; }
+        if (both) continue;
+      }
+      const bi = i * 6, bj = j * 6;
+      if (box[bi] > box[bj + 3] || box[bj] > box[bi + 3] || box[bi + 1] > box[bj + 4] || box[bj + 1] > box[bi + 4] || box[bi + 2] > box[bj + 5] || box[bj + 2] > box[bi + 5]) continue;
+      if (trianglesCross(P, T, faces[i], faces[j])) out.push(faces[i] < faces[j] ? [faces[i], faces[j]] : [faces[j], faces[i]]);
+    }
   }
   return out;
 }

@@ -13,11 +13,10 @@ import { join } from 'node:path';
 import { writeFileSync, readFileSync } from 'node:fs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
-// tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
-const TAB_OF = { clean: 'repair', finish: 'repair', 'textures-advanced': 'textures' };
+// tab (one view since the Basic and Advanced parts were joined); every fold opened, so the checks reach what is in them
+const TAB_OF = { clean: 'repair', finish: 'repair' };
 async function goTab(page, t) {
   await page.click(`#tabs button[data-tab="${TAB_OF[t] ?? t}"]`);
-  if (t === 'textures' || t === 'textures-advanced') await page.click(`#tex-subtabs button[data-sub="${t === 'textures' ? 'basic' : 'advanced'}"]`);
   await openFolds(page);
 }
 const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
@@ -71,8 +70,8 @@ export async function smokePicture({ page, check, open, out }) {
   // the paint taken off
   await page.evaluate(() => { const p = window.modelPainter.paint; p.snapshot('clear'); p.restore(new Uint8Array(p.count), new Map(), true); });
 
-  // Paint from a photo (on the Texture tab's Advanced part): the picture added, lined up as it is (it is the view), in the model's own colours
-  await goTab(page, 'textures-advanced');
+  // Paint from a photo (under From a picture on the Texture tab): the picture added, lined up as it is (it is the view), in the model's own colours
+  await goTab(page, 'textures');
   await page.click('#photo-paint');
   check(await page.isVisible('#photo-panel'), 'Paint from a photo opens its panel over the view');
   await page.setInputFiles('#photo-file', photoPath);

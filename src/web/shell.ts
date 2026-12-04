@@ -2,7 +2,7 @@
 // heading the summary, open or shut as it was left), the side panels shut and
 // opened again (both remembered; the settings panel's button is at the foot
 // of the tool rail, which stays), the right panel's History and Export tabs,
-// the Texture tab's Basic and Advanced, and the Model tools on the rail
+// and the Model tools on the rail
 // (Resize, Rotate, Flip, Mirror), each a small popover beside its button with
 // the Model tab's controls, kept in step with them.
 

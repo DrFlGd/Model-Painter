@@ -44,6 +44,7 @@ import { smokePicture } from './smoke-picture.mjs';
 import { smokeMixing } from './smoke-mixing.mjs';
 import { smokeTexture } from './smoke-texture.mjs';
 import { smokeRemesh } from './smoke-remesh.mjs';
+import { smokeDisplaceView } from './smoke-displace-view.mjs';
 import { smokeSelect } from './smoke-select.mjs';
 import { smokeScene } from './smoke-scene.mjs';
 import { smokePaint2 } from './smoke-paint2.mjs';
@@ -55,11 +56,10 @@ import { smokeHandles } from './smoke-handles.mjs';
 import { smokeRings } from './smoke-rings.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
-// tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
-const TAB_OF = { clean: 'repair', finish: 'repair', 'textures-advanced': 'textures' };
+// tab (one view since the Basic and Advanced parts were joined); every fold opened, so the checks reach what is in them
+const TAB_OF = { clean: 'repair', finish: 'repair' };
 async function goTab(page, t) {
   await page.click(`#tabs button[data-tab="${TAB_OF[t] ?? t}"]`);
-  if (t === 'textures' || t === 'textures-advanced') await page.click(`#tex-subtabs button[data-sub="${t === 'textures' ? 'basic' : 'advanced'}"]`);
   await openFolds(page);
 }
 const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
@@ -127,7 +127,7 @@ const obj = ['mtllib cube.mtl', ...C.map((p) => `v ${p.map((v) => v * s).join(' 
   ...QUADS.map((q) => `f ${q.map((v, k) => `${v + 1}/${k + 1}`).join(' ')}`)].join('\n');
 writeFileSync(join(out, 'cube.obj'), obj);
 writeFileSync(join(out, 'cube.mtl'), 'newmtl Body\nKd 1 1 1\nmap_Kd quarters.png\n');
-// for Texture's Advanced part: the cube with two textured materials, three sides each, the second in yellow and purple
+// for Edit material on Texture: the cube with two textured materials, three sides each, the second in yellow and purple
 // stripes (left and right halves), to paint one material on its own
 writeFileSync(join(out, 'stripes.png'), png(64, 64, (x) => (x < 32 ? [240, 200, 30, 255] : [120, 40, 160, 255])));
 writeFileSync(join(out, 'two.obj'), ['mtllib two.mtl', ...C.map((p) => `v ${p.map((v) => v * s).join(' ')}`), ...UV.map((t) => `vt ${t.join(' ')}`),
@@ -1773,8 +1773,8 @@ await smokePicture({ page, check, open, out });
 // colour mixing: Prepare texture choosing colour mixes, recipes loaded from a file, the Bambu mixing 3MF (P3C) and a project keeping them (smoke-mixing.mjs)
 await smokeMixing({ page, check, open, out, unzip });
 
-// the Texture tab: the colours planned on Basic as chips (changed, left out, chosen afresh, in colour mixing too, kept
-// by a project), and Advanced painting one material of two on its own, merged into the paint there (smoke-texture.mjs)
+// the Texture tab: the colours planned as chips (changed, left out, chosen afresh, in colour mixing too, kept
+// by a project), and Edit material painting one material of two on its own, merged into the paint there (smoke-texture.mjs)
 await smokeTexture({ page, check, open, out, unzip });
 
 // printing: My filaments, the palette matched to the catalogue and undone, the shopping list, a palette suggested;
@@ -2321,6 +2321,8 @@ await smokeTexture({ page, check, open, out, unzip });
   check(reopened.n === displaced.n && Math.abs(reopened.height - displaced.height) < 1e-3 && reopened.uvs, `a project keeps the displaced model: ${JSON.stringify(reopened)}`);
   // Refine mesh and Displace on a plate of two materials as Dark STL exports one (smoke-remesh.mjs)
   await smokeRemesh({ page, check, open, out, png });
+  // Displace's Show on the model: the maps, or the relief they make, drawn on the plate (smoke-displace-view.mjs)
+  await smokeDisplaceView({ page, check, open, out });
   // no lithophane maker in the app any more (core/lithophane.ts and its worker job stay, with their unit test)
   check(!(await page.$('#relief-litho-run')) && !(await page.$('#litho-more')), 'no lithophane maker on any tab');
 }

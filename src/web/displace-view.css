@@ -1,0 +1,13 @@
+/* Remesh, Displace: Show on the model (displace-view.ts) */
+.displace-view { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.displace-view-bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
+.displace-view-bar #displace-view-on { flex: 1 1 auto; min-width: 0; min-height: 32px; justify-content: flex-start; gap: 5px; padding: 0 7px 0 6px; font-size: 12px; }
+.displace-view-bar #displace-view-on .ic { width: 18px; height: 18px; }
+.displace-view-bar .segmented { flex: none; margin-left: auto; padding: 2px; gap: 2px; }
+.displace-view-bar .segmented button { flex: none; min-height: 28px; padding: 0 6px; font-size: 12px; }
+.displace-view-legend { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 11.5px; color: var(--muted); }
+.displace-view-legend i { height: 8px; border-radius: 4px; background: linear-gradient(90deg, #000 0%, #808080 50%, #fff 100%); box-shadow: inset 0 0 0 1px var(--line); }
+#displace-view-info { margin: 0; }
+#displace-view-info:empty { display: none; }
+.relief-mat-head .displace-eye { flex: none; width: 28px; min-width: 28px; min-height: 28px; padding: 0; margin-left: auto; color: var(--muted); }
+.relief-mat-head .displace-eye[aria-pressed='true'] { color: var(--accent-ink); background: var(--accent-soft); }

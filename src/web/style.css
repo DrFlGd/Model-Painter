@@ -132,8 +132,6 @@ input[type='number'], .unit, .kv, .val, output, .model-stats, .vol, .share, .tab
 .app.right-collapsed .right .rail-label { display: block; writing-mode: vertical-rl; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); }
 .app.right-collapsed .right .collapse svg { transform: scaleX(-1); }
 .app.right-collapsed .right { overflow: hidden; scrollbar-gutter: auto; }
-/* a tab's own parts (Texture: Basic and Advanced) */
-.sub-strip { padding: 12px 16px 2px; }
 .tab-note { padding: 10px 16px 0; margin: 0; }
 
 .stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--view); }
@@ -354,6 +352,11 @@ button.danger { color: var(--err); }
 .material-row { display: flex; gap: 6px; align-items: center; }
 .material-row select { flex: 1; min-height: 28px; margin: 0; padding: 2px 6px; font-size: 12.5px; }
 .material-row button { min-height: 28px; padding: 0 8px; font-size: 12px; }
+.material-edit-row { grid-column: 2; justify-content: space-between; }
+.material-edit-row .material-edit { min-height: 30px; padding: 0 10px 0 8px; font-size: 12.5px; gap: 6px; }
+.material-edit-row .material-edit .ic { color: var(--accent); }
+.material-edit-row .material-edit:disabled .ic { color: inherit; }
+.material-state { color: var(--muted); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 
 .plan-colours { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .plan-colours:empty { display: none; }
@@ -633,22 +636,7 @@ canvas.picking-faces { cursor: crosshair; }
 .relief-applied .actions button { min-height: 30px; font-size: 12px; padding: 0 8px; }
 #history-step .history { max-height: none; }
 
-/* ---------- Texture, Advanced: the materials to pick one from ---------- */
-.pick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.pick-list li[role='option'] { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; }
-.pick-list li[role='option']:hover { background: var(--panel-2); }
-.pick-list li.selected { border-color: var(--select); background: var(--select-soft); }
-.pick-swatch { flex: none; width: 18px; height: 18px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%); }
-.pick-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.pick-name small { display: block; color: var(--muted); font-size: 11.5px; }
-.pick-thumb { flex: none; width: 36px; height: 36px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel-2); display: grid; place-items: center; overflow: hidden; font-size: 10px; color: var(--faint); }
-.pick-thumb canvas { width: 100%; height: 100%; display: block; }
-.pick-name .pick-state { color: var(--faint); }
-.pick-name .pick-state.done { color: var(--muted); font-weight: 600; }
-.pick-choose { flex: none; max-width: 42%; }
-.pick-choose select, .pick-choose button { min-height: 26px; margin: 0; padding: 0 6px; font-size: 12px; max-width: 100%; }
-
-/* ---------- Texture, Basic: the mode as a segmented choice of radio buttons, the planned colours as chips ---------- */
+/* ---------- Texture: the mode as a segmented choice of radio buttons, the planned colours as chips ---------- */
 .segmented.radios label { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; min-height: 28px; padding: 2px 8px; border-radius: 6px; color: var(--muted); text-align: center; font-size: 12.5px; line-height: 1.25; cursor: pointer; }
 .segmented.radios input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
 .segmented.radios label:has(input:checked) { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 12%); }

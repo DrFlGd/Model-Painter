@@ -23,7 +23,7 @@ import type { FinishedModel, FinishSource } from '../finish-map.ts';
 import { cornerNormals, fromIndexed, vertexNormals, surfaceArea, edgeForVertexCount, type RMesh, type Progress } from './rmesh.ts';
 import { subdivideToVertexCount } from './subdivide.ts';
 import { isotropicRemesh } from './isotropic.ts';
-import { detectConvention, greyHeights, normalSlopes, slopeBias, gaussian, heightFromNormalMap, sampleBicubic, texelWorldSize, type Grid } from './maps.ts';
+import { detectConvention, readableNormal, greyHeights, normalSlopes, slopeBias, gaussian, heightFromNormalMap, sampleBicubic, texelWorldSize, type Grid } from './maps.ts';
 import { integrateOnMesh, type SlopeLayer } from './integrate.ts';
 import { seamConsistentHeights } from './seams.ts';
 import { keepThinParts, type ThinInfo } from './room.ts';
@@ -96,6 +96,33 @@ export interface DecodedMaps {
   detailNormal?: { pic: Picture; repeat?: [number, number]; offset?: [number, number]; strength?: number; green?: GreenConvention };
 }
 
+/**
+ * The map a material's heights come from, by Heights from (`source`): its
+ * height map where it has one, else its normal map ('auto'); only one kind;
+ * or none. Displace and the view of it on Remesh (relief-view.ts) both ask here.
+ */
+export function chosenMaps(mm: DecodedMaps, source: DisplaceSettings['source']): { height?: DecodedMaps['height']; normal?: DecodedMaps['normal'] } {
+  if (source === 'none') return {};
+  const height = source !== 'normal' ? mm.height : undefined;
+  const normal = source !== 'height' && !height ? mm.normal : undefined;
+  return { height, normal };
+}
+
+/**
+ * A normal map as an ordinary tangent-space one (X moved out of alpha when
+ * kept there), or none when it can't be read as one, with a note saying so:
+ * `what` names the map, `left` says what happens instead.
+ */
+export function readableMap<M extends { pic: Picture }>(map: M | undefined, what: string, left: string, notes: string[]): M | undefined {
+  if (!map) return undefined;
+  const r = readableNormal(map.pic);
+  if (r.unreadable) {
+    notes.push(`${what} doesn't read as a normal map: most of it leans steeply one way, where a normal map is mostly flat. Its red channel likely holds something else (models exported by Dark STL before 0.63.1 can have this). ${left} Choose another map for it, or export the model again from a newer Dark STL.`);
+    return undefined;
+  }
+  return r.swizzled ? { ...map, pic: r.pic } : map;
+}
+
 export interface DisplaceSettings {
   /** vertices of the evened-out mesh */
   targetVertices: number;
@@ -138,6 +165,8 @@ export interface DisplaceSettings {
   maxDisplacement: number;
   /** triangles to simplify the result to, 0 to keep it as it is */
   simplifyTo: number;
+  /** the materials' names, for the notes (material 1, 2… when not given) */
+  materialNames?: string[];
 }
 
 export const DISPLACE_DEFAULTS: DisplaceSettings = {
@@ -201,6 +230,8 @@ export function reliefHeights(source: RMesh, carrier: RMesh, maps: Map<number, D
   const P = source.positions, T = source.triangles, UV = source.uvs;
   const slopes = new Map<number, SlopeLayer>(), fields = new Map<number, Field>(), extras = new Map<number, Field>();
   let screen = 0, zeroed = 0;
+  const readable = <M extends { pic: Picture }>(map: M | undefined, what: string, left: string) => readableMap(map, what, left, notes);
+  const nameOf = (mat: number) => s.materialNames?.[mat] || `material ${mat + 1}`;
   const materials = new Set<number>(source.material);
   if (s.source === 'none') return { heights: new Float64Array(n), notes, used };
   // a normal map's convention: forced, as the file states it, or read from the picture
@@ -219,8 +250,9 @@ export function reliefHeights(source: RMesh, carrier: RMesh, maps: Map<number, D
     if (k0 === 0) { if (mm.normal || mm.height) zeroed++; continue; }
     const strength = s.strength * k0;
     const faces = facesOf(source, mat);
-    const height = s.source !== 'normal' ? mm.height : undefined;
-    const normal = s.source !== 'height' && !height ? mm.normal : undefined;
+    const chosen = chosenMaps(mm, s.source);
+    const height = chosen.height;
+    const normal = readable(chosen.normal, `The normal map of ${nameOf(mat)}`, 'That material is left flat.');
     if (height) {
       const rep = height.repeat ?? [1, 1], off = height.offset ?? [0, 0];
       const texel = texelWorldSize(P, T, faces, UV, height.pic.width, height.pic.height, rep);
@@ -232,7 +264,7 @@ export function reliefHeights(source: RMesh, carrier: RMesh, maps: Map<number, D
     } else if (normal) {
       const rep = normal.repeat ?? [1, 1], off = normal.offset ?? [0, 0];
       const texel = texelWorldSize(P, T, faces, UV, normal.pic.width, normal.pic.height, rep);
-      let { p, q } = normalSlopes(normal.pic, greenOf(normal.pic, normal.green, `The normal map of material ${mat + 1}`));
+      let { p, q } = normalSlopes(normal.pic, greenOf(normal.pic, normal.green, `The normal map of ${nameOf(mat)}`));
       const [bp, bq] = slopeBias(p, q);
       if (bp || bq) for (let i = 0; i < p.data.length; i++) { p.data[i] -= bp; q.data[i] -= bq; }
       if (s.prefilter && texel > 0 && (0.5 * spacing) / texel > 0.6) { p = gaussian(p, (0.5 * spacing) / texel, 'wrap'); q = gaussian(q, (0.5 * spacing) / texel, 'wrap'); }
@@ -240,10 +272,11 @@ export function reliefHeights(source: RMesh, carrier: RMesh, maps: Map<number, D
       screen = Math.max(screen, s.detailFraction * Math.max(p.width, p.height) * texel);
       used.push(mat);
     }
-    if (s.detail && mm.detailNormal && (height || normal)) {
-      const d = mm.detailNormal, rep = d.repeat ?? [1, 1], off = d.offset ?? [0, 0];
+    const detail = s.detail && (height || normal) ? readable(mm.detailNormal, `The detail normal map of ${nameOf(mat)}`, 'Its detail is left out.') : undefined;
+    if (detail) {
+      const d = detail, rep = d.repeat ?? [1, 1], off = d.offset ?? [0, 0];
       const texel = texelWorldSize(P, T, faces, UV, d.pic.width, d.pic.height, rep);
-      const g = heightFromNormalMap(d.pic, greenOf(d.pic, d.green ?? normal?.green, `The detail normal map of material ${mat + 1}`), 0.125);
+      const g = heightFromNormalMap(d.pic, greenOf(d.pic, d.green ?? normal?.green, `The detail normal map of ${nameOf(mat)}`), 0.125);
       const k = texel * strength * s.detailStrength * (d.strength ?? 1);
       for (let i = 0; i < g.data.length; i++) g.data[i] *= k;
       extras.set(mat, { world: blurred(g, texel, spacing, s.prefilter), repeat: rep, offset: off });
