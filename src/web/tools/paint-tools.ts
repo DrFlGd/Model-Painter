@@ -682,10 +682,10 @@ export class PaintTools {
     if (!paint || this.points.length < 2) { this.host.status('A line needs two points at least.'); return; }
     const t0 = performance.now();
     const pts: number[] = [];
-    this.paths.forEach((p, i) => { if (p) pts.push(...(i ? p.slice(3) : p)); });
+    this.paths.forEach((p, i) => { if (p) for (let k = i ? 3 : 0; k < p.length; k++) pts.push(p[k]); });
     if (this.lineClosed.input.checked && this.points.length > 2) {
       const back = surfacePath(paint, this.points[this.points.length - 1], this.points[0]);
-      if (back) pts.push(...back.slice(3));
+      if (back) for (let k = 3; k < back.length; k++) pts.push(back[k]);
     }
     const width = this.lineWidth.value();
     const index = new SegmentIndex(pathSegments(pts));

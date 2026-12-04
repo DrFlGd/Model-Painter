@@ -30,6 +30,7 @@ import type { Grid } from '../core/relief/maps.ts';
 import { reliefClasses, type ColourHeight } from '../core/relief/relief-classes.ts';
 import { PATTERNS, patternGrid, pictureGrid, type PatternId } from '../core/relief/patterns.ts';
 import type { Projection } from '../core/relief/texture-relief.ts';
+import { TexturedView, type MaterialLook } from './textured.ts';
 import './relief.css';
 
 export interface ReliefHost {
@@ -58,6 +59,8 @@ export interface ReliefHost {
   addTexture(t: ListedTexture): string;
   /** hides the model while a preview is shown in its place */
   hideModel(hidden: boolean): void;
+  /** how the model is shown now (the bar under the view), which a preview follows, and each material's look when textured */
+  look(): PreviewLook;
   status(text: string): void;
   progress(text: string | null, fraction?: number, cancel?: () => void): void;
 }
@@ -77,6 +80,9 @@ export interface MaterialChoice { strength?: number; maps?: Partial<Record<MapKi
 
 /** What the tab keeps in a project beside its inputs: the colours' heights and the materials' choices for Displace. */
 export interface ReliefState { colours: (ColourHeight | null)[]; materials?: (MaterialChoice | null)[] }
+
+/** The look chosen under the view: Painted, Textured, Untextured or Vertex colours, and the materials' looks for Textured. */
+export interface PreviewLook { kind: 'painted' | 'textured' | 'untextured' | 'vertex'; materials: MaterialLook[] }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string, lo: number, hi: number, d: number) => { const v = Number($<HTMLInputElement>(id).value); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
@@ -149,6 +155,14 @@ class Drawn {
 }
 
 const srgb = (c: RGB): [number, number, number] => [(c[0] / 255) ** 2.2, (c[1] / 255) ** 2.2, (c[2] / 255) ** 2.2];
+/** the bare shape's grey, as Untextured shows the model */
+const BARE: RGB = [205, 205, 205];
+
+/** What each button of the tab is called in a message beside it. */
+const RUN_NAME: Record<string, string> = {
+  'relief-refine-run': 'Refine mesh', 'relief-displace-run': 'Displace', 'relief-simplify-run': 'Simplify',
+  'relief-colours-run': 'Colour-based texture', 'relief-texture-run': 'Bump mesh', 'relief-thickness-run': 'Show thickness',
+};
 
 /** A picture shrunk (by averaging) to at most `most` across, as a pattern. */
 function shrunkGrid(pic: Picture, most = 512): Grid {
@@ -170,6 +184,10 @@ export class ReliefTab {
   /** the material and kind of map a picture from a file is being chosen for */
   private fileFor: { material: number; kind: MapKind } | null = null;
   private preview: Drawn;
+  /** the preview in the model's textures or vertex colours, when the look under the view asks for them */
+  private previewTextured: TexturedView | null = null;
+  /** how the preview is drawn now ('' for not drawn) */
+  private drawnAs = '';
   private thick: Drawn;
   private pending: { model: FinishedModel; what: string; inlays?: InlayPart[] } | null = null;
   private inlaysOf = new Map<number, InlayPart[]>();
@@ -196,7 +214,7 @@ export class ReliefTab {
     $('relief-simplify-run').onclick = () => void this.makeSimplify();
     $('relief-thickness-run').onclick = () => void this.showThickness();
     $('relief-apply').onclick = () => this.apply();
-    $('relief-discard').onclick = () => { this.discard(); host.status('The preview is gone; the model is as it was.'); };
+    $('relief-discard').onclick = () => { this.discard(); this.clearOutcomes(); host.status('The preview is gone; the model is as it was.'); };
     $('relief-undo').onclick = () => { this.discard(); if (host.undo()) host.status('The last step is undone.'); this.render(); };
     $('relief-restart').onclick = () => { this.discard(); const t = host.target(); if (host.restart()) host.status(`Back to the ${t?.watertight ? 'edited model' : 'model as opened'} as it was before the steps listed.`); this.render(); };
   }
@@ -321,10 +339,12 @@ export class ReliefTab {
     $('relief-restart').textContent = t && !t.watertight ? 'Back to the model as opened' : 'Back to the edited model';
   }
 
-  private async run<T>(what: string, job: (progress: (f: number, t: string) => void) => Promise<T>): Promise<T | null> {
+  /** `button`: the one pressed, beside which a failure is shown. */
+  private async run<T>(what: string, button: string, job: (progress: (f: number, t: string) => void) => Promise<T>): Promise<T | null> {
     if (this.host.jobs.busy) { this.host.status('Wait for the work going on to finish (or stop it).'); return null; }
     this.discard();
     this.thick.clear();
+    this.clearOutcomes();
     const t0 = performance.now();
     this.host.progress(`${what}…`, 0.01, () => this.host.jobs.cancel());
     await frame();
@@ -333,22 +353,58 @@ export class ReliefTab {
       this.host.status(`${what}: done in ${((performance.now() - t0) / 1000).toFixed(1)} s.`);
       return out;
     } catch (e) {
-      const msg = (e as Error).message ?? String(e);
-      this.host.status(msg === 'Stopped' ? `${what}: stopped.` : `${what} failed: ${msg}`);
+      const msg = (e as Error)?.message ?? String(e);
+      if (msg === 'Stopped') this.host.status(`${what}: stopped.`);
+      else {
+        this.host.status(`${what} failed: ${msg}`);
+        this.failed(button, msg);
+      }
       return null;
     } finally {
       this.host.progress(null);
     }
   }
 
+  /** The message box under a button's row (made the first time). */
+  private outcome(button: string): HTMLElement {
+    const id = `${button}-outcome`;
+    let box = document.getElementById(id);
+    if (!box) {
+      box = h('div', { id, class: 'relief-outcome', 'aria-live': 'polite' });
+      $(button).closest('.actions')!.after(box);
+    }
+    return box;
+  }
+
+  /** A failure in red under the button pressed, in plain words, the message itself under Details. */
+  private failed(button: string, message: string): void {
+    const name = RUN_NAME[button] ?? 'It';
+    const box = this.outcome(button);
+    box.className = 'relief-outcome fail';
+    box.setAttribute('role', 'alert');
+    box.replaceChildren(
+      h('p', null, `${name} stopped: it couldn't be finished on this model, so nothing was changed.`),
+      h('details', null, h('summary', null, 'Details'), h('code', null, message)));
+  }
+
+  /** A word under the button pressed that isn't a failure (Displace moved nothing, say). */
+  private note(button: string, text: string): void {
+    const box = this.outcome(button);
+    box.className = 'relief-outcome note';
+    box.removeAttribute('role');
+    box.replaceChildren(h('p', null, text));
+  }
+
+  private clearOutcomes(): void {
+    for (const el of document.querySelectorAll<HTMLElement>('#tab-relief .relief-outcome')) { el.className = 'relief-outcome'; el.removeAttribute('role'); el.replaceChildren(); }
+  }
+
   /** Shows a result in place of the model until it is applied or discarded. */
   private showPending(model: FinishedModel, what: string, notes: string[], inlays?: InlayPart[]): void {
-    const palette = this.host.palette();
-    const grey: [number, number, number] = [0.6, 0.6, 0.6];
-    const pc = model.paint?.colour;
-    this.preview.show(model.mesh.positions, model.mesh.triangles, (f) => (pc ? srgb(palette[pc[f]] ?? palette[0]) : grey));
     this.host.hideModel(true);
     this.pending = { model, what, inlays };
+    this.drawnAs = '';
+    this.drawPending();
     const n = model.mesh.triangles.length / 3;
     $('relief-preview-text').textContent = `${what}: ${plural(n, 'triangle')}${inlays?.length ? `, ${plural(inlays.length, 'inlay')}` : ''}.`;
     $('relief-notes').replaceChildren(...notes.map((x) => h('li', null, x)));
@@ -357,10 +413,59 @@ export class ReliefTab {
     $('relief-preview').scrollIntoView?.({ block: 'start' });
   }
 
+  /**
+   * Draws the preview as the look under the view asks, as the model would be
+   * drawn: Untextured bare grey, Painted in the paint, Textured in the
+   * textures and Vertex colours in its vertex colours (when it kept its UVs or
+   * colours; in the paint otherwise).
+   */
+  private drawPending(): void {
+    const p = this.pending;
+    if (!p) return;
+    const look = this.host.look(), m = p.model;
+    const as = look.kind === 'untextured' ? 'bare'
+      : look.kind === 'textured' && m.uvs ? 'textured'
+        : look.kind === 'vertex' && m.vertexColours ? 'vertex' : 'paint';
+    if (as === this.drawnAs) return;
+    this.dropTextured();
+    this.preview.clear();
+    this.drawnAs = as;
+    if (as === 'textured' || as === 'vertex') {
+      const materials = this.host.target()?.model.materials ?? [];
+      // drawn as the model shown is: the same materials, their textures laid on by the UVs the preview kept
+      const shape = { mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours, faceMaterial: m.faceMaterial, materials: materials.length ? materials : [{ name: '' }] } as unknown as ImportedModel;
+      const looks: MaterialLook[] = as === 'vertex' ? shape.materials.map(() => ({ vertex: true })) : look.materials;
+      this.previewTextured = new TexturedView(shape, looks);
+      this.previewTextured.object.name = 'relief-preview';
+      this.host.stage.extras.add(this.previewTextured.object);
+      this.host.stage.render();
+      return;
+    }
+    const palette = this.host.palette();
+    const grey = srgb(BARE);
+    const pc = as === 'paint' ? m.paint?.colour : null;
+    this.preview.show(m.mesh.positions, m.mesh.triangles, (f) => (pc ? srgb(palette[pc[f]] ?? palette[0]) : grey));
+  }
+
+  private dropTextured(): void {
+    if (!this.previewTextured) return;
+    this.host.stage.extras.remove(this.previewTextured.object);
+    this.previewTextured.dispose();
+    this.previewTextured = null;
+    this.host.stage.render();
+  }
+
+  /** The look under the view changed: the preview, if one is up, follows it. */
+  restyle(): void { this.drawPending(); }
+
+  /** The mesh of the preview shown in place of the model (Wireframe and Overhangs draw over it), or null. */
+  previewMesh(): FinishedModel['mesh'] | null { return this.pending?.model.mesh ?? null; }
+
   private apply(): void {
     const p = this.pending;
     if (!p) return;
     this.discard();
+    this.clearOutcomes();
     const id = this.host.replace(p.model, p.what);
     if (p.inlays?.length) this.inlaysOf.set(id, p.inlays);
     this.host.status(`${p.what} applied${p.inlays?.length ? `; ${plural(p.inlays.length, 'inlay')} go into Split by colour` : ''}. Undo last, under Model steps on History, takes it back.`);
@@ -368,8 +473,10 @@ export class ReliefTab {
   }
 
   private discard(): void {
-    if (!this.pending && !this.preview.shown) return;
+    if (!this.pending && !this.preview.shown && !this.previewTextured) return;
     this.preview.clear();
+    this.dropTextured();
+    this.drawnAs = '';
     this.pending = null;
     this.host.hideModel(false);
     if (this.active) $('relief-preview').classList.add('hidden');
@@ -387,7 +494,7 @@ export class ReliefTab {
     const straighten = $<HTMLInputElement>('relief-straighten').checked ? 3 : 0;
     const clearance = num('relief-clearance', 0, 2, 0.15);
     const original: FinishSource = { ...src, paint: null };
-    const out = await this.run('Raising and sinking the colours', (p) => this.host.jobs.reliefColours(original, { mesh: { positions: baked.mesh.positions, triangles: baked.mesh.triangles }, source: Uint32Array.from(baked.source), colour: Uint8Array.from(baked.faceMaterial), cls }, classes, clearance, straighten, p));
+    const out = await this.run('Raising and sinking the colours', 'relief-colours-run', (p) => this.host.jobs.reliefColours(original, { mesh: { positions: baked.mesh.positions, triangles: baked.mesh.triangles }, source: Uint32Array.from(baked.source), colour: Uint8Array.from(baked.faceMaterial), cls }, classes, clearance, straighten, p));
     if (!out) return;
     const notes = [...out.notes];
     if (byStamps) notes.push(`Stamps set the height of ${plural(byStamps, 'triangle')}.`);
@@ -434,7 +541,7 @@ export class ReliefTab {
       simplifyTo: Math.round(num('relief-texture-simplify', 0, 5000, 0) * 1000),
     };
     const name = $<HTMLSelectElement>('relief-pattern').selectedOptions[0]?.textContent ?? 'Pattern';
-    const out = await this.run(`Bump mesh (${name.toLowerCase()})`, (p) => this.host.jobs.textureRelief(src, pattern, area, settings, p));
+    const out = await this.run(`Bump mesh (${name.toLowerCase()})`, 'relief-texture-run', (p) => this.host.jobs.textureRelief(src, pattern, area, settings, p));
     if (out) this.showPending(out.model, `Bump mesh: ${name.toLowerCase()}, ${settings.scale} mm, ${settings.depth} mm deep`, out.notes);
   }
 
@@ -595,7 +702,7 @@ export class ReliefTab {
     const src = this.source();
     if (!src) return;
     const r = this.refineSettings();
-    const out = await this.run(`Refine mesh (${r.method === 'isotropic' ? 'isotropic remeshing' : 'adaptive subdivision'})`, (p) => this.host.jobs.displace(src, [], { ...r, source: 'none' }, p));
+    const out = await this.run(`Refine mesh (${r.method === 'isotropic' ? 'isotropic remeshing' : 'adaptive subdivision'})`, 'relief-refine-run', (p) => this.host.jobs.displace(src, [], { ...r, source: 'none' }, p));
     if (out) this.showPending(out.model, refinedName(r.method, out.vertices), out.notes);
   }
 
@@ -649,13 +756,16 @@ export class ReliefTab {
       maxDisplacement: num('relief-d-max', 0, 100, 0),
       simplifyTo: Math.round(num('relief-d-simplify', 0, 5000, 0) * 1000),
     };
-    const out = await this.run(none ? 'Refine mesh' : plan.keep ? 'Displace' : 'Refine mesh and Displace', (p) => this.host.jobs.displace(src, maps, settings, p, overrides));
+    const out = await this.run(none ? 'Refine mesh' : plan.keep ? 'Displace' : 'Refine mesh and Displace', 'relief-displace-run', (p) => this.host.jobs.displace(src, maps, settings, p, overrides));
     if (!out) return;
     // displaced as it is: no word of the mesh kept as it is
     const notes = plan.keep ? out.notes.filter((x) => !/so its mesh is kept as it is/.test(x)) : out.notes;
     const what = out.most > 0 ? `Displaced by its maps (${plural(out.vertices, 'vertex')}, up to ${out.most.toFixed(2)} mm)`
       : plan.keep ? `Displaced by its maps (${plural(out.vertices, 'vertex')}, nothing moved)` : refinedName(plan.settings.method, out.vertices);
     this.showPending(out.model, what, notes);
+    if (!none && !(out.most > 0)) this.note('relief-displace-run', plan.keep
+      ? 'Displace finished, but nothing moved: the maps give this model no relief. Check each material\'s maps and strength above.'
+      : 'Displace finished, but nothing moved: the mesh was only refined. Check each material\'s maps and strength above.');
   }
 
   private async makeSimplify(): Promise<void> {
@@ -663,7 +773,7 @@ export class ReliefTab {
     if (!src) return;
     const target = Math.round(num('relief-simplify-to', 1, 5000, 100) * 1000);
     if (target >= src.mesh.triangles.length / 3) { this.host.status(`It has ${plural(src.mesh.triangles.length / 3, 'triangle')} already.`); return; }
-    const out = await this.run('Simplifying', (p) => this.host.jobs.simplify(src, target, p));
+    const out = await this.run('Simplifying', 'relief-simplify-run', (p) => this.host.jobs.simplify(src, target, p));
     if (out) this.showPending(out, `Simplified to ${plural(out.mesh.triangles.length / 3, 'triangle')}`, ['Paint borders, UV seams and sharp edges are kept.']);
   }
 
@@ -672,7 +782,7 @@ export class ReliefTab {
     const w = this.host.target();
     if (!w) return;
     const mesh = { positions: w.model.mesh.positions.slice(), triangles: w.model.mesh.triangles.slice() };
-    const t = await this.run('Measuring the walls', (p) => this.host.jobs.thickness(mesh, p));
+    const t = await this.run('Measuring the walls', 'relief-thickness-run', (p) => this.host.jobs.thickness(mesh, p));
     if (!t) return;
     const min = num('relief-min-wall', 0.1, 20, 1.2);
     // red under the least wall, amber to twice it, green beyond

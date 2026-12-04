@@ -41,6 +41,8 @@ export class OrientTools {
   readonly printerElement: HTMLElement;
   private fit: HTMLElement;
   private info: HTMLElement;
+  /** after the rings of Rotate in the view go up or down */
+  onFree: ((on: boolean) => void) | null = null;
 
   constructor(private host: OrientHost) {
     const st = host.stage;
@@ -126,8 +128,13 @@ export class OrientTools {
     this.moved();
   }
 
-  private setFree(on: boolean) {
+  /** Whether the rings of Rotate in the view are up. */
+  get free(): boolean { return this.freeOn; }
+
+  /** Puts the rings of Rotate in the view up or down. */
+  setFree(on: boolean) {
     const mesh = this.host.mesh();
+    const was = this.freeOn;
     this.freeOn = on && !!mesh;
     const b = document.getElementById('turn-free');
     b?.setAttribute('aria-pressed', String(this.freeOn));
@@ -142,6 +149,7 @@ export class OrientTools {
       this.host.stage.extras.remove(this.controls.getHelper());
     }
     this.host.stage.render();
+    if (this.freeOn !== was) this.onFree?.(this.freeOn);
   }
 
   private placePivot() {

@@ -393,10 +393,11 @@ export function findSheets(m: MeshLike, thickness: number, progress?: Progress, 
     for (let f = 0; f < n; f++) if (thin[f]) selAll.push(f);
     for (const sel of groupsOf(labels, selAll)) {
       const t: number[] = [];
-      for (const f of sel) if (Number.isFinite(thick[f])) t.push(thick[f]);
+      let thickest = -Infinity;
+      for (const f of sel) if (Number.isFinite(thick[f])) { t.push(thick[f]); thickest = Math.max(thickest, thick[f]); }
       if (!t.length) continue;
       const kind = median(t) <= two ? 'two-sided' : 'thin';
-      regions.push({ kind, faces: sel, area: sum(sel), thickness: Math.max(...t), centre: centreOf(sel) });
+      regions.push({ kind, faces: sel, area: sum(sel), thickness: thickest, centre: centreOf(sel) });
     }
   }
   // biggest first (a stable sort, as Python's)

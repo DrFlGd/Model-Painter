@@ -52,6 +52,7 @@ import { smokeInspect } from './smoke-inspect.mjs';
 import { smokeFlat } from './smoke-flat.mjs';
 import { smokeVariants } from './smoke-variants.mjs';
 import { smokeHandles } from './smoke-handles.mjs';
+import { smokeRings } from './smoke-rings.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
@@ -981,6 +982,54 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.waitForFunction(() => window.modelPainter.sources.host.session()?.state.pose.bones.Spine?.[0] === -60, null, { timeout: 20000 });
   const moved = await cubeAt();
   check(JSON.stringify(held) !== JSON.stringify(moved) && (await page.evaluate(() => window.modelPainter.paint.faceMaterial.length)) === n0 + 12, `it moves with its bone (${held} → ${moved} mm) and is painted with the rest`);
+}
+
+// Pose with Undo and Redo: an animation chosen, a frame scrubbed and a bone turned by its rings (each previewed on the
+// model while it moves), then undone to the start and redone: each time the model is the one it was at that step and
+// every bone line lies inside it (Undo once brought back the model as the last preview left it, the lines placed by it
+// floating away from where the pose put the bones)
+{
+  await open(['rigged.glb']);
+  await goTab(page, 'pose');
+  const look = () => page.evaluate(() => {
+    const mp = window.modelPainter, P = mp.loaded.model.mesh.positions;
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < P.length; i += 3) for (let d = 0; d < 3; d++) { lo[d] = Math.min(lo[d], P[i + d]); hi[d] = Math.max(hi[d], P[i + d]); }
+    const b = mp.poseTab.bones, L = b.geometry.getAttribute('position')?.array ?? [];
+    let outside = 0;
+    for (let i = 0; i < L.length; i += 3) for (let d = 0; d < 3; d++) if (L[i + d] < lo[d] - 0.5 || L[i + d] > hi[d] + 0.5) outside++;
+    return { size: hi.map((v, d) => Math.round(v - lo[d])).join(), lines: L.length / 6, shown: b.visible, outside, pose: JSON.stringify(mp.sources.host.session()?.state.pose) };
+  });
+  const inside = (l) => l.shown && l.lines === 1 && l.outside === 0;
+  const states = [await look()];
+  await page.selectOption('#pose-animation', 'Bend');
+  await page.waitForFunction(() => window.modelPainter.sources.host.session()?.state.pose.animation?.name === 'Bend', null, { timeout: 20000 });
+  states.push(await look());
+  await page.evaluate(() => { const r = document.getElementById('pose-frame'); for (const f of ['5', '10', '15']) { r.value = f; r.dispatchEvent(new Event('input')); } r.dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => window.modelPainter.sources.host.session()?.state.pose.animation?.frame === 15, null, { timeout: 20000 });
+  states.push(await look());
+  await page.click('#pose-bones li[data-bone="1"]');
+  await page.evaluate(async () => {
+    const t = window.modelPainter.poseTab;
+    t.startDrag();
+    for (let k = 0; k < 3; k++) { t.handle.rotateX(Math.PI / 12); t.handle.updateMatrixWorld(true); t.dragged(); }
+    await t.endDrag();
+  });
+  await page.waitForFunction(() => !!window.modelPainter.sources.host.session()?.state.pose.bones.Spine, null, { timeout: 20000 });
+  states.push(await look());
+  check(states.every(inside) && states[2].size !== states[1].size && states[3].size !== states[2].size, `each pose step draws the bone lines inside the model: ${JSON.stringify(states)}`);
+  for (let k = states.length - 2; k >= 0; k--) {
+    await page.click('#undo');
+    await page.waitForFunction((p) => window.modelPainter.sources.host.session()?.state.pose && JSON.stringify(window.modelPainter.sources.host.session().state.pose) === p, states[k].pose, { timeout: 20000 });
+    const now = await look();
+    check(inside(now) && now.size === states[k].size, `Undo: the model as it was at that step, its bone lines inside it: ${JSON.stringify(now)} (was ${states[k].size})`);
+  }
+  for (let k = 1; k < states.length; k++) {
+    await page.click('#redo');
+    await page.waitForFunction((p) => JSON.stringify(window.modelPainter.sources.host.session()?.state.pose) === p, states[k].pose, { timeout: 20000 });
+    const now = await look();
+    check(inside(now) && now.size === states[k].size, `Redo: the model as it was at that step, its bone lines inside it: ${JSON.stringify(now)} (was ${states[k].size})`);
+  }
 }
 
 // the Repair tab: a body inside a coat, with a cape: the hidden body and the open cape removed, the paint kept,
@@ -2299,6 +2348,9 @@ await smokeVariants({ page, check, open, out });
 // handles on the parts selected in Scene: moved by numbers and by a drag, turned, sized, dropped to the bed, each a step
 // taken away on History, the other parts staying where they were, a project reopened (smoke-handles.mjs)
 await smokeHandles({ page, check, open, out });
+// one tool holds the view: the rings of Rotate in the view go down when another tool is taken up, the workspace changes
+// or Escape is pressed (smoke-rings.mjs)
+await smokeRings({ page, check, open });
 
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 await browser.close();

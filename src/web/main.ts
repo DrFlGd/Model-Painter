@@ -1398,6 +1398,7 @@ function sweep() {
 /** Puts the work back as `w` keeps it (for Undo and Redo of a shape step). */
 function restoreWork(w: WorkState) {
   compare(false);
+  endPreview();
   const was = loaded, wasShown = shown;
   if (loaded) { stage.content.remove(loaded.textured.object); retired.add({ loaded, paint, picker, look, palette, names }); }
   if (paint) stage.content.remove(paint.object);
@@ -1945,11 +1946,16 @@ function putFinished(next: Slot): Slot | null {
   show('finished');
   return before;
 }
+/** the model is hidden while a Remesh preview shows in its place */
+let modelHidden = false;
 function hideModel(hidden: boolean) {
+  modelHidden = hidden;
   if (!loaded) return;
-  loaded.textured.object.visible = !hidden;
-  if (paint) paint.object.visible = !hidden;
-  stage.render();
+  if (hidden) {
+    loaded.textured.object.visible = false;
+    if (paint) paint.object.visible = false;
+    stage.render();
+  } else setLook(look);
 }
 /** A paint's colours with what is under its stamps in their place: for a model made again, the stamps laid on it afresh. */
 function unstamped(p: PaintView, under: Map<number, FaceState>): { colour: Uint8Array; codes: Map<number, string> } {
@@ -2029,6 +2035,8 @@ const reliefTab: ReliefTab = new ReliefTab({
     return name;
   },
   hideModel,
+  // side by side shows the paint on the preview
+  look: () => ({ kind: sideBySide?.enabled || look === 'painted' ? 'painted' : surface === 'textured' ? 'textured' : surface, materials: loaded ? looks(loaded) : [] }),
   status,
   progress,
 });
@@ -2094,11 +2102,9 @@ handles = new PartHandles({
     if (measurer?.active) setMeasuring(false);
     if (layFlat?.active) void layFlat.setActive(false);
     variants?.endCompare();
-    if (document.getElementById('turn-free')?.getAttribute('aria-pressed') === 'true') $('turn-free').click();
+    // the rings of Rotate in the view go down by themselves (see checkRings)
   },
 });
-// the Model tab's rings in the view put the handles down (one set of rings at a time)
-document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest?.('#turn-free') && $('turn-free').getAttribute('aria-pressed') === 'true') handles?.setMode(null); });
 
 /** the work before the Pose or Clean tab makes the model again, for Undo */
 let poseCleanBefore: { what: string; work: WorkState | null } | null = null;
@@ -2127,7 +2133,8 @@ async function replaceModel(model: ImportedModel, p: FacePaint | null, faceMap?:
   if (loaded !== l) return;
   const use = model.materials.map((m, i): Use => useOf.get(m.name) ?? (pictures[i] ? 'texture' : m.colour ? 'colour' : 'none'));
   const painted = !!paint;
-  // the model before is kept as it was, for Undo
+  // the model before is kept as it was, for Undo: not as the last preview left it
+  if (previewed?.l === l) endPreview();
   const step = poseCleanBefore;
   poseCleanBefore = null;
   dropSlot({ loaded: l, paint, picker, look, palette, names });
@@ -2164,9 +2171,24 @@ async function replaceModel(model: ImportedModel, p: FacePaint | null, faceMap?:
   if (step) recordStep(step.what.replace(/…$/, ''), step.work);
 }
 
+/**
+ * The model whose vertices a preview moved, and its vertices as they were:
+ * put back when the preview ends, so the model kept for Undo is the model as
+ * it stood (Undo showed the last preview of a bone turned, and the bone
+ * lines, placed by its vertices, floated away from it).
+ */
+let previewed: { l: Loaded; original: Float32Array } | null = null;
+/** Puts back the vertices a preview moved (the model is placed again from them where it is shown). */
+function endPreview() {
+  const p = previewed;
+  previewed = null;
+  if (p && p.l.original.length === p.original.length) p.l.original.set(p.original);
+}
+
 /** The original model's vertices moved for a moment (a bone being turned, an animation playing). */
 function previewModel(positions: Float32Array) {
   if (!loaded || positions.length !== loaded.original.length) return;
+  if (previewed?.l !== loaded) { endPreview(); previewed = { l: loaded, original: loaded.original.slice() }; }
   loaded.original.set(positions);
   place(loaded);
   loaded.textured.moved();
@@ -2201,8 +2223,8 @@ function onPaintChange() {
 
 function setLook(l: 'original' | 'painted') {
   look = l;
-  // while the original is shown to compare, the edited model stays hidden (compare(false) shows it as `look` says)
-  if (!comparing) {
+  // while the original is shown to compare, the edited model stays hidden (compare(false) shows it as `look` says); so it does under a Remesh preview
+  if (!comparing && !modelHidden) {
     if (loaded) loaded.textured.object.visible = l === 'original';
     if (paint) paint.object.visible = l === 'painted';
   }
@@ -2293,7 +2315,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.
   const want = b.dataset.look!;
   // one look chosen: that look alone, not side by side
   if (sideBySide?.enabled) sideBySide.setOn(false);
-  if (want === 'painted') { setLook('painted'); return; }
+  if (want === 'painted') { setLook('painted'); reliefTab.restyle(); return; }
   const next = want === 'original' ? 'textured' : (want as 'untextured' | 'vertex');
   if (next !== surface) {
     surface = next;
@@ -2301,6 +2323,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.
     if (other) other.loaded.textured.setLooks(looks(other.loaded));
   }
   setLook('original');
+  reliefTab.restyle();
 };
 
 function updatePaintInfo() {
@@ -2499,7 +2522,41 @@ const MEASURE_HINTS: Record<MeasureMode, string> = {
   thickness: 'Click a point: the wall\'s thickness there',
   angle: 'Click two faces: the angle between them',
 };
+/**
+ * One tool holds the view at a time. What holds it now, part by part ('' for
+ * a part not in use): the workspace, Measure, Lay flat, the part handles,
+ * Section, a select mode on Model, a Paint tool.
+ */
+function viewHolder(): Record<string, string> {
+  const extra = tool === 'extra' ? document.querySelector<HTMLElement>('#paint-tools-more button.active')?.dataset.tool : undefined;
+  return {
+    tab,
+    measure: measurer?.active ? measurer.mode : '',
+    layFlat: layFlat?.active ? 'on' : '',
+    handles: handles?.mode ?? '',
+    section: section?.active ? 'on' : '',
+    select: tab === 'model' && selectTool.selecting() ? document.querySelector<HTMLInputElement>('input[name="select-mode"]:checked')?.value ?? 'on' : '',
+    paint: tab === 'paint' ? extra ?? tool : '',
+  };
+}
+/** what held the view when the rings of Rotate in the view went up (null: they are down) */
+let ringsHeld: Record<string, string> | null = null;
+/**
+ * The rings of Rotate in the view go down as soon as another tool is taken up
+ * or the workspace changes (a tool put down leaves them up). Run whenever the
+ * tool in use changes: renderHint, which says what the tool in use does, runs it.
+ */
+function checkRings() {
+  if (!ringsHeld) return;
+  const now = viewHolder();
+  for (const k of Object.keys(now)) {
+    if (now[k] === ringsHeld[k]) continue;
+    if (now[k]) { smarts?.orient.setFree(false); return; }
+    ringsHeld[k] = '';
+  }
+}
 function renderHint() {
+  checkRings();
   const turnRight = 'Right drag: turn the view · Middle drag: move it · Scroll: zoom';
   const turnLeft = 'Left drag: turn the view · Right or middle drag: move it · Scroll: zoom';
   // the section's handle, where the view's own drags are left free for it
@@ -2856,6 +2913,7 @@ window.addEventListener('keydown', (e) => {
   if ((e.key === 'm' || e.key === 'M') && !e.altKey) { e.preventDefault(); setMeasuring(!measurer?.active); return; }
   if (e.key === 'Escape' && measurer?.active) { setMeasuring(false); return; }
   if (e.key === 'Escape' && layFlat?.active) { void layFlat.setActive(false); return; }
+  if (e.key === 'Escape' && smarts?.orient.free) { smarts.orient.setFree(false); return; }
   if (tab !== 'paint') return;
   if (stamps.key(e)) { e.preventDefault(); return; }
   const tools: Record<string, Tool> = { b: 'brush', g: 'bucket', l: 'corners', t: 'text', i: 'image', k: 'pick' };
@@ -4123,6 +4181,17 @@ smarts = installPrintSmarts({
   status,
   progress,
 });
+// Rotate in the view takes the view: the other tools are put down, and it goes down when another is taken up (checkRings)
+smarts.orient.onFree = (on) => {
+  if (on) {
+    handles?.setMode(null);
+    if (measurer?.active) setMeasuring(false);
+    if (layFlat?.active) void layFlat.setActive(false);
+    if (selectTool.selecting()) $('clean-pick').click();
+    ringsHeld = viewHolder();
+  } else ringsHeld = null;
+  renderHint();
+};
 
 // ---------- the frame: folds, side panels, the right panel's and Texture's tabs, the tools and axes over the view (shell.ts, axes.ts) ----------
 // the sections print-smarts.ts made are folds too
@@ -4143,8 +4212,8 @@ viewCube.update();
 // Wireframe and Overhangs beside the ways to show the model (display-aids.ts)
 aids = new DisplayAids({
   stage,
-  // drawn over the model shown as itself: not over the original shown to compare, nor while cut pieces show
-  mesh: () => (loaded && !comparing && stage.content.visible ? loaded.model.mesh : null),
+  // drawn over the model shown as itself (or the Remesh preview in its place): not over the original shown to compare, nor while cut pieces show
+  mesh: () => (loaded && !comparing && stage.content.visible ? reliefTab.previewMesh() ?? loaded.model.mesh : null),
   status,
 }, $<HTMLButtonElement>('aid-wireframe'), $<HTMLButtonElement>('aid-overhangs'));
 // Side by side beside them: the textures left of a divider, the paint right of it (side-by-side.ts)
@@ -4329,7 +4398,7 @@ renderPlan();
 renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
   get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, get names() { return names; }, get plan() { return plan; }, get materialPlans() { return materialPlans; }, get mixUsed() { return mixUsed; }, get pickedMaterial() { return pickedMaterial; }, stage, jobs, cut, tools,
-  sources, poseTab, cleanTab, selectTool,
+  sources, poseTab, cleanTab, selectTool, reliefTab,
   get shown() { return shown; }, get project() { return project; }, library,
   /** the model put aside (the original, while the watertight one is worked on), and whether it is shown to compare */
   get other() { return other; }, get comparing() { return comparing; }, get latched() { return latched; },
@@ -4347,6 +4416,8 @@ renderProject();
   handles,
   /** Side by side under the view */
   get sideBySide() { return sideBySide; },
+  /** Wireframe and Overhangs under the view */
+  get displayAids() { return aids; },
   open: (src: FileSource) => openSource(src),
   /** the project file of the work open */
   projectFile: () => projectBytes(null),

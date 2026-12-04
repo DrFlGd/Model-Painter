@@ -174,6 +174,8 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   text = await preview('#relief-displace-run');
   const notes = await page.textContent('#relief-notes');
   check(/nothing moved/.test(text) && /strength of 0, so nothing is displaced/.test(notes) && await page.isVisible('#relief-notes'), `the job's notes are shown: ${text} / ${notes}`);
+  const still = await page.evaluate(() => { const o = document.getElementById('relief-displace-run-outcome'); return o && o.checkVisibility() ? `${o.className}: ${o.textContent}` : ''; });
+  check(/note/.test(still) && /^relief-outcome note: Displace finished, but nothing moved/.test(still), `beside Preview displace it says nothing moved: ${still}`);
   await page.click('#relief-discard');
   await setNumber('#relief-d-mat-strength-0', 1);
   await setNumber('#relief-d-mat-strength-1', 1);
@@ -279,4 +281,62 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   await choose('#relief-d-method', 'subdivide');
   await page.fill('#relief-d-vertices', '300');
   await page.screenshot({ path: join(out, 'remesh-tab.png') });
+
+  // a preview follows the look under the view as the model does: Painted in the paint, Untextured bare grey, Textured in
+  // its textures; Wireframe and Overhangs are drawn over it; the model under it stays hidden whichever is chosen
+  await goTab(page, 'paint');
+  await page.evaluate(() => { const p = window.modelPainter.paint, n = p.count; p.paintFaces(Array.from({ length: Math.floor(n / 2) }, (_, i) => i), 2); });
+  await goTab(page, 'relief');
+  await page.fill('#relief-d-vertices', '8');
+  await preview('#relief-refine-run');
+  const drawn = () => page.evaluate(() => {
+    const mp = window.modelPainter, o = mp.stage.extras.children.find((c) => c.name === 'relief-preview');
+    const l = mp.loaded;
+    const hidden = !l.textured.object.visible && !(mp.paint?.object.visible);
+    if (!o) return { kind: 'none', hidden };
+    if (o.type === 'Group') return { kind: 'textured', hidden, uvs: !!o.children[0].geometry.getAttribute('uv') };
+    const c = o.geometry.getAttribute('color').array, seen = new Set();
+    for (let i = 0; i < c.length; i += 3) seen.add(`${c[i].toFixed(3)},${c[i + 1].toFixed(3)},${c[i + 2].toFixed(3)}`);
+    return { kind: 'colours', hidden, colours: [...seen].sort() };
+  });
+  const lookAs = async (look) => { await page.click(`#look button[data-look="${look}"]`); return drawn(); };
+  const grey = ((205 / 255) ** 2.2).toFixed(3);
+  const painted = await lookAs('painted');
+  check(painted.kind === 'colours' && painted.colours.length === 2 && painted.hidden, `Painted: the preview in the paint's colours, the model hidden: ${JSON.stringify(painted)}`);
+  const bare = await lookAs('untextured');
+  check(bare.kind === 'colours' && bare.colours.join() === `${grey},${grey},${grey}` && bare.hidden, `Untextured: the preview bare grey, the model hidden: ${JSON.stringify(bare)}`);
+  const textured = await lookAs('original');
+  check(textured.kind === 'textured' && textured.uvs && textured.hidden, `Textured: the preview in its textures (it kept its UVs), the model hidden: ${JSON.stringify(textured)}`);
+  await page.click('#aid-wireframe');
+  await page.click('#aid-overhangs');
+  const aidsOn = await page.evaluate(() => {
+    const mp = window.modelPainter, mesh = mp.reliefTab.previewMesh(), wire = mp.stage.extras.children.find((c) => c.name === 'wireframe');
+    return { wire: !!wire && wire.geometry.getAttribute('position').array === mesh.positions, heat: mp.displayAids.drawnFor.heat === mesh };
+  });
+  check(aidsOn.wire && aidsOn.heat, `Wireframe and Overhangs are drawn over the preview: ${JSON.stringify(aidsOn)}`);
+  await page.click('#aid-wireframe');
+  await page.click('#aid-overhangs');
+  await page.click('#relief-discard');
+  const after = await page.evaluate(() => ({ textured: window.modelPainter.loaded.textured.object.visible, paint: !!window.modelPainter.paint?.object.visible, preview: window.modelPainter.stage.extras.children.some((c) => c.name === 'relief-preview') }));
+  check(after.textured && !after.paint && !after.preview, `Discard: the model shows again as the look says, the preview gone: ${JSON.stringify(after)}`);
+
+  // a job that fails says so in red beside the button pressed, the message itself under Details, and the status bar keeps it
+  await page.evaluate(() => {
+    const jobs = window.modelPainter.jobs, own = jobs.displace;
+    jobs.displace = () => { jobs.displace = own; return Promise.reject(new RangeError('Maximum call stack size exceeded')); };
+  });
+  await page.click('#relief-displace-run');
+  await page.waitForFunction(() => document.getElementById('relief-displace-run-outcome')?.classList.contains('fail'), null, { timeout: 30000 });
+  const failed = await page.evaluate(() => {
+    const o = document.getElementById('relief-displace-run-outcome');
+    const red = getComputedStyle(o).borderLeftColor;
+    return { text: o.querySelector('p').textContent, details: o.querySelector('details summary').textContent, open: o.querySelector('details').open, code: o.querySelector('details code').textContent, role: o.getAttribute('role'), red, after: o.previousElementSibling.contains(document.getElementById('relief-displace-run')), status: document.getElementById('status').textContent };
+  });
+  check(/^Displace stopped: /.test(failed.text) && failed.details === 'Details' && !failed.open && failed.code === 'Maximum call stack size exceeded' && failed.role === 'alert' && failed.after && /failed: Maximum call stack size exceeded/.test(failed.status),
+    `a failed Displace says so beside its button, the message under Details: ${JSON.stringify(failed)}`);
+  await page.evaluate(() => { document.getElementById('status').textContent = ''; });
+  await preview('#relief-refine-run');
+  check(await page.evaluate(() => !document.getElementById('relief-displace-run-outcome').textContent), 'and the next job clears it');
+  await page.click('#relief-discard');
+  await page.fill('#relief-d-vertices', '300');
 }
