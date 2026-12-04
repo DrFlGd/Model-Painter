@@ -1,0 +1,88 @@
+/* One tool at a time (rail.ts): the settings panel shows the tool picked on the rail, its name at the head with a
+   line on what it does and a ? for its help (hints.ts), its main button at the foot. Over the view: the bar that
+   places the model (shell.ts) and the Apply and Cancel bar (apply-bar.ts). */
+
+/* ------------------------------------------------------------------ the panel: head, the tool, foot */
+#panel { display: flex; flex-direction: column; }
+#panel > .panel-head, #panel > .panel-foot { flex: none; }
+#panel > .panel-body { flex: 1 0 auto; padding-bottom: 18px; }
+#panel-body > .tab:not(.hidden) { display: flex; flex-direction: column; }
+#panel-body > .tab > .sub-strip { order: -2; }
+#panel-body details.section:not(.tool-on) { display: none; }
+#panel-body details.section.tool-on { border-bottom: 0; }
+#panel-body details.section.tool-main { order: -1; padding-top: 14px; }
+#panel-body details.section.tool-main > summary { display: none; }
+#panel-body details.section.tool-on > summary { pointer-events: none; cursor: default; }
+/* a tool's other parts (Paint's colours and stamps): a small heading over each */
+#panel-body details.section.tool-sub { border-top: 1px solid var(--line); padding-bottom: 14px; }
+#panel-body details.section.tool-sub > summary { padding: 12px 0 4px; }
+#panel-body details.section.tool-sub > summary h2 { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+#panel-body details.section.tool-sub > summary h2 > .ic { display: none; }
+
+.left .panel-head.tool-head { position: sticky; align-items: flex-start; gap: 8px; min-height: 0; padding: 10px 10px 12px 16px; }
+.tool-head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ws-crumb { display: flex; align-items: center; gap: 6px; min-height: 18px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.ws-crumb .ws-icon { color: var(--muted); }
+.ws-crumb .ws-icon > .ic { width: 14px; height: 14px; }
+.ws-crumb .ws-name { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; }
+.tool-name { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; }
+.tool-icon { display: inline-flex; flex: none; color: var(--accent); }
+.tool-line { margin: 3px 0 0; font-size: 12px; line-height: 1.4; color: var(--text-2); }
+#panel.no-tool .tool-name, #panel.no-tool .tool-help { display: none; }
+.left .panel-head .tool-help { flex: none; width: 30px; min-width: 30px; min-height: 30px; padding: 0; margin-top: 14px; border-radius: 50%; color: var(--muted); background: transparent; border-color: transparent; }
+.left .panel-head .tool-help:hover:not(:disabled), .left .panel-head .tool-help.on { background: var(--hover); color: var(--text); border-color: var(--line); }
+
+/* the tool's main button, at the bottom of the panel */
+.panel-foot { position: sticky; bottom: 0; z-index: 3; padding: 12px 16px 14px; background: var(--panel); border-top: 1px solid var(--line); }
+.panel-foot:empty { display: none; }
+.panel-foot > .actions { margin: 0; }
+.panel-foot > .actions + .actions { margin-top: 8px; }
+.panel-foot .actions button { min-height: 38px; }
+
+/* the rail: Select shown but not on the model, its mode marked lightly */
+.rail-btn.current, .rail-btn.current:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-ink); }
+
+/* ------------------------------------------------------------------ hints: in the tips and the help, in the panels with Show hints */
+:root:not(.show-hints) .hint { display: none; }
+.tool-help-pop { width: 300px; max-height: min(70vh, 560px); overflow-y: auto; padding: 14px 16px; }
+.tool-help-pop .help-title { margin: 0; font-size: 14px; font-weight: 600; }
+.tool-help-pop .help-line { margin: 4px 0 10px; color: var(--text-2); font-size: 12.5px; }
+.tool-help-pop .help-hint { margin: 0 0 8px; font-size: 12.5px; line-height: 1.45; color: var(--text); }
+.tool-help-pop .help-hint b { font-weight: 600; }
+.tool-help-pop .help-toggle { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+/* ------------------------------------------------------------------ over the view: the bar that places the model */
+.stage-tools { justify-content: flex-start; }
+.view-tools-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; pointer-events: none; }
+.view-tools-bar > * { pointer-events: auto; }
+.view-tools-bar.hidden { display: none; }
+.model-tools .pop-wrap { display: flex; }
+.model-tools .tool-button { width: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 7px; color: var(--text-2); }
+.model-tools .tool-button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.model-tools .tool-button.on, .model-tools .tool-button[aria-pressed='true'], .model-tools .tool-button.active,
+.model-tools .tool-button.on:hover:not(:disabled), .model-tools .tool-button[aria-pressed='true']:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); }
+.model-tools .tool-button:disabled { opacity: 0.4; }
+.model-tools .sep { height: 20px; margin: 0 3px; }
+/* its menus open under their buttons (placed by shell.ts) */
+.model-tools .popover { width: 284px; }
+.model-tools .popover .hint { margin-top: 10px; }
+#turn-free.active { background: var(--accent-soft); color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* ------------------------------------------------------------------ over the view: Apply and Cancel (apply-bar.ts) */
+.apply-bar { margin: 0 auto; width: min(460px, 100%); padding: 8px 8px 8px 12px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); font-size: 13px; }
+.apply-bar.hidden { display: none; }
+.apply-bar[data-state='preview'] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.apply-main { display: flex; align-items: center; gap: 8px; }
+.apply-icon { display: inline-flex; flex: none; color: var(--accent); }
+.apply-icon:empty { display: none; }
+.apply-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.apply-name { font-weight: 600; font-size: 13.5px; }
+.apply-text { color: var(--text-2); font-size: 12px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.apply-bar .apply-progress { margin-top: 5px; }
+.apply-bar button { flex: none; min-height: 32px; padding: 0 12px; gap: 6px; }
+.apply-bar #apply-bar-apply { padding: 0 16px; }
+.apply-notes { margin: 8px 0 0 30px; font-size: 12px; }
+.apply-bar.comparing .apply-name::after { content: ' · Original shown'; font-weight: 450; color: var(--muted); }
+/* the menus' own buttons, framed (the bar's buttons are bare) */
+.model-tools .popover button { border: 1px solid var(--line); background: var(--panel-2); }
+.model-tools .popover button:hover:not(:disabled) { background: var(--hover); border-color: var(--line-strong); }

@@ -31,7 +31,7 @@ export async function smokeRings({ page, check, open }) {
   const cases = [
     ['Escape', async () => { await page.keyboard.press('Escape'); }, async () => {}],
     ['Measure', () => page.click('#view-measure'), async () => { await page.keyboard.press('Escape'); }],
-    ['Lay flat', () => page.click('#rail-lay-flat'), async () => { await page.keyboard.press('Escape'); }],
+    ['Lay flat', () => page.click('#turn-lay-flat'), async () => { await page.keyboard.press('Escape'); }],
     ['a select mode', () => page.click('#rail-select-surface'), () => page.click('#rail-select-surface')],
     ['Section', () => page.click('#aid-section'), () => page.click('#aid-section')],
     ['another workspace', () => goTab(page, 'print'), () => goTab(page, 'model')],
@@ -48,7 +48,7 @@ export async function smokeRings({ page, check, open }) {
   // a Paint tool: the rings up from the Rotate popover on Paint, then the bucket taken up
   await goTab(page, 'paint');
   await page.click('#paint-tools button[data-tool="brush"]');
-  await page.evaluate(() => document.getElementById('pop-turn-free').click());
+  await page.evaluate(() => document.getElementById('turn-free').click());
   check((await rings()).up, 'the Rotate popover puts the rings up on Paint too');
   await page.click('#paint-tools button[data-tool="bucket"]');
   check(down(await rings()), 'a Paint tool taken up puts the rings down');

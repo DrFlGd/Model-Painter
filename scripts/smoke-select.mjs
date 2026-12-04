@@ -130,7 +130,8 @@ export async function smokeSelect({ page, check, open, out, png }) {
 
   // the section, after Open a model (the parts are in Scene, on the right); nothing to select before it is turned on
   const sections = await page.evaluate(() => [...document.querySelectorAll('#tab-model details.section > summary h2')].map((h) => h.textContent).join(', '));
-  check(sections === 'Open a model, Select, Resize, Orientation', `Select is a section of Model, after Open a model: ${sections}`);
+  check(sections === 'Open a model, Select' && await page.isVisible('#view-tools #tool-resize') && await page.isVisible('#view-tools #tool-rotate'),
+    `Select is a section of Model, after Open a model (Resize and Rotate on the bar over the view): ${sections}`);
   check(await page.isChecked('#select-mode-surface') && await page.isChecked('#select-compare-clicked') && await page.isChecked('#select-stop-material') && !(await page.isChecked('#select-stop-seams')),
     'it starts on Surface, compared with the face clicked, stopping at another material and not at UV seams');
   check(/use Select on the Model tab/.test(await page.textContent('#clean-pick-moved')), 'Repair says where picking faces went');
@@ -306,8 +307,8 @@ export async function smokeSelect({ page, check, open, out, png }) {
     await goTab(page, 'relief');
     await page.fill('#relief-d-vertices', '20');
     await page.click('#relief-displace-run');
-    await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
-    await page.click('#relief-apply');
+    await page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+    await page.click('#apply-bar-apply');
     await page.waitForFunction(() => /Displaced/.test(document.getElementById('relief-history').textContent), null, { timeout: 30000 });
     return page.evaluate(() => {
       // the top's height in the disc and well off it (the plate is laid flat, Z up)

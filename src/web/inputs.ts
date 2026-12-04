@@ -33,8 +33,30 @@ export function readInputs(roots: Element[], skip: Set<string> = new Set()): Inp
   return out;
 }
 
-/** Puts values read by `readInputs` back; inputs it does not name keep theirs. No events are sent. */
-export function writeInputs(roots: Element[], values: InputValues, skip: Set<string> = new Set()): void {
+/**
+ * Settings a project saved under an older form, and what each is now:
+ * Refine mesh's "Smooth" (0 to 1) became the tick "Round off curved
+ * surfaces", ticked for any amount over 0.
+ */
+const OLDER: Record<string, (v: string | boolean) => [string, string | boolean]> = {
+  'relief-d-smooth': (v) => ['relief-d-round', Number(v) > 0],
+};
+
+/** `values` with settings under older names given as they are now (a setting saved as it is now wins). */
+export function upgradeInputs(values: InputValues): InputValues {
+  const out: InputValues = { ...values };
+  for (const [old, now] of Object.entries(OLDER)) {
+    if (!(old in values)) continue;
+    const [id, v] = now(values[old]);
+    if (!(id in values)) out[id] = v;
+    delete out[old];
+  }
+  return out;
+}
+
+/** Puts values read by `readInputs` back (older ones as they are now); inputs it does not name keep theirs. No events are sent. */
+export function writeInputs(roots: Element[], given: InputValues, skip: Set<string> = new Set()): void {
+  const values = upgradeInputs(given);
   for (const el of fields(roots, skip)) {
     if (el instanceof HTMLInputElement && el.type === 'radio') {
       const v = values[`name=${el.name}`];

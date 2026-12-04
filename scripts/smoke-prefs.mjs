@@ -270,7 +270,7 @@ export async function smokePrefs({ page, check, open, out }) {
     // Lay flat: the front clicked lies on the bed, so the box stands 30 mm tall
     await lookFrom(page, 'front');
     await settle(page);
-    await page.click('#rail-lay-flat');
+    await page.click('#turn-lay-flat');
     const f = await onPage(page, [5, -15, 12]);
     await page.mouse.click(f[0], f[1]);
     await page.waitForFunction(() => !window.modelPainter.layFlat?.active, null, { timeout: 10000 }).catch(() => {});

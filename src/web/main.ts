@@ -85,9 +85,10 @@ import { PhotoTool } from './photo-tool.ts';
 import { openGenerate } from './ai-generate.ts';
 import { changedFaces } from '../core/photo/paint.ts';
 import type { PictureKind } from '../core/ai/images.ts';
-import { foldSections, openSection, setupPanels, setupViewTools, tabList, arrowKeys } from './shell.ts';
+import { foldSections, openSection, setupPanels, setupViewTools, tabList, arrowKeys, VIEW_TOOLS_TABS } from './shell.ts';
 import { icon } from './icons.ts';
 import { DisplaceView } from './displace-view.ts';
+import { applyBar } from './apply-bar.ts';
 import { setupWorkbench } from './workbench.ts';
 import { StatsLine } from './statusbar.ts';
 import type { Rail } from './rail.ts';
@@ -538,7 +539,7 @@ function defaultScale(model: ImportedModel): { scale: number; note?: string } {
   const target = 150;
   const k = target / Math.max(1e-9, z1 - z0 > big * 0.05 ? z1 - z0 : big);
   const real = height >= 1000 ? `${(height / 1000).toFixed(2)} m` : `${height.toFixed(height < 10 ? 2 : 0)} mm`;
-  return { scale: k, note: `It is ${real} tall in its file${mmFile && model.units !== 'mm' ? ' (taking its numbers as millimetres)' : ''}, so it was sized to ${target} mm tall. Set the size under Resize on Model.` };
+  return { scale: k, note: `It is ${real} tall in its file${mmFile && model.units !== 'mm' ? ' (taking its numbers as millimetres)' : ''}, so it was sized to ${target} mm tall. Set the size with Resize, at the top left of the view.` };
 }
 
 /** Puts the model at its print size and turn, standing on the plate, centred. `changed`: the person changed it (not only shown again). */
@@ -618,7 +619,7 @@ let sizeNow: [number, number, number] | null = null;
 /** Resize's boxes and line in the unit chosen (Preferences), and the popover over the view after them. */
 function writeSizes() {
   const inches = lengthUnit() === 'in';
-  for (const id of ['size-height', 'size-width', 'pop-size-height', 'pop-size-width']) {
+  for (const id of ['size-height', 'size-width']) {
     const box = document.getElementById(id) as HTMLInputElement | null;
     if (!box) continue;
     box.step = inches ? '0.1' : '1';
@@ -633,7 +634,6 @@ function writeSizes() {
     $<HTMLInputElement>('size-width').value = lengthNumber(w, 1);
     $('size-info').textContent = `${sizeLengths([w, d, ht])} (width × depth × height).`;
   }
-  viewTools?.sync();
 }
 
 function resize(axis: 'height' | 'width') {
@@ -652,12 +652,6 @@ function resize(axis: 'height' | 'width') {
 }
 $('size-height').addEventListener('change', () => resize('height'));
 $('size-width').addEventListener('change', () => resize('width'));
-/** The size typed over the view (Resize, in the unit chosen): set in the Model tab's box, which sizes it. */
-function resizeTo(axis: 'height' | 'width', size: number) {
-  const box = $<HTMLInputElement>(axis === 'height' ? 'size-height' : 'size-width');
-  box.value = String(size);
-  box.dispatchEvent(new Event('change', { bubbles: true }));
-}
 
 const QUARTER: Record<string, number[]> = {
   x: [1, 0, 0, 0, 0, -1, 0, 1, 0],
@@ -1621,8 +1615,14 @@ for (const b of $('tab-finish').querySelectorAll<HTMLButtonElement>('button[data
 holdToCompare($('finish-compare'));
 $('finish-back').onclick = () => void workFromOriginal();
 // Original | Edited under the view: Original shows the original to compare (until Edited, or any change)
-$('show-original').onclick = () => { if (finishedSlot() && !latched) { compare(true, true); status('Showing the original, as opened.'); } };
-$('show-edited').onclick = () => { if (comparing) { compare(false); status('Showing the edited model, the one painted and saved.'); } };
+$('show-original').onclick = () => {
+  if (applyBar.state === 'preview') { applyBar.compare(true); return; }
+  if (finishedSlot() && !latched) { compare(true, true); status('Showing the original, as opened.'); }
+};
+$('show-edited').onclick = () => {
+  if (applyBar.state === 'preview') { applyBar.compare(false); return; }
+  if (comparing) { compare(false); status('Showing the edited model, the one painted and saved.'); }
+};
 
 /**
  * Comparing: the model as opened is shown in place of the edited one, which
@@ -2187,7 +2187,8 @@ const reliefTab: ReliefTab = new ReliefTab({
   // side by side shows the paint on the preview
   look: () => ({ kind: sideBySide?.enabled || look === 'painted' ? 'painted' : surface === 'textured' ? 'textured' : surface, materials: loaded ? looks(loaded) : [] }),
   status,
-  progress,
+  // on Remesh a job's progress shows in the Apply bar over the view, with Stop
+  progress: (t, f, stop) => (tab === 'relief' || applyBar.state === 'busy' ? applyBar.busy(t, f, stop) : progress(t, f, stop)),
 });
 // Displace's Show on the model: the maps, or the relief they make, drawn on the model shown (displace-view.ts)
 const displaceView = new DisplaceView({
@@ -2197,6 +2198,8 @@ const displaceView = new DisplaceView({
   hideModel,
 });
 reliefTab.displaceView = displaceView;
+// a preview up or put away, or a job started or done: Original | Preview, and the tools that wait for it
+applyBar.onChange = () => updateButtons();
 loadFinishSettings();
 
 // ---------- cutting it into pieces ----------
@@ -2448,6 +2451,22 @@ function renderChain() {
 function renderShowBar() {
   const fin = !!loaded && !!finishedSlot();
   $('show-which').classList.toggle('hidden', !loaded);
+  // while a tool's preview is up: Original | Preview, the model before it and the preview, to compare
+  const previewing = !!loaded && applyBar.state === 'preview';
+  $('show-edited').querySelector('.bar-name')!.textContent = previewing ? 'Preview' : 'Edited';
+  if (previewing) {
+    const o = $<HTMLButtonElement>('show-original'), e = $<HTMLButtonElement>('show-edited');
+    const before = applyBar.comparing;
+    o.classList.toggle('active', before);
+    o.setAttribute('aria-pressed', String(before));
+    e.classList.toggle('active', !before);
+    e.setAttribute('aria-pressed', String(!before));
+    e.disabled = false;
+    o.title = 'The model as it is, before this tool: to compare with the preview';
+    e.title = `The preview of ${applyBar.name}: Apply over the view keeps it`;
+    return;
+  }
+  $('show-edited').title = 'The edited model (made by Make watertight on Repair): the one you paint and save';
   const orig = !fin || comparing;
   const o = $<HTMLButtonElement>('show-original'), e = $<HTMLButtonElement>('show-edited');
   o.classList.toggle('active', orig);
@@ -2545,10 +2564,11 @@ function updateButtons() {
   what.title = pieces ? 'Every piece of the cut model: each in its own file in a new folder, or all in one file' : 'Cut it first (on Cut)';
   $<HTMLButtonElement>('export-split').disabled = exportWhat === 'pieces' ? !cut.painted : !paint;
   updateMixExport();
-  // the tools over the view need a model
-  for (const id of ['tool-resize', 'tool-rotate', 'tool-flip', 'tool-mirror', 'rail-turn-auto', 'rail-lay-flat']) $<HTMLButtonElement>(id).disabled = !has;
-  if (!has) void layFlat?.setActive(false);
-  if (!has) viewTools?.close();
+  // the tools over the view need a model, and wait while a preview is up (Apply or Cancel first)
+  const placing = has && !applyBar.open;
+  for (const id of ['tool-resize', 'tool-rotate', 'tool-flip', 'tool-mirror', 'turn-auto', 'turn-lay-flat']) $<HTMLButtonElement>(id).disabled = !placing;
+  if (!placing) void layFlat?.setActive(false);
+  if (!placing) viewTools?.close();
   renderTabs();
   renderStats();
   renderHint();
@@ -2801,7 +2821,7 @@ function setTab(want: string) {
   // the Repair tab picks faces on the model; the parts are listed in Scene, on the right
   cleanTab.setActive(name === 'repair');
   selectTool.setActive(name === 'model');
-  if (name !== 'model') void layFlat?.setActive(false);
+  if (!VIEW_TOOLS_TABS.includes(name)) void layFlat?.setActive(false);
   if (name === 'model') cleanTab.renderLists();
   if (name === 'paint' && loaded) { ensurePaint(); setLook('painted'); renderPalette(); updatePaintInfo(); }
   // Measure is one tool in every workspace: on Paint it is the Paint tool in use while it is up
@@ -4382,7 +4402,7 @@ foldSections($('tab-print'));
 setupPanels();
 const showRight = tabList($('right-tabs'), 'rtab');
 showRight('history');
-viewTools = setupViewTools({ resize: resizeTo });
+viewTools = setupViewTools();
 // Preferences (preferences.ts): the mouse, the camera, the units, the theme and the printer, applied to the view now and
 // each time one changes (the status bar's words for the mouse, the sizes in the unit chosen, Measure's labels)
 installPreferences({
@@ -4491,7 +4511,7 @@ $('view-measure').onclick = () => setMeasuring(!measurer?.active);
 // Lay flat on Model (lay-flat-tool.ts): a click on a face turns the model so that face lies on the bed
 layFlat = new LayFlatTool({
   stage,
-  mesh: () => (tab === 'model' ? shownMesh() : null),
+  mesh: () => (VIEW_TOOLS_TABS.includes(tab) && !applyBar.open ? shownMesh() : null),
   stamp: () => placed,
   blocked: () => moving(),
   lay: (R, what) => turnStep(R, what, 'laying a face flat'),
@@ -4499,7 +4519,9 @@ layFlat = new LayFlatTool({
   progress: (t, f) => progress(t, f),
   changed: () => {
     const on = !!layFlat?.active;
-    for (const id of ['turn-lay-flat', 'rail-lay-flat']) { const b = $(id); b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); }
+    const b = $('turn-lay-flat');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
     // one tool on the model at a time: Measure, Select on the model and the part handles put down
     if (on && measurer?.active) setMeasuring(false);
     if (on && selectTool.selecting()) $('clean-pick').click();
@@ -4606,6 +4628,10 @@ renderProject();
   stamps, measurer, section,
   /** Lay flat on Model */
   get layFlat() { return layFlat; },
+  /** the tool rail: the tool shown in the panel, and showing the one a control is in (rail.ts) */
+  get rail() { return rail; },
+  /** the Apply and Cancel bar over the view (apply-bar.ts) */
+  applyBar,
   /** the handles on the parts selected in Scene */
   handles,
   /** Side by side under the view */

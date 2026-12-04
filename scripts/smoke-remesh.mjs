@@ -93,13 +93,13 @@ export async function smokeRemesh({ page, check, open, out, png }) {
       return p;
     };
   });
-  const waitPreview = () => page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const waitPreview = () => page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   const preview = async (button) => {
     await page.evaluate(() => { window.__displace = null; });
     await page.click(button);
     await waitPreview();
     await page.waitForFunction(() => window.__displace?.out, null, { timeout: 10000 }).catch(() => {});
-    return page.textContent('#relief-preview-text');
+    return page.textContent('#apply-bar-text');
   };
   // what the last job sent, and the result: each material's furthest move from the plate (signed)
   const sent = () => page.evaluate(() => {
@@ -137,31 +137,71 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   await page.screenshot({ path: join(out, 'remesh-displace-rows.png') });
 
   // Refine mesh first (by subdivision), then Displace takes it as it is
+  const plain = await page.evaluate(() => window.modelPainter.loaded.model.mesh.positions.length / 3);
   await page.fill('#relief-d-vertices', '10');
   await choose('#relief-d-method', 'subdivide');
   const refText = await preview('#relief-refine-run');
   const ref = await sent();
   check(/^Refined mesh \(adaptive subdivision, [\d,]+ vertices\)/.test(refText) && ref?.settings.source === 'none' && ref.settings.method === 'subdivide' && Math.abs(ref.vertices - 10000) <= 500 && ref.maps === 0,
     `Refine mesh by adaptive subdivision reaches its count: ${refText} ${JSON.stringify(ref && { ...ref, settings: undefined })}`);
-  await page.click('#relief-apply');
+  // the preview waits over the view: the bar names the tool, Original | Preview compares, the bar over the view rests
+  const bar = await page.evaluate(() => ({
+    name: document.getElementById('apply-bar-name').textContent, shown: !document.getElementById('apply-bar').classList.contains('hidden'),
+    apply: !document.getElementById('apply-bar-apply').classList.contains('hidden'), cancel: !document.getElementById('apply-bar-cancel').classList.contains('hidden'),
+    edited: document.getElementById('show-edited')?.textContent.trim(), resize: document.getElementById('tool-resize').disabled,
+    preview: !!document.querySelector('#relief-preview'),
+  }));
+  check(bar.name === 'Refine' && bar.shown && bar.apply && bar.cancel && bar.edited === 'Preview' && bar.resize && !bar.preview && ref?.settings.smooth === 0.5,
+    `a preview names its tool on the bar over the view with Apply and Cancel, Original | Preview under it, placing the model waits, Round off curved surfaces on: ${JSON.stringify(bar)} ${ref?.settings.smooth}`);
+  await page.click('#show-original');
+  const original = await page.evaluate(() => ({ comparing: window.modelPainter.applyBar.comparing, shows: document.getElementById('apply-bar').classList.contains('comparing') }));
+  await page.click('#show-edited');
+  check(original.comparing && original.shows && !(await page.evaluate(() => window.modelPainter.applyBar.comparing)), `Original shows the model as it was, Preview the preview again: ${JSON.stringify(original)}`);
+  // Esc cancels: the model as it was; Enter applies
+  await page.mouse.move(5, 300);
+  await page.locator('#panel-tool-title').click();
+  await page.keyboard.press('Escape');
+  check((await page.evaluate(() => document.getElementById('apply-bar').dataset.state)) === 'idle' && (await page.evaluate(() => window.modelPainter.loaded.model.mesh.positions.length / 3)) === plain,
+    'Esc cancels the preview: the bar goes, the model is as it was');
+  // Round off curved surfaces off: the job is sent no smoothing; on again for the rest
+  await page.uncheck('#relief-d-round');
+  await preview('#relief-refine-run');
+  check((await sent())?.settings.smooth === 0, `Round off curved surfaces off sends no smoothing: ${(await sent())?.settings.smooth}`);
+  await page.click('#apply-bar-cancel');
+  await page.check('#relief-d-round');
+  await preview('#relief-refine-run');
+  await page.locator('#panel-tool-title').click();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'idle', null, { timeout: 5000 }).catch(() => {});
+  check((await page.evaluate(() => document.getElementById('apply-bar').dataset.state)) === 'idle', 'Enter applies the preview');
   const refined = await page.evaluate(() => window.modelPainter.loaded.model.mesh.positions.length / 3);
   check(/Refined mesh \(adaptive subdivision/.test(await page.textContent('#relief-history')) && /about Refine mesh's count: it is displaced as it is/.test(await page.textContent('#relief-displace-refine')),
     `listed under Model steps; Displace now takes the mesh as it is: ${await page.textContent('#relief-displace-refine')}`);
 
+  // Displace offers Refine's mesh settings too, the same settings
+  await page.uncheck('#relief-disp-round');
+  const twins = await page.evaluate(() => ({
+    round: document.getElementById('relief-d-round').checked, vertices: document.getElementById('relief-disp-vertices').value === document.getElementById('relief-d-vertices').value,
+    method: document.getElementById('relief-disp-method').value, shown: window.modelPainter.rail.tool,
+  }));
+  await page.check('#relief-disp-round');
+  check(!twins.round && twins.vertices && twins.method === 'subdivide' && twins.shown === 'remesh-displace' && await page.isChecked('#relief-d-round'),
+    `Displace shows Refine's mesh settings, changed from either: ${JSON.stringify(twins)}`);
+
   // Displace by both materials' own maps
   let text = await preview('#relief-displace-run');
   let r = await sent();
-  check(/^Displaced by its maps/.test(text) && r && r.settings.targetVertices === refined && r.settings.method === 'subdivide' && r.vertices === refined && !/kept as it is/.test(await page.textContent('#relief-notes')) && Math.abs(r.ext[0]) > 0.5 && Math.abs(r.ext[1]) > 0.5 && r.settings.green === 'auto',
+  check(/^Displaced by its maps/.test(text) && r && r.settings.targetVertices === refined && r.settings.method === 'subdivide' && r.vertices === refined && !/kept as it is/.test(await page.textContent('#apply-bar-notes')) && Math.abs(r.ext[0]) > 0.5 && Math.abs(r.ext[1]) > 0.5 && r.settings.green === 'auto',
     `both materials displaced by their own height maps, on the mesh as it is, green Auto: ${text} ${JSON.stringify(r && { ext: r.ext, notes: r.notes, vertices: r.vertices })}`);
   const up = Math.sign(r.ext[0]);
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
   // Right's height map taken away: Right stays flat
   await choose('#relief-d-map-1-height', 'none');
   text = await preview('#relief-displace-run');
   r = await sent();
   check(r && Math.abs(r.ext[1]) < 0.02 && Math.abs(r.ext[0]) > 0.5 && r.overrides.some((o) => o.material === 1 && o.kind === 'height' && o.name === null),
     `a map taken away leaves that material flat: ${JSON.stringify(r && { ext: r.ext, overrides: r.overrides })}`);
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
   await choose('#relief-d-map-1-height', 'own');
   // Right's strength 0: flat too; then both 0, and the job's note is shown
   await setNumber('#relief-d-mat-strength-1', 0);
@@ -169,14 +209,14 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   r = await sent();
   check(r && Math.abs(r.ext[1]) < 0.02 && Math.abs(r.ext[0]) > 0.5 && r.settings.materialStrength[1] === 0 && r.overrides.length === 0,
     `a material's strength of 0 leaves it flat: ${JSON.stringify(r && { ext: r.ext, strength: r.settings.materialStrength })}`);
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
   await setNumber('#relief-d-mat-strength-0', 0);
   text = await preview('#relief-displace-run');
-  const notes = await page.textContent('#relief-notes');
-  check(/nothing moved/.test(text) && /strength of 0, so nothing is displaced/.test(notes) && await page.isVisible('#relief-notes'), `the job's notes are shown: ${text} / ${notes}`);
+  const notes = await page.textContent('#apply-bar-notes');
+  check(/nothing moved/.test(text) && /strength of 0, so nothing is displaced/.test(notes) && await page.isVisible('#apply-bar-notes'), `the job's notes are shown: ${text} / ${notes}`);
   const still = await page.evaluate(() => { const o = document.getElementById('relief-displace-run-outcome'); return o && o.checkVisibility() ? `${o.className}: ${o.textContent}` : ''; });
   check(/note/.test(still) && /^relief-outcome note: Displace finished, but nothing moved/.test(still), `beside Preview displace it says nothing moved: ${still}`);
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
   await setNumber('#relief-d-mat-strength-0', 1);
   await setNumber('#relief-d-mat-strength-1', 1);
   // another of the model's listed textures in place of Right's own: the pit sinks it
@@ -185,7 +225,7 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   r = await sent();
   check(r && Math.sign(r.ext[1]) === -up && Math.abs(r.ext[1]) > 0.5 && Math.sign(r.ext[0]) === up && r.overrides.some((o) => o.material === 1 && o.kind === 'height' && o.name === 'pit-height'),
     `a map chosen from the model's listed textures is used (Right sunk, Left raised): ${JSON.stringify(r && { ext: r.ext, overrides: r.overrides })}`);
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
 
   // the normal map of ridges on Left, read as OpenGL and as DirectX: inside out; the More settings reach the job
   await choose('#relief-d-source', 'normal');
@@ -206,7 +246,7 @@ export async function smokeRemesh({ page, check, open, out, png }) {
     `the green choice and the More settings reach the job: ${JSON.stringify(s)}`);
   check(gl?.overrides.some((o) => o.material === 0 && o.kind === 'normal' && o.name === 'ridges-normal' && o.green === 'opengl') && Math.abs(gl.ext[0]) > 0.3, `the listed normal map, in the interchange's convention, moves Left: ${JSON.stringify(gl && { ext: gl.ext, overrides: gl.overrides })}`);
   await page.evaluate(() => { const m = window.__displace.out.model; window.__ridges = { P: m.mesh.positions, T: m.mesh.triangles, F: m.faceMaterial }; });
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
   await choose('#relief-d-green', 'directx');
   await preview('#relief-displace-run');
   const corr = await page.evaluate(() => {
@@ -219,7 +259,7 @@ export async function smokeRemesh({ page, check, open, out, png }) {
     return ab / Math.sqrt(aa * bb || 1);
   });
   check(corr !== null && corr < -0.9 && (await sent()).settings.green === 'directx', `DirectX turns the ridges inside out: correlation ${corr}`);
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
 
   // the heights again, the most displacement and simplifying the result: applied, listed, undone
   await choose('#relief-d-source', 'auto');
@@ -229,7 +269,7 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   r = await sent();
   check(r && r.most <= 0.5 + 1e-6 && r.most > 0.4 && r.triangles <= 5000, `the most displacement and Simplify to reach the job: ${text} ${JSON.stringify(r && { most: r.most, triangles: r.triangles })}`);
   await page.screenshot({ path: join(out, 'remesh-displace-preview.png') });
-  await page.click('#relief-apply');
+  await page.click('#apply-bar-apply');
   await goRight(page, 'history');
   const hist = await page.$$eval('#relief-history li', (li) => li.map((x) => x.textContent));
   check(hist.length === 2 && /^Refined mesh \(adaptive subdivision/.test(hist[0]) && /^Displaced by its maps \([\d,]+ vertices, up to 0\.50 mm\)/.test(hist[1]), `History lists Refined mesh and Displaced: ${hist.join(' | ')}`);
@@ -275,7 +315,7 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   r = await sent();
   check(/^Refined mesh \(isotropic, 6,000 vertices\)/.test(text) && r && r.maps === 0 && r.settings.source === 'none' && r.most === 0 && r.vertices === 6000 && r.vertices < refined,
     `and Displace refines only, isotropic going below the model's count: ${text}`);
-  await page.click('#relief-apply');
+  await page.click('#apply-bar-apply');
   check(/Refined mesh \(isotropic, 6,000 vertices\)/.test(await page.textContent('#relief-history')), 'listed under Model steps');
   await choose('#relief-d-source', 'auto');
   await choose('#relief-d-method', 'subdivide');
@@ -316,7 +356,7 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   check(aidsOn.wire && aidsOn.heat, `Wireframe and Overhangs are drawn over the preview: ${JSON.stringify(aidsOn)}`);
   await page.click('#aid-wireframe');
   await page.click('#aid-overhangs');
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
   const after = await page.evaluate(() => ({ textured: window.modelPainter.loaded.textured.object.visible, paint: !!window.modelPainter.paint?.object.visible, preview: window.modelPainter.stage.extras.children.some((c) => c.name === 'relief-preview') }));
   check(after.textured && !after.paint && !after.preview, `Discard: the model shows again as the look says, the preview gone: ${JSON.stringify(after)}`);
 
@@ -337,6 +377,6 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   await page.evaluate(() => { document.getElementById('status').textContent = ''; });
   await preview('#relief-refine-run');
   check(await page.evaluate(() => !document.getElementById('relief-displace-run-outcome').textContent), 'and the next job clears it');
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
   await page.fill('#relief-d-vertices', '300');
 }

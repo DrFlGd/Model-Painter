@@ -136,6 +136,8 @@ export class DisplaceView {
     for (let el: HTMLElement | null = this.block; el; el = el.parentElement) {
       if (el.classList.contains('hidden') || el.hidden) return false;
       if (el instanceof HTMLDetailsElement && !el.open) return false;
+      // another tool shown in the panel (rail.ts)
+      if (el.matches('details.section') && !el.classList.contains('tool-on')) return false;
       if (el.classList.contains('tab')) break;
     }
     return true;

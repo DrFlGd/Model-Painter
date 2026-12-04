@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hiddenByClass, nextIndex } from '../src/web/menu-nav.ts';
-import { RAIL_LINE, SHORT, railLines, sectionInView } from '../src/web/rail.ts';
+import { LINES, RAIL_LINE, SHORT, paintSections, pickTool, railLines } from '../src/web/rail.ts';
+import { upgradeInputs } from '../src/web/inputs.ts';
 import { countParts, sizeOf, statsText } from '../src/web/statusbar.ts';
 
 test('menus: arrows skip disabled items and go round; Home and End take the first and last that can', () => {
@@ -56,14 +57,35 @@ test('rail: every short section name fits in two lines on the rail', () => {
   }
 });
 
-test('rail: the section in sight is the last whose top reached the view, or the first', () => {
-  assert.equal(sectionInView([]), -1);
-  assert.equal(sectionInView([0, 300, 700]), 0);
-  assert.equal(sectionInView([60, 300, 700]), 0, 'none at the top yet: the first');
-  assert.equal(sectionInView([-500, -40, 200]), 1);
-  assert.equal(sectionInView([-500, -300, 20]), 2, 'within the slack');
-  assert.equal(sectionInView([-500, -300, 30]), 1);
-  assert.equal(sectionInView([-500, -300, 30], 40), 2);
+test('rail: a workspace shows the tool chosen there last, or its first', () => {
+  const keys = ['remesh-refine', 'remesh-simplify', 'remesh-displace'];
+  assert.equal(pickTool(keys, 'remesh-displace'), 'remesh-displace');
+  assert.equal(pickTool(keys, 'remesh-preview'), 'remesh-refine', 'one that is gone: the first');
+  assert.equal(pickTool(keys, null), 'remesh-refine');
+  assert.equal(pickTool([], 'remesh-refine'), '', 'no tools: none');
+});
+
+test('rail: a paint tool shows its settings first, with the colours; Text and Image, or stamps placed, with the stamps', () => {
+  assert.deepEqual(paintSections('brush'), ['paint-tool', 'paint-colours', 'paint-paint']);
+  assert.deepEqual(paintSections('text'), ['paint-tool', 'paint-colours', 'paint-stamps', 'paint-paint']);
+  assert.deepEqual(paintSections('image'), ['paint-tool', 'paint-colours', 'paint-stamps', 'paint-paint']);
+  assert.deepEqual(paintSections('brush', true), ['paint-tool', 'paint-colours', 'paint-stamps', 'paint-paint'], 'stamps placed: shown with every tool');
+});
+
+test('rail: every tool says in one short line what it does', () => {
+  for (const key of Object.keys(SHORT)) {
+    assert.ok(LINES[key], `${key} has a line`);
+    assert.ok(LINES[key].length <= 90, `${key}: "${LINES[key]}" is too long for a line`);
+    assert.ok(!/\u2014/.test(LINES[key]), `${key}: no em-dash`);
+  }
+});
+
+test('inputs: a project saved with Refine mesh\'s Smooth number opens with Round off curved surfaces as it was', () => {
+  assert.deepEqual(upgradeInputs({ 'relief-d-smooth': '0.5', 'relief-d-vertices': '300' }), { 'relief-d-round': true, 'relief-d-vertices': '300' });
+  assert.deepEqual(upgradeInputs({ 'relief-d-smooth': '0.2' }), { 'relief-d-round': true }, 'any amount over 0 rounds off');
+  assert.deepEqual(upgradeInputs({ 'relief-d-smooth': '0' }), { 'relief-d-round': false });
+  assert.deepEqual(upgradeInputs({ 'relief-d-smooth': '0.5', 'relief-d-round': false }), { 'relief-d-round': false }, 'the tick as saved wins');
+  assert.deepEqual(upgradeInputs({ 'relief-d-round': true }), { 'relief-d-round': true });
 });
 
 test('status bar: parts, size and the line it shows', () => {

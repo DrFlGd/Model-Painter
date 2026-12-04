@@ -8,6 +8,7 @@ import './print-smarts.css';
 import type { Stage } from './stage.ts';
 import type { PaintView } from './paint-view.ts';
 import type { CutPieceOut } from './texture-jobs.ts';
+import { VIEW_TOOLS_TABS } from './shell.ts';
 import { h } from './prepare-image.ts';
 import { desktop, pickFile } from './desktop.ts';
 import { diskSource, givenSource, inputFiles, modelsAmong } from './files.ts';
@@ -115,8 +116,10 @@ export function installPrintSmarts(host: SmartsHost) {
       });
     },
   });
-  // Rotate the model, Least support and Mirror, between Flip and As it came
+  // Rotate's and Mirror's menus over the view, and Least support and Lay flat on that bar
   $('orient-slot').replaceWith(orient.element);
+  $('mirror-slot').replaceWith(orient.mirrorElement);
+  $('which-way-slot').replaceWith(...orient.whichWayUp);
 
   // ---------- plates and the slicer ----------
   const plate = () => openPlate({
@@ -243,7 +246,8 @@ export function installPrintSmarts(host: SmartsHost) {
     moved(): void { orient.moved(); print.changed(); },
     /** a tab is shown */
     setTab(name: string): void {
-      orient.setActive(name === 'model' || name === 'print'); // the bed shows where the model is rotated and where the printer is set
+      // the bed shows where the printer is set (Model and Print Review); the rings wherever the bar over the view is
+      orient.setActive(name === 'model' || name === 'print', VIEW_TOOLS_TABS.includes(name));
       if (name === 'print') print.refresh(); else print.clear();
     },
     openPlate: plate,

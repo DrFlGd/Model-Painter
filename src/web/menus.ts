@@ -33,6 +33,7 @@ function refresh(item: HTMLElement): void {
   const check = item.dataset.check;
   if (!check) return;
   const on = check === 'dark' ? document.documentElement.dataset.theme === 'dark'
+    : check === 'hints' ? document.documentElement.classList.contains('show-hints')
     : check === 'pressed' ? target?.getAttribute('aria-pressed') === 'true'
     : check === 'expanded' ? target?.getAttribute('aria-expanded') === 'true' : false;
   item.setAttribute('aria-checked', String(on));
@@ -142,7 +143,7 @@ export function setupMenus(): { close(): void } {
 
 // ---------- Help: the keyboard shortcuts and About ----------
 
-/** The shortcuts the app has (main.ts, tools/paint-tools.ts, stamp-tool.ts, cut-tab.ts, shell.ts, measure-tool.ts, part-handles.ts), by where they work. */
+/** The shortcuts the app has (main.ts, apply-bar.ts, tools/paint-tools.ts, stamp-tool.ts, cut-tab.ts, shell.ts, measure-tool.ts, part-handles.ts), by where they work. */
 export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
   {
     title: 'Anywhere',
@@ -171,6 +172,13 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
       ['Num 1 / Ctrl+Num 1', 'Look from the front / the back'],
       ['Num 3 / Ctrl+Num 3', 'Look from the right / the left'],
       ['Num 7 / Ctrl+Num 7', 'Look from above / below'],
+    ],
+  },
+  {
+    title: 'A preview over the view (Remesh)',
+    keys: [
+      ['Enter', 'Apply: the model becomes the preview'],
+      ['Esc', 'Cancel: the preview is put away'],
     ],
   },
   {
