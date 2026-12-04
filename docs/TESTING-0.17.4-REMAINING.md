@@ -3,23 +3,27 @@
 Jerred tested Model Workshop 0.17.4 and sent a list of bugs, issues and
 features (items 1 to 24). This file is the handoff for any agent picking the
 work up, so it can carry on without the original conversation. Last updated
-2026-12-04, with main at 0.18.3.
+2026-12-04, with main and the latest published release at 0.18.4.
 
 The full list, with Jerred's own words, how each thing worked and the agreed
 suggestion, is a Claude Doc (https://claude.ai/artifact/QM8oNSXhSyRSe4FBMAAqfG)
 with a Markdown copy at `/mnt/project-files/testing-0.17.4/testing-list.md`.
-His screenshots are in `/mnt/project-files/testing-0.17.4/`. Read an item's
-section there before building it.
+His screenshots are in `/mnt/project-files/testing-0.17.4/`. A copy of
+`testing-list.md` was also supplied in the ChatGPT conversation. Read an
+item's section there if available; the agreed requirements for the remaining
+items are reproduced below so the next agent can proceed without that chat.
 
 ## Ground rules from Jerred
 
 - He gave the go-ahead to build the list and to "merge and release as ready":
   each piece may be squash-merged and released once reviewed and green. That
   approval covers this list only.
-- On 2026-12-04 at 6:42 AM ET he said "Pause after the currently being
-  developed features release". So: finish and release the two pieces under
-  "In progress" below, then **stop and wait for his word** before starting
-  anything under "Not started".
+- The earlier pause (2026-12-04, 6:42 AM ET) was lifted by his explicit
+  go-ahead to build the remaining items in order. No additional approval
+  is needed for the listed releases when reviewed and green. His later
+  instruction to pause if the 0.18.4 release failed did not trigger:
+  the release succeeded. He has requested a handoff to another agent.
+  Do not expand the scope beyond the remaining items.
 - Item 23 (printer bed as the floor) is skipped at his request.
 - Face, Surface and Piece stay as selection modes (he asked, and it was
   confirmed). Box and Lasso are added ways to pick, not replacements.
@@ -48,31 +52,89 @@ section there before building it.
 | 0.18.1 | 10 (step 1), 21, 5 (Select half) | Select icons in every workspace, Box and Lasso, one shared selection that Paint respects, Hide (V), Show only (Shift+V), Show all (Alt+V) |
 | 0.18.2 | 13 (second half), 20 | One History list with Ctrl+Z for every kind of step, Edited lit after any step, Original always the model as opened, projects keep their steps |
 | 0.18.3 | 24, 5 (Orientation half) | Notices over the view with Undo, Details and Go to, a Messages list in the status bar, Rotate/Flip/Mirror as pictures, inches everywhere, Displace names its materials |
+| 0.18.4 | 19 | Model and Scene right-click menus, right-drag preserved, keyboard shortcuts, stable Scene and History interactions |
 
 ## In progress
 
-Nothing. Everything Jerred asked to finish before his pause (2026-12-04 6:42 AM ET) is released.
+None. 0.18.4 was squash-merged in PR [#48](https://github.com/DrFlGd/Model-Painter/pull/48)
+after [all checks passed](https://github.com/DrFlGd/Model-Painter/actions/runs/47425625906).
+The [release workflow](https://github.com/DrFlGd/Model-Painter/actions/runs/47428074523)
+succeeded and [v0.18.4](https://github.com/DrFlGd/Model-Painter/releases/tag/v0.18.4)
+contains both the Windows installer and portable ZIP. Feature merge commit:
+`309cd1fd05ef05149c31a0f2b63f711f387cb496`.
+No open PRs and no committed implementation of 0.18.5 as of this handoff.
+The next agent should start from current main, not the old 0.18.4 branch.
 
-## Not started (wait for Jerred's word)
+During 0.18.4 testing, delayed History rendering could scroll the shared
+Scene sidebar away from a hovered row or interfere with a click. History
+now follows its current row only when History is in use; unchanged rows
+are preserved, Rename cancellation restores the label, and global shortcuts
+work from the context menu. The full smoke suite passed with these fixes.
+Keep these regression checks.
 
-- **Right-click menus** (item 19). On the model: select this surface or
-  piece, hide it, lay this face flat, measure from here, cut here, fill with
-  the current colour on Paint. On a Scene part: rename, hide, show only this,
-  merge, delete, make a variant. A right-click without a drag opens the menu;
-  a right-drag still does what the mouse preset says.
-- **Tools that work on the selection** (item 10, steps 2 and 3). With
-  something selected, Texture's paint from textures, then Remesh's Bump and
-  Displace, then Refine and Simplify change only the selection, and the action
-  button says so ("Displace selection"). The edge stays joined to the rest;
-  Bump and Displace fade out towards it. Refine and Simplify are the hardest
-  part and can follow later.
-- **Plain-language pass** (item 16). The Colour relief / Bump note becomes
-  "Colour relief and Bump need a watertight model." with a Make watertight
-  button beside it. Then one pass over every hint, note, tooltip and status
-  message with the house style above, offering a button where one click would
-  solve it. Write the before and after wording to a file for Jerred to check.
-  Do this after the pieces above are merged, since it touches strings
-  everywhere.
+## Not started (approved; build in this order)
+
+Versions below assume main remains at 0.18.4; check main before each merge.
+
+### 0.18.5: Tools on selection (item 10, step 2)
+
+The agreed rule is one shared selection in every workspace. With something
+selected, the tool works on the selection only; with nothing selected, it
+works on the whole model. The action button says which ("Displace selection"
+or "Displace"). Item 10 step 1 (the shared selection, icons and Paint) was
+released in 0.18.1; do not rebuild it.
+
+- Texture's Paint from textures paints only the selected area and leaves
+  the rest as it is.
+- Remesh's Bump and Displace change only the selected area. The edge stays
+  joined to the rest, and Bump and Displace fade out towards it so no step
+  shows.
+- The Displace map view should show the area chosen for displacing (item 14).
+- Preserve the no-selection behaviour, existing paint and material data
+  outside the selection, and normal History/Undo/Redo and project behaviour.
+- Inspect `src/web/select-tool.ts`, `src/web/main.ts`,
+  `src/web/relief-tab.ts`, `src/web/texture-jobs.ts`,
+  `src/web/texture-worker.ts`, and `src/core/relief/` as starting points.
+  `texture-relief.ts` already has area/region weighting helpers; examine
+  their suitability rather than assuming all selection work is implemented.
+- Add unit and browser smoke coverage for the selected and unselected cases,
+  boundary continuity, preserved outside geometry/paint and Undo/Redo.
+
+### 0.18.6: Refine and Simplify on selection (item 10, step 3)
+
+Refine and Simplify change only the selected area, with the edge staying
+joined to its surroundings. These are the harder operations because mesh
+topology changes while the border must stay matched. With no selection,
+retain the whole-model behaviour. Name the action buttons accordingly.
+Test boundary connectivity, unchanged outside geometry and face data, the
+resulting triangle counts, and Undo/Redo and saved-project behaviour.
+
+### 0.18.7: Plain-language pass (item 16)
+
+- Change the Colour relief / Bump note to exactly "Colour relief and Bump
+  need a watertight model." Add a "Make watertight" button beside it that
+  runs that step and returns here, without a trip to Repair.
+- Review every hint, note, tooltip, warning and status message in the app.
+  Say what to do in a short sentence, name things exactly as on screen,
+  avoid internal terminology, and offer a button where one click would
+  solve it. No em-dashes.
+- Write a before-and-after wording file for Jerred to review.
+- Do this last, after the geometry/selection releases, since it touches
+  strings everywhere.
+
+## How to finish
+
+Read `docs/RELEASING.md`. Use a separate branch, PR and release per
+remaining stage. Implement the feature and tests, run `npm run typecheck`,
+`npm test`, and `npm run smoke` without skipping tests, review the diff,
+and confirm CI is green before squash-merging. Verify that the main workflow
+publishes the expected release and both Windows assets. Update this handoff
+after each confirmed release, moving its item to Done. Report results and
+any blockers to Jerred; ask only for decisions genuinely needed. If checks
+fail, do not merge or release; diagnose the failure and report any blocker.
+Use an agent with a working checkout and Node version matching the repo so
+it can run tests directly. The prior ChatGPT environment could not clone
+the repo or run the full tests locally and had to rely on GitHub Actions.
 
 ## Known leftovers
 
