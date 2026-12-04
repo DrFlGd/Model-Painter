@@ -471,6 +471,7 @@ await page.goto(url);
   await page.click('#tabs button[data-tab="repair"]');
   await page.click('#tabs button[data-tab="relief"]');
   check((await toolShown()).shown === 'remesh-refine', 'back on Remesh, Refine is still the tool shown');
+  await page.waitForFunction(() => [...document.querySelectorAll('#rail-map .rail-name')].every((n) => n.getBoundingClientRect().height > 0), null, { timeout: 5000 }).catch(() => {});
   const labels = await page.$$eval('#rail-map .rail-name', (ns) => ns.map((n) => ({ t: n.textContent, lines: Math.round(n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight)), clipped: n.scrollWidth > n.clientWidth + 1 })));
   check(labels.every((l) => l.lines <= 2 && !l.clipped), `the rail's labels take two lines at most, none cut short: ${JSON.stringify(labels)}`);
   // the explanations: hidden in the panel, the tip of what they explain, all in the tool's help; Show hints brings them back
@@ -624,9 +625,11 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const check0 = await page.textContent('#finish-check');
   check(/4 open edges/.test(check0), `the Repair tab says what is wrong with it: ${check0}`);
   // the repairs under Make watertight are each a button of their own, their values always showing (no ticks)
+  // (each its own tool: shown on the rail first)
+  const inTool = async (sel) => { await page.evaluate((s) => window.modelPainter.rail.reveal(s), sel); return page.isVisible(sel); };
   check(!(await page.$('#finish-gaps, #finish-loose, #finish-flatten, #finish-hollow, #finish-base button[data-base="none"]'))
-    && await page.isVisible('#finish-gap-mm') && await page.isVisible('#finish-loose-pct') && await page.isVisible('#finish-hollow-wall') && await page.isVisible('#finish-drain-holes') && await page.isVisible('#finish-drain-d') && await page.isVisible('#finish-flatten-mm') && await page.isVisible('#finish-base-height')
-    && (await page.locator('#tab-finish button[data-repair]:not([disabled])').count()) === 5 && await page.isVisible('#repair-base-when'),
+    && await inTool('#finish-gap-mm') && await inTool('#finish-loose-pct') && await inTool('#finish-hollow-wall') && await inTool('#finish-drain-holes') && await inTool('#finish-drain-d') && await inTool('#finish-flatten-mm') && await inTool('#finish-base-height')
+    && (await page.locator('#panel button[data-repair]:not([disabled])').count()) === 5 && await inTool('#repair-base-when'),
     'Close narrow gaps, Remove loose bits, Hollow it out, Cut the bottom flat and Add a base each show their values and a button, saying they make it watertight first');
   await page.click('#finish-run');
   await page.waitForFunction(() => /Watertight in|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
@@ -2047,7 +2050,8 @@ await smokeTexture({ page, check, open, out, unzip });
   }
   // the printer is on the Print step
   await goTab(page, 'print');
-  check(await page.isVisible('#printer-step'), 'the printer leads the Print step');
+  await page.click('#rail-map .rail-btn[data-section="printer-step"]');
+  check(await page.isVisible('#printer-step') && (await page.textContent('#panel-tool-title')) === 'Printer', 'the printer leads the Print step, a tool of its own');
   await page.selectOption('#bed', 'bambu-a1-mini');
   check(/It fits on the Bambu Lab A1 mini/.test(await page.textContent('#bed-fit')), `the bed: ${await page.textContent('#bed-fit')}`);
   const outline = await page.evaluate(() => { let n = 0; window.modelPainter.stage.extras.traverse((o) => { if (o.name === 'bed-outline') n++; }); return n; });
@@ -2253,6 +2257,7 @@ await smokeTexture({ page, check, open, out, unzip });
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
   await paintAndSave('relief-cube', 4);
   await goTab(page, 'relief');
+  await page.click('#rail-map .rail-btn[data-section="remesh-colours"]');
   check(await page.isVisible('#relief-need') && /Make watertight on Repair/.test(await page.textContent('#relief-need-text')), `the Remesh tab asks for the edited model first: ${await page.textContent('#relief-need-text')}`);
   // on the model as opened, with no Finish: Mesh only, Simplify and the walls measured; Textures, Paint, Save and Finish on the result; undone
   const relief = () => page.evaluate(() => {

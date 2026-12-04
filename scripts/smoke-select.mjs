@@ -130,7 +130,8 @@ export async function smokeSelect({ page, check, open, out, png }) {
 
   // the section, after Open a model (the parts are in Scene, on the right); nothing to select before it is turned on
   const sections = await page.evaluate(() => [...document.querySelectorAll('#tab-model details.section > summary h2')].map((h) => h.textContent).join(', '));
-  check(sections === 'Open a model, Select, Resize, Orientation', `Select is a section of Model, after Open a model: ${sections}`);
+  check(sections === 'Open a model, Select' && await page.isVisible('#view-tools #tool-resize') && await page.isVisible('#view-tools #tool-rotate'),
+    `Select is a section of Model, after Open a model (Resize and Rotate on the bar over the view): ${sections}`);
   check(await page.isChecked('#select-mode-surface') && await page.isChecked('#select-compare-clicked') && await page.isChecked('#select-stop-material') && !(await page.isChecked('#select-stop-seams')),
     'it starts on Surface, compared with the face clicked, stopping at another material and not at UV seams');
   check(/use Select on the Model tab/.test(await page.textContent('#clean-pick-moved')), 'Repair says where picking faces went');

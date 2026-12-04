@@ -148,7 +148,8 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
   // ---------- the realistic preview: smooth shading, a filament's look, layer lines, too thin to print ----------
   {
     await goTab(page, 'print');
-    check((await page.textContent('#view-look')).trim() === 'How the print will look…' && !!(await page.$('#tab-print #view-look')) && await page.isVisible('#view-look'), 'How the print will look is on Print Review, not over the view');
+    await page.evaluate(() => window.modelPainter.rail.reveal('#view-look'));
+    check((await page.textContent('#view-look')).trim() === 'How the print will look…' && !!(await page.$('#tab-print #view-look, #panel-foot #view-look')) && !(await page.$('.stage-tools #view-look')) && await page.isVisible('#view-look'), 'How the print will look is on Print Review, not over the view');
     await page.click('#view-look');
     check(await page.isVisible('#look-panel') && (await page.locator('#look-finishes select').count()) >= 4, 'the Look panel opens with a look per filament');
     await page.check('#look-smooth');
