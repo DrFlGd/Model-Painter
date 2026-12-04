@@ -247,13 +247,8 @@ setNoticeHost({ status, go: (t) => setTab(t) });
  * Undo for a result's notice: takes back the step the job just kept (once
  * the job is done, whichever way it was kept), if it is still the last one.
  */
-function undoPaintNext(): () => void {
-  const at = paint?.position;
-  return () => {
-    if (paint && paint.position === at && paint.canUndo) undoAny();
-    else status('That is not the last step any more: undo it from History.');
-  };
-}
+/** Undo for a notice about paint: one History now, so the same as any step's */
+function undoPaintNext(): () => void { return undoNext(); }
 function undoNext(): () => void {
   let step: unknown;
   queueMicrotask(() => { step = timeline.lastDone(); });
@@ -2199,7 +2194,7 @@ async function applyRepair(op: RepairOp): Promise<boolean> {
     const secs = (performance.now() - t0) / 1000;
     notify(`${what}${made ? ', after making it watertight' : ''}.`, {
       text: `${out.notes.join(' ')} (${secs.toFixed(1)} s)`.trim(),
-      log: `${what}${made ? ', after making it watertight' : ''} (${secs.toFixed(1)} s). ${out.notes.join(' ')} Undo, or Undo last under Model steps on History, takes it back.`,
+      log: `${what}${made ? ', after making it watertight' : ''} (${secs.toFixed(1)} s). ${out.notes.join(' ')} Ctrl+Z or Undo takes it back.`,
       undo: undoNext(),
     });
     return true;
