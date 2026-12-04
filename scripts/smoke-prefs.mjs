@@ -321,7 +321,7 @@ export async function smokePrefs({ page, check, open, out }) {
       unit: document.getElementById('size-height').parentElement.querySelector('.unit').textContent, info: document.getElementById('size-info').textContent,
       scene: document.getElementById('rtab-history').textContent,
     }));
-    check(/1\.575 × 1\.181 × 0\.787 in$/.test(shown.stats) && shown.height === '0.787' && shown.heightMm === '20.0' && shown.unit === 'in' && /1\.575 × 1\.181 × 0\.787 in/.test(shown.info) && /1\.575 × 1\.181 × 0\.787 in/.test(shown.scene),
+    check(/1\.575 × 1\.181 × 0\.787 in$/.test(shown.stats) && shown.height === '0.787' && Number(shown.heightMm) === 20 && shown.unit === 'in' && /1\.575 × 1\.181 × 0\.787 in/.test(shown.info) && /1\.575 × 1\.181 × 0\.787 in/.test(shown.scene),
       `inches: the status bar, Resize and Scene: ${JSON.stringify({ ...shown, scene: undefined })}`);
     // a height typed in inches: 1 in is 25.4 mm
     await page.fill('#size-height', '1');

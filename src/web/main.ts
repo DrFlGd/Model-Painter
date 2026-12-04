@@ -667,8 +667,10 @@ function writeSizes() {
   // (the boxes show the unit themselves: length-boxes.ts)
   if (sizeNow) {
     const [w, d, ht] = sizeNow;
-    $<HTMLInputElement>('size-height').value = ht.toFixed(1);
-    $<HTMLInputElement>('size-width').value = w.toFixed(1);
+    // a tenth of a millimetre, or finer in inches so the box agrees with the note under it
+    const dp = lengthUnit() === 'in' ? 2 : 1;
+    $<HTMLInputElement>('size-height').value = ht.toFixed(dp);
+    $<HTMLInputElement>('size-width').value = w.toFixed(dp);
     $('size-info').textContent = `${sizeLengths([w, d, ht])} (width × depth × height).`;
   }
 }
