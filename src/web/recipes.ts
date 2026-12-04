@@ -39,6 +39,8 @@ export interface RecipeHost {
   repair(op: RepairOp): Promise<boolean>;
   /** a part renamed, merged or moved as a recipe says, its parts matched by name (Scene, scene-parts.ts); true, or why not */
   parts?(step: PartStep): Promise<true | string>;
+  /** the model cut with a recipe's planes, as Cut it does; true, or why not */
+  cut?(step: RecipeStep & { kind: 'cut' }): Promise<true | string>;
   /** after a recipe was applied: the paint info, the buttons, the view */
   applied(): void;
   /** opens a model as a drop would; whether it opened */
@@ -136,6 +138,8 @@ export class RecipePanel {
   watertight(): void { if (this.recorder) { this.recorder.watertight(); this.update(); } }
   /** A repair was made on the edited model (main.ts's repairs on Repair, when it changed the model). */
   repaired(op: RepairOp): void { if (this.recorder) { this.recorder.repaired(op); this.update(); } }
+  /** The model was cut on Cut (main.ts's Cut step): its planes, against the box of the model cut. */
+  cut(positions: ArrayLike<number>, cuts: Parameters<RecipeRecorder['cut']>[1], wall: number): void { if (this.recorder) { this.recorder.cut(positions, cuts, wall); this.update(); } }
   /** Parts were renamed or merged in Scene. */
   partStep(step: RecipeStep): void { if (this.recorder) { this.recorder.steps.push(step); this.update(); } }
 
@@ -145,7 +149,7 @@ export class RecipePanel {
     this.record.classList.toggle('recording', !!this.recorder);
     if (this.recorder) {
       const n = this.recorder.steps.length;
-      this.info.textContent = n ? `Recording: ${plural(n, 'step')}. ${describeStep(this.recorder.steps[n - 1])}.` : 'Recording: paint, fill, stamp, make it watertight, repair it, or rename or merge parts.';
+      this.info.textContent = n ? `Recording: ${plural(n, 'step')}. ${describeStep(this.recorder.steps[n - 1])}.` : 'Recording: paint, fill, stamp, make it watertight, repair it, cut it, or rename or merge parts.';
     } else if (!this.info.dataset.keep) this.info.textContent = 'Record what you do to this model, then do it again to another.';
   }
 
@@ -185,6 +189,7 @@ export class RecipePanel {
       watertight: () => this.host.watertight(),
       repair: (op) => this.host.repair(op),
       ...(this.host.parts ? { parts: this.host.parts } : {}),
+      ...(this.host.cut ? { cut: this.host.cut } : {}),
     }, (done, of) => this.host.progress(`Applying ${recipe.name}…`, of ? done / of : 1));
     this.host.applied();
     return r;

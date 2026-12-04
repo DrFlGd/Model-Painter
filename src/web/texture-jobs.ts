@@ -6,7 +6,7 @@ import type { PaintInput, PaintResult, Picture, Progress, Suggestion, TextureSet
 import { DEFAULT_SETTINGS } from '../core/texpaint.ts';
 import { FINISH_DEFAULTS, type FinishSettings, type RepairOp } from '../core/finish.ts';
 import type { FinishedModel } from '../core/finish-map.ts';
-import type { CutFace, CutPlane, CutSection, CutSettings, JointReport } from '../core/cut.ts';
+import type { CutFace, CutPlane, CutSection, CutSettings, JointReport, PieceInfo } from '../core/cut.ts';
 import type { SplitOptions, SplitResult } from '../core/split-colours.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
 import type { PhotoView } from '../core/photo/project.ts';
@@ -93,9 +93,9 @@ export type Request = { id: number } & (
   | { op: 'paint'; settings: TextureSettings; suggestion: Suggestion | null; only?: number[] | null }
   | { op: 'finish'; groups: Uint32Array; paint: FinishPaint | null; settings: FinishSettings; baseMaterial: number }
   | { op: 'repair'; groups: Uint32Array; paint: FinishPaint | null; repair: RepairOp; baseMaterial: number; sheet: number }
-  | { op: 'cut'; key: string; groups: Uint32Array; solid: boolean; sheet: number; settings: CutSettings; paint: FinishPaint | null; baseMaterial: number }
+  | { op: 'cut'; key: string; groups: Uint32Array; solid: boolean; sheet: number; settings: CutSettings; paint: FinishPaint | null; baseMaterial: number; pieces?: (PieceInfo | null)[] | null }
   | { op: 'split'; mesh: IndexedMesh; faceMaterial: Uint8Array; count: number; options: SplitOptions }
-  | { op: 'section'; key: string; groups: Uint32Array; solid: boolean; sheet: number; plane: CutPlane; wall: number }
+  | { op: 'section'; key: string; groups: Uint32Array; solid: boolean; sheet: number; plane: CutPlane; wall: number; pieces?: (PieceInfo | null)[] | null }
   | { op: 'photo-suggest' | 'photo-paint'; key: string; photos: PhotoView[]; settings: TextureSettings }
   | { op: 'relief-colours'; source: FinishSource; baked: BakedRelief; classes: ReliefClass[]; clearance: number; straighten: number }
   | { op: 'relief-displace'; source: FinishSource; maps: MapBytes[]; settings: Partial<DisplaceSettings>; overrides?: MapOverride[] }
@@ -218,10 +218,12 @@ export class TextureJobs {
    * and colour 1. The model made solid is kept in the worker under `key`, so
    * cutting the same model again only cuts. `solid`: the model is watertight
    * already (else it is made solid first, open surfaces `sheet` mm thick).
+   * `pieces`: the model was cut before, its parts (`groups`) these pieces,
+   * each cut on its own so they stay apart.
    */
-  async cut(key: string, groups: Uint32Array, solid: boolean, sheet: number, settings: CutSettings, paint: FinishPaint | null, baseMaterial: number, progress?: Progress): Promise<CutOutput> {
+  async cut(key: string, groups: Uint32Array, solid: boolean, sheet: number, settings: CutSettings, paint: FinishPaint | null, baseMaterial: number, progress?: Progress, pieces: (PieceInfo | null)[] | null = null): Promise<CutOutput> {
     await this.ready();
-    return this.ask({ op: 'cut', key, groups, solid, sheet, settings, paint, baseMaterial }, progress);
+    return this.ask({ op: 'cut', key, groups, solid, sheet, settings, paint, baseMaterial, pieces }, progress);
   }
 
   /**
@@ -234,9 +236,9 @@ export class TextureJobs {
   }
 
   /** Where a cut goes through the model made solid (kept under `key`, as for cut), laid flat: where its joints can go. */
-  async section(key: string, groups: Uint32Array, solid: boolean, sheet: number, plane: CutPlane, wall: number, progress?: Progress): Promise<CutSection> {
+  async section(key: string, groups: Uint32Array, solid: boolean, sheet: number, plane: CutPlane, wall: number, progress?: Progress, pieces: (PieceInfo | null)[] | null = null): Promise<CutSection> {
     await this.ready();
-    return this.ask({ op: 'section', key, groups, solid, sheet, plane, wall }, progress);
+    return this.ask({ op: 'section', key, groups, solid, sheet, plane, wall, pieces }, progress);
   }
 
   /**

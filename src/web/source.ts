@@ -130,6 +130,8 @@ export interface SourceHost {
   session(): SourceSession | null;
   /** the original's session as it is, also while the edited model is shown (for its list of steps), or null */
   original?(): SourceSession | null;
+  /** the edited model shown, when it was cut on Cut (its pieces are its parts, listed in Scene), else null */
+  cutModel?(): { model: ImportedModel; pieces: NonNullable<ImportedModel['pieces']> } | null;
   /** the paint on the working model, or null when it has none */
   paint(): FacePaint | null;
   /** shows the working model made again, with this paint */

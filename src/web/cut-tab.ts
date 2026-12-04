@@ -1,37 +1,54 @@
-// The Cut tab: planes placed in the view (dragged to slide them, the round
-// handle dragged to tilt them, or a point on the model picked) cut the model
-// shown into watertight pieces in the worker (core/cut.ts), each cut with its
-// own joint and clearance. The pieces keep the paint, UVs and materials of
-// the model they were cut from (the cut faces and joints colour 1), show in
-// colours or in their paint, spread apart by a slider, and are saved each to
-// its own file or all in one, side by side, laid flat on a cut face to print.
+// The Cut tab: planes placed in the view cut the model into watertight pieces
+// in the worker (core/cut.ts), each cut with its own joint and clearance.
+// - Add a cut: across X, Y or Z (it slides along that axis only, by its arrow
+//   or the plane), or a free cut (it also turns on three rings round X, Y and
+//   Z, and slides the way it faces by its yellow middle), cut-planes.ts.
+// - Cut list: a row a cut, its direction, its joint, an eye that hides its
+//   plane and a × that takes it away. The cut chosen (a row, or its plane in
+//   the view) has its settings in a card at the top left of the view
+//   (cut-card.ts): direction, position, a free cut's angles, Pick a point,
+//   the joint and its details. Esc, the card's ×, or a click on empty space
+//   puts it down.
+// - Cut it: a step in History (main.ts's Cut step), like a repair on the
+//   edited model: the pieces become the parts of the edited model, in place,
+//   each named after its piece, so painting, texturing, remeshing, repairing
+//   and Print Review go on on the cut model; Undo takes it back, a project
+//   keeps it, Original | Edited compares. The planes used go; Undo brings
+//   them back. Cutting a model cut before cuts each piece on its own.
+// The pieces, taken from the model's parts as it is now (with the paint it
+// has now), show in their own colours or their paint, spread apart by a
+// slider, and are saved each to its own file or all in one, side by side,
+// laid flat on a cut face to print (Export, Each piece).
 
 import * as THREE from 'three';
 import type { Stage } from './stage.ts';
-import { Cancelled, type CutOutput, type CutPieceOut, type TextureJobs } from './texture-jobs.ts';
-import { CutPlanes, type PlaneAt, type V3 } from './cut-planes.ts';
+import { Cancelled, type CutPieceOut, type TextureJobs } from './texture-jobs.ts';
+import { CutPlanes, type V3 } from './cut-planes.ts';
+import { CutCard } from './cut-card.ts';
 import { PiecesView, pieceColour } from './pieces-view.ts';
 import { placeByHand } from './cut-view.ts';
 import { PaintView } from './paint-view.ts';
 import { TexturedView, type MaterialLook } from './textured.ts';
 import { h, hex } from './prepare-image.ts';
+import { icon, type IconName } from './icons.ts';
 import { desktop, makeFolder, pickFolder, saveFile, writeFile } from './desktop.ts';
 import { CUT_DEFAULTS, JOINT_DEFAULTS, printPose, type CutSettings, type Joint, type JointKind } from '../core/cut.ts';
+import { AXIS_OF, axisOf, normalOfTurn, partsIn, pieceOf, turnOfNormal, type CutDir } from '../core/cut-parts.ts';
 import { PaintModel } from '../core/paint-model.ts';
 import { groups3mf, layOut, mergeMeshes, objects3mf, parts3mf, stl, type PaintedObject, type PartGroup } from '../core/export.ts';
 import { join, ZipWriter } from '../core/zip-write.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
-import type { ImportedModel, ModelMaterial } from '../core/model.ts';
+import type { ImportedModel } from '../core/model.ts';
 import type { RGB } from '../core/colour.ts';
 import type { ProjectCut } from '../core/project.ts';
 
 /** The model shown, as the Cut tab cuts it. */
 export interface CutSource {
-  /** names this model and the state of its shape: the solid it is cut from is made again when this changes */
+  /** names this model and the state of its shape */
   key: string;
-  /** changes to its paint so far (the pieces carry the paint they were cut with) */
+  /** changes to its paint so far */
   edits: number;
-  /** made watertight on the Finish tab (else it is made solid first) */
+  /** the edited model (made watertight on Repair), not the original */
   watertight: boolean;
   model: ImportedModel;
   /** its textured look in the view, where a point is picked */
@@ -45,6 +62,9 @@ export interface CutSource {
   sheet: number;
 }
 
+/** A cut as Cut it hands it on: for the step, and for a recipe. */
+export interface CutAsMade { dir: CutDir; normal: V3; point: V3; turn?: V3; joint: Joint }
+
 export interface CutHost {
   stage: Stage;
   jobs: TextureJobs;
@@ -53,26 +73,19 @@ export interface CutHost {
   progress(text: string | null, fraction?: number, stop?: () => void): void;
   /** a job started or ended, the pieces came or went, or the cuts changed: buttons follow */
   changed(): void;
+  /** cuts the model with these planes as a step (made watertight first when there is no edited model); what the cut noted, or null when it wasn't cut */
+  cut(settings: CutSettings, cuts: CutAsMade[]): Promise<string[] | null>;
 }
 
 export type PieceFormat = '3mf' | 'split' | 'stl';
 
-interface Cut { normal: V3; point: V3; joint: Joint }
-
-interface Result {
-  out: CutOutput;
-  key: string;
-  edits: number;
-  request: string;
-  materials: ModelMaterial[];
-  looks: MaterialLook[];
-  painted: boolean;
-  watertight: boolean;
-}
+interface Cut { dir: CutDir; normal: V3; point: V3; turn: V3; joint: Joint; hidden?: boolean }
+/** The planes as they are, to put back (Undo of a Cut step). */
+export interface CutPlanesState { cuts: Cut[]; selected: number }
 
 const KEY = 'model-painter-cut';
-const AXES: Record<'x' | 'y' | 'z', V3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 const JOINT_NAME: Record<JointKind, string> = { flat: 'Flat', pegs: 'Pegs', dowels: 'Dowels', magnets: 'Magnets', key: 'Key' };
+const JOINT_ICON: Record<JointKind, IconName> = { flat: 'plane', pegs: 'peg', dowels: 'dowel', magnets: 'magnet', key: 'key' };
 const JOINT_ABOUT: Record<JointKind, string> = {
   flat: 'The cut faces as they are, to glue together.',
   pegs: 'Round pegs on one side and holes on the other, wider by the clearance, so the pieces push together.',
@@ -80,18 +93,23 @@ const JOINT_ABOUT: Record<JointKind, string> = {
   magnets: 'Round pockets on both sides for disc magnets, with the clearance round them.',
   key: 'A tongue in the shape of the cut face, inset from its edge, into a groove on the other side: the pieces only fit one way.',
 };
-const CUT_FACE: ModelMaterial = { name: 'Cut faces', colour: [205, 205, 205] };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-const deg = (r: number) => (r * 180) / Math.PI, rad = (d: number) => (d * Math.PI) / 180;
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const round = (v: number, k = 1000) => Math.round(v * k) / k;
+const K = { x: 0, y: 1, z: 2 } as const;
 /** mm with one decimal, never "-0.0" */
 const mm = (v: number) => (Math.abs(v) < 0.05 ? 0 : v).toFixed(1);
 const cm3 = (mm3: number) => (mm3 / 1000 >= 10 ? (mm3 / 1000).toFixed(0) : (mm3 / 1000).toFixed(mm3 / 1000 >= 1 ? 1 : 2));
+const typing = (t: EventTarget | null) => {
+  const el = t as HTMLElement | null;
+  if (!el) return false;
+  if (el.tagName === 'INPUT') return !['radio', 'checkbox', 'range', 'button', 'color', 'file'].includes((el as HTMLInputElement).type);
+  return el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
+};
 
 function sizeOf(P: ArrayLike<number>): [number, number, number] {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -100,35 +118,65 @@ function sizeOf(P: ArrayLike<number>): [number, number, number] {
 }
 const sizeText = (s: number[]) => s.map((v) => v.toFixed(v < 10 ? 1 : 0)).join(' × ') + ' mm';
 
-/** Which way a cut faces, in words. */
-function facing(n: V3): string {
-  for (const [k, a] of Object.entries(AXES)) if (Math.abs(Math.abs(dot(n, a)) - 1) < 1e-4) return `across ${k.toUpperCase()}`;
-  return 'tilted';
+/** A closed mesh's volume, mm³. */
+function volumeOf(m: IndexedMesh): number {
+  const P = m.positions, T = m.triangles;
+  let v = 0;
+  for (let t = 0; t < T.length; t += 3) {
+    const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3;
+    v += P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1]) - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c]) + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c]);
+  }
+  return Math.abs(v / 6);
+}
+
+/** A cut as kept: its direction told from its normal when it has none (projects before 0.17.5). */
+function cutOf(c: { normal: V3; point: V3; joint?: Partial<Joint>; dir?: CutDir; turn?: V3; hidden?: boolean }): Cut {
+  const axis = axisOf(c.normal);
+  const dir: CutDir = c.dir ?? axis ?? 'free';
+  const turn: V3 = dir === 'free' ? (c.turn ? [...c.turn] as V3 : turnOfNormal(c.normal)) : [0, 0, 0];
+  const normal: V3 = dir === 'free' ? normalOfTurn(turn) : dir === axis ? [...c.normal] as V3 : [...AXIS_OF[dir]];
+  return { dir, normal, point: [...c.point] as V3, turn, joint: { ...JOINT_DEFAULTS, ...c.joint }, ...(c.hidden ? { hidden: true } : {}) };
 }
 
 export class CutTab {
   private cuts: Cut[] = [];
   private selected = -1;
-  private result: Result | null = null;
-  private view: PiecesView | null = null;
+  private view: { key: string; view: PiecesView } | null = null;
   private planes: CutPlanes;
+  private card: CutCard;
   private showing: 'model' | 'pieces' | 'painted' = 'pieces';
   private active = false;
   private box: { key: string; lo: number[]; hi: number[] } | null = null;
   private palette = '';
   private saved: { joint: Joint; wall: number; spread: number; flat: boolean };
+  /** what the last cut noted */
+  private notes: string[] = [];
+  /** a project from before cuts were steps had pieces: they are cut again by Cut it */
+  private oldPieces = false;
+  private cache: { key: string; pieces: CutPieceOut[] } | null = null;
 
   constructor(private host: CutHost) {
     this.planes = new CutPlanes(host.stage);
+    this.card = new CutCard();
+    this.card.onClose = () => this.putDown();
     this.planes.targets = () => { const s = host.source(); return s ? [s.target] : []; };
     this.planes.onSelect = (i) => { this.selected = i; this.render(); };
+    this.planes.onEmpty = () => { if (this.selected >= 0) this.putDown(); };
     this.planes.onMove = (i, at, done) => {
       const c = this.cuts[i];
       if (!c) return;
-      c.normal = at.normal.map((v) => round(v, 1e6)) as V3;
+      this.card.letGo();
       c.point = at.point;
       if (done) { this.recentre(c); this.host.changed(); }
       this.render(!done);
+    };
+    this.planes.onTurn = (i, turn, done) => {
+      const c = this.cuts[i];
+      if (!c || c.dir !== 'free') return;
+      this.card.letGo();
+      this.turnTo(c, turn, !done);
+      this.render(!done);
+      if (done) this.host.changed();
     };
     let saved: Partial<CutTab['saved']> = {};
     try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { /* the defaults */ }
@@ -166,7 +214,7 @@ export class CutTab {
     return { lo, hi, centre, size: Math.max(20, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.8) };
   }
 
-  private offsetOf(c: Cut): number {
+  private offsetOf(c: { normal: V3; point: V3 }): number {
     const b = this.bounds();
     return b ? dot(c.normal, c.point.map((v, i) => v - b.centre[i])) : 0;
   }
@@ -190,44 +238,71 @@ export class CutTab {
   }
   private recentre(c: Cut) { this.put(c, c.normal, this.offsetOf(c)); }
 
-  private facingMe(): V3 {
-    const s = this.host.stage;
-    const d = s.camera.position.clone().sub(s.controls.target).normalize();
-    return [round(d.x), round(d.y), round(d.z)];
+  /** A free cut turned to these angles, through the same point (`quick`: while a ring is dragged, the point stays put). */
+  private turnTo(c: Cut, turn: V3, quick = false) {
+    c.turn = turn.map((v) => round(v, 100)) as V3;
+    const n = normalOfTurn(c.turn);
+    if (quick) {
+      const was = c.normal;
+      c.normal = n.map((v) => round(v, 1e6)) as V3;
+      if (c.joint.sites && c.normal.some((v, i) => Math.abs(v - was[i]) > 1e-6)) c.joint = { ...c.joint, sites: undefined };
+      return;
+    }
+    this.put(c, n, dot(n, c.point.map((v, i) => v - (this.bounds()?.centre[i] ?? 0))));
+  }
+
+  /** Squares a cut to an axis, or frees it, leaving its plane through the same point (an axis cut freed stays where it is). */
+  private setDir(c: Cut, dir: CutDir) {
+    const centre = this.bounds()?.centre ?? [0, 0, 0];
+    if (dir === 'free') {
+      if (c.dir === 'free') return;
+      c.dir = 'free';
+      c.turn = turnOfNormal(c.normal);
+      this.put(c, normalOfTurn(c.turn), this.offsetOf(c));
+      return;
+    }
+    const n = AXIS_OF[dir];
+    c.dir = dir;
+    c.turn = [0, 0, 0];
+    this.put(c, [...n], dot(n, c.point.map((v, i) => v - centre[i])));
   }
 
   // ---------- the controls ----------
   private wire() {
-    for (const b of $('cut-add').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => this.add(b.dataset.axis as 'x' | 'y' | 'z' | 'view');
+    for (const b of $('cut-add').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => this.add(b.dataset.axis as CutDir);
     for (const b of $('cut-dir').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => {
       const c = this.sel();
       if (!c) return;
-      this.put(c, b.dataset.dir === 'view' ? this.facingMe() : AXES[b.dataset.dir as 'x' | 'y' | 'z'], 0);
+      this.setDir(c, b.dataset.dir as CutDir);
       this.edited();
     };
     $('cut-pick').onclick = () => this.pick();
-    const slide = (v: number) => {
+    const slide = (v: number, absolute: boolean) => {
       const c = this.sel();
-      if (!c || !Number.isFinite(v)) return;
+      const b = this.bounds();
+      if (!c || !b || !Number.isFinite(v)) return;
+      // across an axis, the number is where on that axis; a free cut's, how far from the middle the way it faces
+      const off = absolute && c.dir !== 'free' ? (v - b.centre[K[c.dir]]) * Math.sign(c.normal[K[c.dir]] || 1) : v;
       const half = this.halfOf(c.normal);
-      this.put(c, c.normal, Math.max(-half, Math.min(half, v)));
+      this.put(c, c.normal, Math.max(-half, Math.min(half, off)));
       this.edited(true);
     };
-    $('cut-position').addEventListener('input', () => slide(Number($<HTMLInputElement>('cut-position').value)));
-    $('cut-position-num').addEventListener('change', () => slide(Number($<HTMLInputElement>('cut-position-num').value)));
-    const turn = (tilt: number, around: number) => {
+    $('cut-position').addEventListener('input', () => slide(Number($<HTMLInputElement>('cut-position').value), true));
+    $('cut-position').addEventListener('change', () => this.host.changed());
+    $('cut-position-num').addEventListener('change', () => { slide(Number($<HTMLInputElement>('cut-position-num').value), true); this.host.changed(); });
+    for (const a of ['x', 'y', 'z'] as const) $(`cut-turn-${a}`).addEventListener('change', () => {
       const c = this.sel();
-      if (!c || !Number.isFinite(tilt) || !Number.isFinite(around)) return;
-      const t = rad(Math.max(0, Math.min(180, tilt))), p = rad(around);
-      this.put(c, [Math.sin(t) * Math.cos(p), Math.sin(t) * Math.sin(p), Math.cos(t)], this.offsetOf(c));
-      this.edited(true);
-    };
-    const angles = () => this.angles(this.sel()!);
-    $('cut-tilt').addEventListener('input', () => turn(Number($<HTMLInputElement>('cut-tilt').value), angles().turn));
-    $('cut-tilt-num').addEventListener('change', () => turn(Number($<HTMLInputElement>('cut-tilt-num').value), angles().turn));
-    $('cut-turn').addEventListener('input', () => turn(angles().tilt, Number($<HTMLInputElement>('cut-turn').value)));
-    $('cut-turn-num').addEventListener('change', () => turn(angles().tilt, Number($<HTMLInputElement>('cut-turn-num').value)));
-    for (const b of $('cut-joint').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => this.setJoint({ kind: b.dataset.joint as JointKind });
+      if (!c || c.dir !== 'free') return;
+      const turn = ['x', 'y', 'z'].map((k) => Number($<HTMLInputElement>(`cut-turn-${k}`).value)) as V3;
+      if (!turn.every(Number.isFinite)) return;
+      this.turnTo(c, turn.map((v) => ((((v + 180) % 360) + 360) % 360) - 180) as V3);
+      this.edited();
+    });
+    for (const b of $('cut-joint').querySelectorAll<HTMLButtonElement>('button')) {
+      const kind = b.dataset.joint as JointKind;
+      if (!b.querySelector('.ic')) b.prepend(icon(JOINT_ICON[kind], 18));
+      b.onclick = () => this.setJoint({ kind });
+    }
     const number = (id: string, key: keyof Joint, lo: number, hi: number) => $(id).addEventListener('change', () => {
       const v = Number($<HTMLInputElement>(id).value);
       if (Number.isFinite(v)) this.setJoint({ [key]: Math.max(lo, Math.min(hi, v)) });
@@ -249,7 +324,7 @@ export class CutTab {
       this.host.changed();
       this.host.status(`Every cut has ${JOINT_NAME[c.joint.kind].toLowerCase()} joints now.`);
     };
-    $('cut-wall').addEventListener('change', () => { this.remember(); this.renderResult(); });
+    $('cut-wall').addEventListener('change', () => this.remember());
     $('cut-run').onclick = () => void this.run();
     for (const b of $('cut-show').querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => this.setShow(b.dataset.show as 'model' | 'pieces' | 'painted');
     $('cut-spread').addEventListener('input', () => {
@@ -259,28 +334,36 @@ export class CutTab {
     $('cut-spread').addEventListener('change', () => this.remember());
     $('export-flat').addEventListener('change', () => this.remember());
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.planes.picking) { this.planes.picking = null; this.render(); this.host.status('Picking a point stopped.'); }
+      if (e.key !== 'Escape' || !this.active || e.defaultPrevented || typing(e.target) || document.querySelector('dialog[open]')) return;
+      if (this.planes.picking) { this.planes.picking = null; this.render(); this.host.status('Picking a point stopped.'); return; }
+      if (this.selected >= 0) this.putDown();
     });
   }
 
   private sel(): Cut | null { return this.cuts[this.selected] ?? null; }
 
-  private angles(c: Cut): { tilt: number; turn: number } {
-    return { tilt: deg(Math.acos(Math.max(-1, Math.min(1, c.normal[2])))), turn: deg(Math.atan2(c.normal[1], c.normal[0])) };
+  /** The cut chosen put down: its card goes. */
+  private putDown() {
+    this.planes.picking = null;
+    this.selected = -1;
+    this.render();
   }
 
-  private add(axis: 'x' | 'y' | 'z' | 'view') {
+  private add(dir: CutDir) {
     if (!this.host.source()) return;
-    const c: Cut = { normal: [0, 0, 1], point: [0, 0, 0], joint: { ...this.saved.joint } };
-    this.put(c, axis === 'view' ? this.facingMe() : AXES[axis], 0);
+    const c: Cut = { dir, normal: [0, 0, 1], point: [0, 0, 0], turn: [0, 0, 0], joint: { ...this.saved.joint } };
+    this.put(c, dir === 'free' ? normalOfTurn(c.turn) : [...AXIS_OF[dir]], 0);
     this.cuts.push(c);
     this.selected = this.cuts.length - 1;
     this.edited();
+    this.host.status(dir === 'free'
+      ? `Cut ${this.cuts.length}, a free cut: turn it on its rings (5° steps), slide it by its yellow middle, or type its angles in the card.`
+      : `Cut ${this.cuts.length}, across ${dir.toUpperCase()}: drag its arrow or the plane to slide it along ${dir.toUpperCase()}, or type where in the card.`);
   }
 
   private remove(i: number) {
     this.cuts.splice(i, 1);
-    if (this.selected >= this.cuts.length) this.selected = this.cuts.length - 1;
+    if (this.selected === i) this.selected = -1;
     else if (this.selected > i) this.selected--;
     this.edited();
   }
@@ -313,20 +396,20 @@ export class CutTab {
 
   /** A cut moved, came or went: the planes show again, over the model. */
   private edited(quick = false) {
-    if (this.showing !== 'model' && this.result) this.setShow('model');
+    if (this.showing !== 'model' && this.pieces) this.setShow('model');
     this.render(quick);
     if (!quick) this.host.changed();
   }
 
   // ---------- showing it ----------
-  /** The tab shown or left: the planes and pieces show only on it. */
+  /** The tab shown or left: the planes, the card and the pieces show only on it. */
   setActive(on: boolean): void {
     this.active = on;
     if (!on) this.planes.picking = null;
-    if (on && this.view && this.result) {
+    if (on && this.view) {
       const s = this.host.source();
       const p = s ? JSON.stringify(s.palette) : '';
-      if (p !== this.palette) { this.palette = p; this.view.dropLooks(); }
+      if (p !== this.palette) { this.palette = p; this.view.view.dropLooks(); }
     }
     this.render();
   }
@@ -337,19 +420,42 @@ export class CutTab {
     this.render();
   }
 
+  /** The pieces in the view, made again when the model or its paint changed. */
+  private piecesView(): PiecesView | null {
+    const pieces = this.pieces;
+    const s = this.host.source();
+    if (!pieces || !s) { this.dropView(); return null; }
+    const key = `${s.key}:${s.edits}`;
+    if (this.view?.key !== key) {
+      this.dropView();
+      this.palette = JSON.stringify(s.palette);
+      const view = new PiecesView(pieces.map((p) => p.model.mesh), (i) => this.lookOf(i));
+      this.host.stage.extras.add(view.object);
+      this.view = { key, view };
+    }
+    return this.view.view;
+  }
+
+  private dropView() {
+    this.view?.view.dispose();
+    this.view = null;
+  }
+
   private applyShow() {
     const stage = this.host.stage;
-    const pieces = this.active && !!this.view && this.showing !== 'model';
+    const want = this.active && this.showing !== 'model' && !!this.pieces;
+    const view = want ? this.piecesView() : this.view?.view ?? null;
+    const shown = want && !!view;
     const spread = Number($<HTMLInputElement>('cut-spread').value) || 0;
-    stage.content.visible = !pieces;
-    if (this.view) {
-      this.view.object.visible = pieces;
-      if (pieces) { this.view.show(this.showing === 'painted' ? 'painted' : 'pieces'); this.view.spread(spread); }
+    stage.content.visible = !shown;
+    if (view) {
+      view.object.visible = shown;
+      if (shown) { view.show(this.showing === 'painted' ? 'painted' : 'pieces'); view.spread(spread); }
     }
-    stage.setPlateVisible(!pieces || spread < 0.01);
+    stage.setPlateVisible(!shown || spread < 0.01);
     // the model's own Textures | Paint switch does nothing to the pieces
-    $('look').style.visibility = pieces ? 'hidden' : '';
-    this.planes.visible = this.active && !pieces && !!this.host.source();
+    $('look').style.visibility = shown ? 'hidden' : '';
+    this.planes.visible = this.active && !shown && !!this.host.source();
     stage.render();
   }
 
@@ -357,65 +463,110 @@ export class CutTab {
   render(quick = false): void {
     const s = this.host.source();
     const b = this.bounds();
+    if (this.selected >= this.cuts.length) this.selected = -1;
     this.planes.set(this.cuts, this.selected, b?.size ?? 100);
     this.applyShow();
     $('cut-what').textContent = !s ? 'Open a model first.'
+      : s.model.pieces?.length ? `It cuts the cut model again: each of its ${plural(s.model.pieces.length, 'piece')} is cut on its own.`
       : s.watertight ? 'It cuts the edited model (made watertight on Repair), keeping its paint.'
-      : 'It cuts the original, made solid first as Make watertight does (open surfaces made as thick as set on Repair). Make it watertight there first to fill hollows or add a base.';
+      : 'There is no edited model yet: Cut it makes it watertight first, with the settings on Repair, then cuts it.';
     for (const btn of $('cut-add').querySelectorAll<HTMLButtonElement>('button')) btn.disabled = !s;
-    this.renderEditor();
-    this.renderList();
+    this.renderCard();
+    if (!quick) this.renderList();
+    else this.renderListText();
     this.renderResult(quick);
     if (!quick) this.updateButtons();
+  }
+
+  /** A cut's direction and place in words, for its row. */
+  private where(c: Cut): string {
+    if (c.dir === 'free') return 'Free cut';
+    const b = this.bounds();
+    const at = c.point[K[c.dir]];
+    return `${c.dir.toUpperCase()} at ${mm(b ? at : 0)} mm`;
+  }
+
+  private rowText(c: Cut): string {
+    const j = c.joint;
+    return `${this.where(c)} · ${JOINT_NAME[j.kind]}${j.kind !== 'flat' ? `, ${j.clearance.toFixed(2)} mm clearance` : ''}`;
+  }
+
+  private renderListText() {
+    for (const li of $('cut-list').querySelectorAll<HTMLElement>('li[data-cut]')) {
+      const c = this.cuts[Number(li.dataset.cut)];
+      const small = li.querySelector('small');
+      if (c && small) small.textContent = this.rowText(c);
+    }
   }
 
   private renderList() {
     $('cut-none').classList.toggle('hidden', this.cuts.length > 0);
     $('cut-list').replaceChildren(...this.cuts.map((c, i) => {
       const j = c.joint;
-      const li = h('li', { role: 'option', 'aria-selected': String(i === this.selected), class: i === this.selected ? 'selected' : '', 'data-cut': String(i) },
-        h('span', null, `Cut ${i + 1}`, h('small', null, `${facing(c.normal)} · ${mm(this.offsetOf(c))} mm from the middle · ${JOINT_NAME[j.kind]}${j.kind !== 'flat' ? `, ${j.clearance.toFixed(2)} mm clearance` : ''}`)),
-        h('button', { type: 'button', title: 'Remove this cut', 'aria-label': `Remove cut ${i + 1}`, onclick: (e: Event) => { e.stopPropagation(); this.remove(i); } }, 'Remove'));
+      const eye = h('button', {
+        type: 'button', class: 'icon cut-row-eye', 'aria-pressed': String(!c.hidden), 'aria-label': `${c.hidden ? 'Show' : 'Hide'} the plane of cut ${i + 1}`,
+        title: c.hidden ? 'Hidden in the view: click to show its plane (it is still cut)' : 'Hide its plane in the view (it is still cut)',
+        onclick: (e: Event) => { e.stopPropagation(); c.hidden = !c.hidden; this.render(); },
+      }, icon(c.hidden ? 'eyeOff' : 'eye', 18));
+      const li = h('li', { role: 'option', 'aria-selected': String(i === this.selected), class: [i === this.selected ? 'selected' : '', c.hidden ? 'off' : ''].filter(Boolean).join(' ') || undefined, 'data-cut': String(i), 'data-dir': c.dir },
+        h('span', { class: 'cut-row-name' }, h('span', null, `Cut ${i + 1}`), h('small', null, this.rowText(c))),
+        h('span', { class: 'cut-row-joint', title: `${JOINT_NAME[j.kind]} joint`, 'aria-hidden': 'true' }, icon(JOINT_ICON[j.kind], 18)),
+        eye,
+        h('button', { type: 'button', class: 'icon cut-row-remove', title: 'Take this cut away', 'aria-label': `Take cut ${i + 1} away`, onclick: (e: Event) => { e.stopPropagation(); this.remove(i); } }, icon('close', 16)));
       li.onclick = () => { this.selected = i; this.render(); };
       return li;
     }));
   }
 
-  private renderEditor() {
+  /** The chosen cut's card over the view. */
+  private renderCard() {
     const c = this.sel();
-    $('cut-edit').classList.toggle('hidden', !c);
+    this.card.show(this.active && c ? `Cut ${this.selected + 1}` : null);
     if (!c) return;
-    $('cut-edit-title').textContent = `Cut ${this.selected + 1}`;
+    const b = this.bounds();
+    const free = c.dir === 'free';
+    for (const btn of $('cut-dir').querySelectorAll<HTMLButtonElement>('button')) {
+      const on = btn.dataset.dir === c.dir;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    }
+    // the position: where on its axis, or how far from the middle the way it faces
+    const pos = $<HTMLInputElement>('cut-position'), posNum = $<HTMLInputElement>('cut-position-num');
     const half = this.halfOf(c.normal), off = this.offsetOf(c);
     const step = Math.max(0.1, Math.round((half / 100) * 10) / 10);
-    const pos = $<HTMLInputElement>('cut-position'), posNum = $<HTMLInputElement>('cut-position-num');
-    pos.min = String(-half); pos.max = String(half); pos.step = String(step); pos.value = String(off);
+    let lo = -half, hi = half, at = off;
+    if (c.dir !== 'free' && b) { const k = K[c.dir]; lo = b.lo[k]; hi = b.hi[k]; at = c.point[k]; }
+    pos.min = String(lo); pos.max = String(hi); pos.step = String(step); pos.value = String(at);
     posNum.step = String(step);
-    if (document.activeElement !== posNum) posNum.value = mm(off);
+    if (document.activeElement !== posNum) posNum.value = mm(at);
     fill(pos);
-    const { tilt, turn } = this.angles(c);
-    const set = (id: string, v: number) => { const el = $<HTMLInputElement>(id); if (document.activeElement !== el) el.value = String(Math.round(v)); if (el.type === 'range') fill(el); };
-    set('cut-tilt', tilt); set('cut-tilt-num', tilt); set('cut-turn', turn); set('cut-turn-num', turn);
-    const level = tilt < 0.5 || tilt > 179.5;
-    $<HTMLInputElement>('cut-turn').disabled = level;
-    $<HTMLInputElement>('cut-turn-num').disabled = level;
-    const dir = facing(c.normal);
-    for (const btn of $('cut-dir').querySelectorAll<HTMLButtonElement>('button')) btn.classList.toggle('active', btn.dataset.dir !== 'view' && dir === `across ${btn.dataset.dir!.toUpperCase()}`);
+    $('cut-position-label').textContent = free ? 'Along the way it faces' : `${c.dir.toUpperCase()} at`;
+    $('cut-position-row').title = free ? 'How far from the middle of the model, the way the cut faces: drag the yellow middle or the plane, or type it' : `Where on ${c.dir.toUpperCase()} the cut is: drag its arrow or the plane, or type it`;
+    $('cut-angles').classList.toggle('hidden', !free);
+    if (free) for (const [i, a] of (['x', 'y', 'z'] as const).entries()) {
+      const el = $<HTMLInputElement>(`cut-turn-${a}`);
+      if (document.activeElement !== el) el.value = String(Math.round(c.turn[i] * 10) / 10);
+    }
     const pick = $<HTMLButtonElement>('cut-pick');
-    pick.textContent = this.planes.picking ? 'Click the model… (click here to stop)' : 'Pick a point';
+    pick.lastChild!.textContent = this.planes.picking ? 'Click the model… (Esc stops)' : 'Pick a point';
     pick.classList.toggle('on', !!this.planes.picking);
     const j = c.joint;
-    for (const btn of $('cut-joint').querySelectorAll<HTMLButtonElement>('button')) btn.classList.toggle('active', btn.dataset.joint === j.kind);
+    for (const btn of $('cut-joint').querySelectorAll<HTMLButtonElement>('button')) {
+      const on = btn.dataset.joint === j.kind;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    }
     $('cut-joint-about').textContent = JOINT_ABOUT[j.kind];
     const show = (id: string, on: boolean) => $(id).classList.toggle('hidden', !on);
-    const round = j.kind === 'pegs' || j.kind === 'dowels';
+    const roundOnes = j.kind === 'pegs' || j.kind === 'dowels';
+    show('cut-joint-fold', j.kind !== 'flat');
     show('cut-clearance-row', j.kind !== 'flat');
-    show('cut-diameter-row', round);
+    show('cut-diameter-row', roundOnes);
     show('cut-magnet-d-row', j.kind === 'magnets');
     show('cut-magnet-h-row', j.kind === 'magnets');
-    show('cut-depth-row', round || j.kind === 'key');
-    show('cut-count-row', round || j.kind === 'magnets');
-    show('cut-hand-row', round || j.kind === 'magnets');
+    show('cut-depth-row', roundOnes || j.kind === 'key');
+    show('cut-count-row', roundOnes || j.kind === 'magnets');
+    show('cut-hand-row', roundOnes || j.kind === 'magnets');
     $('cut-hand-note').textContent = j.sites ? `${j.sites.length} placed by hand` : '';
     $<HTMLButtonElement>('cut-hand').disabled = !this.host.source() || this.host.jobs.busy;
     $<HTMLSelectElement>('cut-count').disabled = !!j.sites;
@@ -426,6 +577,7 @@ export class CutTab {
     $('cut-diameter-row').title = j.kind === 'dowels' ? '1.75 mm takes filament as dowels; 3 or 5 mm suits metal pins' : 'The holes are this plus twice the clearance';
     $('cut-depth-label').textContent = j.kind === 'key' ? 'Key height' : 'Depth into each piece';
     $('cut-flip-label').textContent = j.kind === 'key' ? 'The tongue on the other side' : 'Pegs on the other side';
+    $('cut-flip-row').title = 'Normally on the side the arrow points to';
     const value = (id: string, v: number) => { const el = $<HTMLInputElement>(id); if (document.activeElement !== el) el.value = String(v); };
     value('cut-clearance', j.clearance); value('cut-diameter', j.diameter); value('cut-magnet-d', j.magnetDiameter); value('cut-magnet-h', j.magnetHeight); value('cut-depth', j.depth);
     $<HTMLSelectElement>('cut-count').value = String(j.count);
@@ -443,7 +595,8 @@ export class CutTab {
     this.host.changed();
     let section;
     try {
-      section = await this.host.jobs.section(`${s.key}:${s.watertight ? 'solid' : s.sheet}`, s.model.faceGroup, s.watertight, s.sheet, { normal: c.normal, point: c.point, joint: { ...j, sites: undefined } }, this.wall(), (f, m) => this.host.progress(m, f));
+      const pieces = s.model.pieces?.length ? s.model.pieces : null;
+      section = await this.host.jobs.section(`${s.key}:${pieces ? 'pieces' : s.watertight ? 'solid' : s.sheet}`, s.model.faceGroup, s.watertight, s.sheet, { normal: c.normal, point: c.point, joint: { ...j, sites: undefined } }, this.wall(), (f, m) => this.host.progress(m, f), pieces);
     } catch (e) {
       this.host.status(e instanceof Cancelled ? 'Stopped.' : `The cut couldn't be laid flat: ${errorText(e)}`);
       return;
@@ -457,172 +610,156 @@ export class CutTab {
     c.joint = { ...c.joint, sites: sites ?? undefined };
     this.render();
     this.host.changed();
-    this.host.status(sites ? `Cut ${i + 1} has ${plural(sites.length, what)} placed by hand: cut again to make them.` : `Cut ${i + 1}'s ${what}s are placed for you again.`);
+    this.host.status(sites ? `Cut ${i + 1} has ${plural(sites.length, what)} placed by hand: Cut it makes them.` : `Cut ${i + 1}'s ${what}s are placed for you again.`);
   }
 
   private request(): CutSettings {
     return { cuts: this.cuts.map((c) => ({ normal: c.normal, point: c.point, joint: { ...c.joint } })), wall: this.wall() };
   }
 
-  private stale(): string | null {
-    const r = this.result, s = this.host.source();
-    if (!r || !s) return null;
-    if (r.key !== s.key) return r.watertight !== s.watertight
-      ? `Cut from the ${r.watertight ? 'edited model' : 'original'}, not the one shown: cut again to cut this one.`
-      : 'The model changed since it was cut (its size or turn): cut again to take that in.';
-    if (r.edits !== s.edits) return 'The paint changed since it was cut: cut again to carry it onto the pieces.';
-    if (r.request !== JSON.stringify(this.request())) return 'Cut with other planes or joints than these: cut again to see the change.';
-    return null;
-  }
-
-  /** `quick`: the piece list is as it was (only the note and buttons change while a cut moves). */
+  /** `quick`: the piece list is as it was (only the buttons change while a cut moves). */
   private renderResult(quick = false) {
-    const r = this.result;
-    $('cut-result').classList.toggle('hidden', !r);
-    if (!r) return;
-    const stale = this.stale();
-    $('cut-stale').classList.toggle('hidden', !stale);
-    $('cut-stale').textContent = stale ?? '';
-    for (const btn of $('cut-show').querySelectorAll<HTMLButtonElement>('button')) btn.classList.toggle('active', btn.dataset.show === this.showing);
+    const pieces = quick ? null : this.pieces;
     if (quick) return;
-    $('cut-show-painted').textContent = r.painted ? 'Paint' : 'Textures';
-    $('cut-show-painted').title = r.painted ? 'Each piece in the paint it took from the model' : 'Each piece in the textures and colours it took from the model';
+    $('cut-result').classList.toggle('hidden', !pieces);
+    $('cut-run-note').textContent = this.oldPieces && !pieces
+      ? 'This project was cut by an older Model Workshop: its pieces were not part of the model. Cut it makes them again, as a step in History.'
+      : 'Cut it is a step in History: the pieces become parts of the model, so you can still paint, texture, remesh and repair it. Undo takes it back.';
+    if (!pieces) return;
+    for (const btn of $('cut-show').querySelectorAll<HTMLButtonElement>('button')) btn.classList.toggle('active', btn.dataset.show === this.showing);
+    const painted = !!this.host.source()?.paint;
+    $('cut-show-painted').textContent = painted ? 'Paint' : 'Textures';
+    $('cut-show-painted').title = painted ? 'Each piece in its paint' : 'Each piece in its textures and colours';
     fill($<HTMLInputElement>('cut-spread'));
-    const pieces = r.out.pieces.filter((p) => p.kind === 'piece').length, dowels = r.out.pieces.length - pieces;
+    const n = pieces.filter((p) => p.kind === 'piece').length, dowels = pieces.length - n;
     $('piece-list').replaceChildren(
-      h('li', { class: 'muted' }, h('span', null, `${plural(pieces, 'piece')}${dowels ? ` and ${plural(dowels, 'dowel')}` : ''}`), h('span', { class: 'vol' }, `${cm3(r.out.volume)} cm³ in all`)),
-      ...r.out.pieces.map((p, i) => h('li', { 'data-piece': String(i), 'data-kind': p.kind },
+      h('li', { class: 'muted' }, h('span', null, `${plural(n, 'piece')}${dowels ? ` and ${plural(dowels, 'dowel')}` : ''}`), h('span', { class: 'vol' }, `${cm3(pieces.reduce((a, p) => a + p.volume, 0))} cm³ in all`)),
+      ...pieces.map((p, i) => h('li', { 'data-piece': String(i), 'data-kind': p.kind },
         h('i', { class: 'piece-swatch', style: { background: pieceColour(i) } }),
         h('span', null, p.name, h('small', null, `${sizeText(sizeOf(p.model.mesh.positions))} · ${plural(p.model.mesh.triangles.length / 3, 'triangle')}`)),
         h('span', { class: 'vol' }, `${cm3(p.volume)} cm³`))));
-    $('cut-notes').replaceChildren(...r.out.notes.map((n) => h('li', null, n)));
+    $('cut-notes').replaceChildren(...this.notes.map((t) => h('li', null, t)));
   }
 
   private updateButtons() {
     const s = this.host.source();
     const run = $<HTMLButtonElement>('cut-run');
     run.disabled = !s || !this.cuts.length || this.host.jobs.busy;
-    run.textContent = this.cuts.length ? `Cut with ${plural(this.cuts.length, 'plane')}` : 'Cut';
+    run.textContent = this.cuts.length > 1 ? `Cut it with ${plural(this.cuts.length, 'plane')}` : 'Cut it';
   }
 
   /** What Fit in view frames: the pieces while they are shown (spread apart they reach further than the model). */
   frameBox(): THREE.Box3 | null {
-    if (!this.view || !this.view.object.visible) return null;
-    return new THREE.Box3().setFromObject(this.view.object);
+    const v = this.view?.view;
+    if (!v || !v.object.visible) return null;
+    return new THREE.Box3().setFromObject(v.object);
   }
 
   // ---------- cutting ----------
-  /** The pieces, for saving and the buttons. */
-  get pieces(): CutPieceOut[] | null { return this.result?.out.pieces ?? null; }
-  get painted(): boolean { return !!this.result?.painted; }
+  /** The pieces of the model shown, when it is cut: each part a piece, with the paint it has now (for saving them, the plate, and the view). */
+  get pieces(): CutPieceOut[] | null {
+    const s = this.host.source();
+    const info = s?.model.pieces;
+    if (!s || !info?.length) { this.cache = null; return null; }
+    const key = `${s.key}:${s.edits}`;
+    if (this.cache?.key === key) return this.cache.pieces;
+    const m = s.model;
+    const paint = s.paint ? { colour: s.paint.faceMaterial, codes: s.paint.codes } : null;
+    const pieces = partsIn(m.faceGroup).filter((g) => info[g]).map((g) => {
+      const p = info[g];
+      const model = pieceOf({ mesh: { positions: Float32Array.from(m.mesh.positions), triangles: Uint32Array.from(m.mesh.triangles) }, uvs: m.uvs, vertexColours: m.vertexColours, faceMaterial: m.faceMaterial, faceGroup: m.faceGroup }, g, paint);
+      return { name: m.groupNames?.[g] || p.name, kind: p.kind, model, faces: p.faces, ...(p.axis ? { axis: p.axis } : {}), volume: volumeOf(model.mesh) };
+    });
+    this.cache = { key, pieces };
+    return pieces;
+  }
+  get painted(): boolean { return !!this.pieces && !!this.host.source()?.paint; }
 
-  /** Cuts the model shown with the planes as they are. */
+  /** The cuts as they are, for Cut it. */
+  private made(): CutAsMade[] {
+    return this.cuts.map((c) => ({ dir: c.dir, normal: [...c.normal] as V3, point: [...c.point] as V3, ...(c.dir === 'free' ? { turn: [...c.turn] as V3 } : {}), joint: { ...c.joint } }));
+  }
+
+  /** Cuts the model with the planes as they are: a step in History. */
   async run(): Promise<boolean> {
     const s = this.host.source();
     if (!s || !this.cuts.length || this.host.jobs.busy) return false;
-    const settings = this.request();
-    const request = JSON.stringify(settings);
-    const t0 = performance.now();
     this.planes.picking = null;
-    this.host.progress(s.watertight ? 'Cutting…' : 'Making it solid to cut…', 0.01, () => this.host.jobs.cancel());
-    this.host.status(`Cutting ${s.model.name} with ${plural(this.cuts.length, 'plane')}…`);
     $<HTMLButtonElement>('cut-run').disabled = true;
+    const notes = await this.host.cut(this.request(), this.made());
+    this.render();
     this.host.changed();
-    try {
-      const paint = s.paint ? { colour: s.paint.faceMaterial.slice(), codes: new Map(s.paint.codes) } : null;
-      const out = await this.host.jobs.cut(`${s.key}:${s.watertight ? 'solid' : s.sheet}`, s.model.faceGroup, s.watertight, s.sheet, settings, paint, s.model.materials.length, (f, m) => this.host.progress(m, f));
-      this.host.progress('Showing the pieces…', 0.99);
-      await frame();
-      this.showPieces(s, { out, key: s.key, edits: s.edits, request, watertight: s.watertight, painted: !!paint });
-      this.showing = 'pieces';
-      const secs = (performance.now() - t0) / 1000;
-      const pieces = out.pieces.filter((p) => p.kind === 'piece').length, dowels = out.pieces.length - pieces;
-      const skipped = out.joints.reduce((a, j) => a + j.skipped, 0);
-      this.host.status(`Cut into ${plural(pieces, 'piece')}${dowels ? ` and ${plural(dowels, 'dowel')}` : ''} in ${secs.toFixed(1)} s${skipped ? `; ${plural(skipped, 'place')} left flat (see Cut)` : ''}. Each piece under Export writes them out.`);
-      return true;
-    } catch (e) {
-      this.host.status(e instanceof Cancelled ? 'Cutting stopped.' : `It couldn't be cut: ${errorText(e)}`);
-      return false;
-    } finally {
-      this.host.progress(null);
-      this.render();
-      this.host.changed();
-    }
+    return !!notes;
   }
 
-  private showPieces(s: CutSource, r: Omit<Result, 'materials' | 'looks'>) {
-    this.view?.dispose();
-    this.result = { ...r, materials: [...s.model.materials, CUT_FACE], looks: [...s.looks, { colour: CUT_FACE.colour }] };
-    this.palette = JSON.stringify(s.palette);
-    this.view = new PiecesView(r.out.pieces.map((p) => p.model.mesh), (i) => this.lookOf(i));
-    this.host.stage.extras.add(this.view.object);
+  /** The planes as they are (for Undo of a Cut step to put back). */
+  planesState(): CutPlanesState {
+    return { cuts: this.cuts.map((c) => ({ ...c, normal: [...c.normal] as V3, point: [...c.point] as V3, turn: [...c.turn] as V3, joint: { ...c.joint } })), selected: this.selected };
   }
 
-  /** The cuts and the pieces as they are, for a project. */
+  /** Puts the planes back as `planesState` gave them. */
+  setPlanes(state: CutPlanesState): void {
+    this.cuts = state.cuts.map((c) => ({ ...c, normal: [...c.normal] as V3, point: [...c.point] as V3, turn: [...c.turn] as V3, joint: { ...c.joint } }));
+    this.selected = Math.min(state.selected, this.cuts.length - 1);
+    this.render();
+  }
+
+  /** A Cut step was made with the planes: they go (Undo brings them back), and the pieces show. */
+  cutDone(notes: string[]): void {
+    this.notes = notes.slice();
+    this.oldPieces = false;
+    this.cuts = [];
+    this.selected = -1;
+    this.showing = 'pieces';
+    this.cache = null;
+    this.render();
+  }
+
+  /** The cuts, for a project (the pieces are the model's parts, kept with it). */
   state(): ProjectCut {
-    const r = this.result, s = this.host.source();
     return {
-      cuts: this.cuts.map((c) => ({ normal: [...c.normal] as V3, point: [...c.point] as V3, joint: { ...c.joint } })),
+      cuts: this.cuts.map((c) => ({ normal: [...c.normal] as V3, point: [...c.point] as V3, joint: { ...c.joint }, dir: c.dir, ...(c.dir === 'free' ? { turn: [...c.turn] as V3 } : {}), ...(c.hidden ? { hidden: true } : {}) })),
       selected: this.selected,
       showing: this.showing,
-      result: r && {
-        pieces: r.out.pieces, notes: r.out.notes, joints: r.out.joints, volume: r.out.volume,
-        request: r.request, painted: r.painted, watertight: r.watertight,
-        stale: { shape: !s || r.key !== s.key, paint: !s || r.edits !== s.edits },
-      },
+      result: null,
     };
   }
 
-  /** The cuts and pieces of a project opened, on the model shown now (which is the one they were made on). */
+  /** The cuts of a project opened. Pieces kept by an older one (a separate set then) are not brought back: Cut it makes them part of the model. */
   restore(state: ProjectCut): void {
     this.reset();
-    this.cuts = state.cuts.map((c) => ({ normal: [...c.normal] as V3, point: [...c.point] as V3, joint: { ...JOINT_DEFAULTS, ...c.joint } }));
+    this.cuts = state.cuts.map((c) => cutOf(c));
     this.selected = Math.min(state.selected, this.cuts.length - 1);
-    const s = this.host.source();
-    const r = state.result;
-    if (r && s) {
-      const out: CutOutput = { pieces: r.pieces, notes: r.notes, joints: r.joints, volume: r.volume };
-      // pieces cut before a change stay out of date
-      this.showPieces(s, {
-        out, request: r.request, painted: r.painted, watertight: r.watertight,
-        key: r.stale.shape || r.watertight !== s.watertight ? `${s.key}:before` : s.key, edits: r.stale.paint ? -1 : s.edits,
-      });
-    }
-    this.showing = this.result ? state.showing : 'pieces';
+    this.oldPieces = !!state.result?.pieces?.length && !this.host.source()?.model.pieces?.length;
+    this.showing = state.showing ?? 'pieces';
     this.render();
     this.host.changed();
   }
 
-  /** Piece i in its paint (or its textures, when the model had none). */
+  /** Piece i in its paint (or its textures, when the model has none). */
   private lookOf(i: number) {
-    const r = this.result!;
-    const p = r.out.pieces[i];
-    const palette = this.host.source()?.palette ?? [[236, 236, 232]];
-    if (p.model.paint) {
+    const s = this.host.source();
+    const p = this.pieces?.[i];
+    const palette = s?.palette ?? [[236, 236, 232]];
+    if (p?.model.paint) {
       const v = new PaintView(p.model.mesh, palette);
       v.restore(p.model.paint.colour, p.model.paint.codes);
       return { object: v.object, dispose: () => v.dispose() };
     }
-    const v = new TexturedView(this.pieceModel(p), r.looks);
+    const m = p!.model;
+    const model: ImportedModel = { name: p!.name, format: 'piece', mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours, faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, materials: s?.model.materials ?? [], units: 'mm', notes: [] };
+    const v = new TexturedView(model, s?.looks ?? []);
     return { object: v.object, dispose: () => v.dispose() };
   }
 
-  private pieceModel(p: CutPieceOut): ImportedModel {
-    const m = p.model;
-    return { name: p.name, format: 'piece', mesh: m.mesh, uvs: m.uvs, vertexColours: m.vertexColours, faceMaterial: m.faceMaterial, faceGroup: m.faceGroup, materials: this.result!.materials, units: 'mm', notes: [] };
-  }
-
-  /** A new model is open: its cuts and pieces start afresh. */
+  /** A new model is open: its cuts start afresh. */
   reset(): void {
     this.cuts = [];
     this.selected = -1;
-    this.drop();
-  }
-
-  private drop() {
-    this.view?.dispose();
-    this.view = null;
-    this.result = null;
+    this.notes = [];
+    this.oldPieces = false;
+    this.cache = null;
+    this.dropView();
     this.box = null;
     this.planes.picking = null;
     this.render();
@@ -635,18 +772,17 @@ export class CutTab {
    * its own file in a new folder `<name>_pieces` (a zip of it in a browser),
    * or all in one file, each piece its own object, side by side on the plate.
    * A painted 3MF, a 3MF split by colour or an STL; `baked`: a painted 3MF's
-   * paint cut into triangles of its own. Cuts again first when the pieces are
-   * out of date.
+   * paint cut into triangles of its own. The pieces are the cut model's parts
+   * with the paint it has now.
    */
   async save(format: PieceFormat, name: string, options: { thumbnail: boolean; depth: number; baked?: boolean; oneFile?: boolean }): Promise<string | null> {
-    if (this.stale() && !(await this.run())) return null;
-    const r = this.result;
+    const all = this.pieces;
     const s = this.host.source();
-    if (!r || !s) return null;
+    if (!all || !s) return null;
     const flat = $<HTMLInputElement>('export-flat').checked;
     const palette = s.palette, names = s.names;
     // each piece as it is saved: turned to print, with its paint
-    const pieces = r.out.pieces.map((p) => {
+    const pieces = all.map((p) => {
       const mesh: IndexedMesh = { positions: flat ? printPose({ mesh: p.model.mesh, kind: p.kind, faces: p.faces, axis: p.axis }) : p.model.mesh.positions, triangles: p.model.mesh.triangles };
       const paint = p.model.paint ? new PaintModel(mesh) : null;
       paint?.restore(p.model.paint!.colour, p.model.paint!.codes);

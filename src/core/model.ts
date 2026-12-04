@@ -5,6 +5,7 @@
 // their file with `ModelBuilder`, finding textures through a `FileSource`
 // (the desktop's folders, the browser's dropped files, the tests' disk). Pure.
 
+import type { PieceInfo } from './cut.ts';
 import type { IndexedMesh } from './mesh.ts';
 import { pickFaces, weld } from './mesh.ts';
 import type { RGB } from './colour.ts';
@@ -61,9 +62,9 @@ export interface ListedTexture {
   role: TextureRole;
 }
 
-/** What a model made from `m` (cleaned, mirrored, made watertight, given relief) keeps of it besides its arrays: its parts' names and its listed textures. */
-export function carried(m: Pick<ImportedModel, 'groupNames' | 'textures'>): Pick<ImportedModel, 'groupNames' | 'textures'> {
-  return { ...(m.groupNames ? { groupNames: m.groupNames } : {}), ...(m.textures ? { textures: m.textures } : {}) };
+/** What a model made from `m` (cleaned, mirrored, made watertight, given relief) keeps of it besides its arrays: its parts' names, its listed textures and, once it is cut, its pieces. */
+export function carried(m: Pick<ImportedModel, 'groupNames' | 'textures' | 'pieces'>): Pick<ImportedModel, 'groupNames' | 'textures' | 'pieces'> {
+  return { ...(m.groupNames ? { groupNames: m.groupNames } : {}), ...(m.textures ? { textures: m.textures } : {}), ...(m.pieces ? { pieces: m.pieces } : {}) };
 }
 
 /** Slicer paint the file already had (a painted 3MF): every triangle's colour, the codes of those painted in part, and the colours. */
@@ -91,6 +92,8 @@ export interface ImportedModel {
   /** the parts' names where the file gives them (docs/INTERCHANGE.md §3.1), by `faceGroup` value ('' for a part without one) */
   groupNames?: string[];
   materials: ModelMaterial[];
+  /** a model cut on Cut (a Cut step): each part (by `faceGroup` value) a piece, and how it is laid flat to print (cut-parts.ts) */
+  pieces?: PieceInfo[];
   /** every texture the file lists for the model (docs/INTERCHANGE.md §4.5), with its role: any colour one can colour any material */
   textures?: ListedTexture[];
   paint?: ModelPaint;

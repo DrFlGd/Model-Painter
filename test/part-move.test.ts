@@ -18,7 +18,7 @@ import { buildWorking, emptySource, importedFaces, type SourceState } from '../s
 import {
   about, absoluteMove, apply, compose, dragWords, middleOf, moveWords, partsBox, relativeMove, shiftOf, translation, turnXYZ, viewToModel,
 } from '../src/core/part-move.ts';
-import { describeStep, makeRecipe, parseRecipe, planPartStep, REPLAYABLE, type OpenPart, type RecipeStep } from '../src/core/recipe.ts';
+import { describeStep, makeRecipe, parseRecipe, planPartStep, REPLAYABLE, RECIPE_VERSION, type OpenPart, type RecipeStep } from '../src/core/recipe.ts';
 import { readProject, writeProject, PROJECT_VERSION, type Project } from '../src/core/project.ts';
 import { join } from '../src/core/zip-write.ts';
 import type { ImportedModel } from '../src/core/model.ts';
@@ -211,7 +211,7 @@ test('a recipe keeps a move by the parts\' names, as a share of the model\'s box
   assert.equal(makeRecipe('Names', [{ kind: 'part-rename', part: { name: 'Body', part: 2 }, to: 'Torso' }], null).version, 3, 'without one, as before');
   assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 4, steps: [{ ...step, move: { linear: [1, 0, 0], shift: [0, 0, 0] } }] }), /Step 1/);
   assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 4, steps: [{ ...step, how: 'spin' }] }), /Step 1/);
-  assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: 5, steps: [] }), /newer/);
+  assert.throws(() => parseRecipe({ format: 'model-painter-recipe', version: RECIPE_VERSION + 1, steps: [] }), /newer/);
   const parts: OpenPart[] = ['Base', 'Head'].map((name, group) => ({ group, name, own: true, named: true, changeable: true }));
   assert.deepEqual(planPartStep(step as never, parts), { op: 'move', groups: [1], names: ['Head'] });
   assert.deepEqual(planPartStep({ ...step, parts: [{ name: 'Hat', part: null }] } as never, parts), { why: 'no part called Hat here' });

@@ -13,7 +13,7 @@ import { MAX_TEXTURE, paintModel, reduce, shrink, suggestPalette, type PaintInpu
 import { parseHex } from '../core/colour.ts';
 import { finishGroups, makeWatertight, repairSolid } from '../core/finish.ts';
 import { mapFinished, mapRepaired, type FinishedModel } from '../core/finish-map.ts';
-import { Cutter } from '../core/cut.ts';
+import { Cutter, type PieceInfo } from '../core/cut.ts';
 import { splitByMaterial } from '../core/split-colours.ts';
 import type { CutOutput, FinishOutput, Request } from './texture-jobs.ts';
 import { browserDecoder } from './decode.ts';
@@ -47,12 +47,14 @@ function buffers(model: FinishedModel): ArrayBuffer[] {
 }
 
 /** The model made solid to cut, made again only when `key` changes. */
-async function cutterFor(mesh: PaintInput['mesh'], r: { key: string; solid: boolean; groups: Uint32Array; sheet: number }, progress: (f: number, m: string) => void): Promise<Cutter> {
+async function cutterFor(mesh: PaintInput['mesh'], r: { key: string; solid: boolean; groups: Uint32Array; sheet: number; pieces?: (PieceInfo | null)[] | null }, progress: (f: number, m: string) => void): Promise<Cutter> {
   if (!cutter || cutterKey !== r.key) {
     cutter?.dispose();
     cutter = null;
-    progress(0.01, r.solid ? 'Reading the solid' : 'Making it solid to cut');
-    cutter = await Cutter.of(mesh, { solid: r.solid, groups: input ? finishGroups(r.groups, input.faceMaterial) : r.groups, sheet: r.sheet, progress });
+    progress(0.01, r.pieces ? 'Reading the pieces' : r.solid ? 'Reading the solid' : 'Making it solid to cut');
+    // a model cut before: its pieces kept apart, each cut on its own
+    const parts = r.pieces ? { group: r.groups, info: r.pieces } : null;
+    cutter = await Cutter.of(mesh, { solid: r.solid, groups: input ? finishGroups(r.groups, input.faceMaterial) : r.groups, sheet: r.sheet, progress, parts });
     cutterKey = r.key;
   }
   return cutter;

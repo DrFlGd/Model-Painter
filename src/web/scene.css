@@ -243,6 +243,7 @@ button.badge.err:hover:not(:disabled) { background: color-mix(in srgb, var(--err
 #clean-steps li button:hover:not(:disabled) { color: var(--err); background: var(--err-soft, color-mix(in srgb, var(--err) 14%, transparent)); }
 #scene-history .relief-applied ol { padding-left: 18px; color: var(--muted); }
 #scene-history .relief-applied ol li { padding: 2px 0; }
+#scene-history .relief-applied ol li.with-icon .ic { margin-right: 4px; vertical-align: -2px; color: var(--text-2); }
 
 #history { max-height: 380px; gap: 0; padding: 2px 0; }
 #history li { position: relative; }
