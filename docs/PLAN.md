@@ -666,6 +666,9 @@ when the paint changes.
 
 ## Next
 
+- The rest of Jerred's 0.17.4 testing list, with what is in progress and what
+  waits for his word: see `docs/TESTING-0.17.4-REMAINING.md`.
+
 - Stamps: symmetry and
   protected colours for stamps kept as stamps (today they apply to the brush,
   fill, corners, line, shape, band and pattern).
