@@ -92,6 +92,8 @@ export async function smokeParts({ page, check, open, out }) {
   await goTab(page, 'model');
   await goRight(page, 'history');
   const row = (g) => `#clean-parts li[data-part="${g}"]`;
+  // a part left out of the model, or put back: its row selected, then Leave out (or Put back) on the bar over the list
+  const leave = async (g) => { await page.click(`${row(g)} .part-name`); await page.click('#scene-part-leave'); };
   const tris = () => page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
   const state = () => page.evaluate(() => {
     const p = window.modelPainter.cleanTab.parts, list = document.getElementById('clean-parts');
@@ -125,13 +127,22 @@ export async function smokeParts({ page, check, open, out }) {
   await page.click(row(4), { modifiers: ['Shift'] });
   s = await state();
   check(s.picked.join() === '2,3,4' && s.tint === FACES.Body + FACES['Left arm'] + FACES['Right arm'], `Shift takes the range from the body to the right arm: ${JSON.stringify(s)}`);
-  // the eye leaves a part out without touching the selection
+  // the eye hides a part in the view without touching the model or the selection
   await page.click(`${row(6)} .eye`);
-  await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, TOTAL - FACES.Antenna, { timeout: 30000 });
   s = await state();
-  check(s.picked.join() === '2,3,4' && s.tint === FACES.Body + FACES['Left arm'] + FACES['Right arm'], `the eye leaves the antenna out and the selection stays: ${JSON.stringify(s)}`);
+  const hid = await page.evaluate(() => ({ hidden: window.modelPainter.selectTool.hiddenCount(), eye: document.querySelector('#clean-parts li[data-part="6"] .eye').getAttribute('aria-pressed') }));
+  check(s.picked.join() === '2,3,4' && s.tint === FACES.Body + FACES['Left arm'] + FACES['Right arm'] && hid.hidden === FACES.Antenna && hid.eye === 'false' && (await tris()) === TOTAL,
+    `the eye hides the antenna in the view, the model and the selection as they were: ${JSON.stringify({ ...s, ...hid })}`);
   await page.click(`${row(6)} .eye`);
+  check((await page.evaluate(() => window.modelPainter.selectTool.hiddenCount())) === 0, 'its eye again shows it');
+  // Leave out on the bar leaves a part out of the model (a step), and puts it back
+  await leave(6);
+  await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, TOTAL - FACES.Antenna, { timeout: 30000 });
+  check((await page.locator(`${row(6)}.off`).count()) === 1 && (await page.getAttribute('#scene-part-leave', 'aria-label')) === 'Put back', 'Leave out takes the antenna out of the model, the bar offering to put it back');
+  await leave(6);
   await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, TOTAL, { timeout: 30000 });
+  await page.click(row(2));
+  await page.click(row(4), { modifiers: ['Shift'] });
   await page.keyboard.press('Escape');
   s = await state();
   check(s.picked.length === 0 && s.tint === 0 && s.count === 'Click a part to select it', `Escape clears it: ${JSON.stringify(s)}`);
@@ -208,18 +219,18 @@ export async function smokeParts({ page, check, open, out }) {
   await page.waitForFunction(() => document.querySelectorAll('#clean-parts li').length === 7, null, { timeout: 30000 });
   check((await groups()) === '0,1,2,3,4,5,6' && (await state()).rows[4] === 'Right arm' && (await steps()).length === 2, 'taken away on History, they are two parts again');
   // a merged part that takes in a part left out: in the model, and taking the merge away leaves it out again
-  await page.click(`${row(6)} .eye`);
+  await leave(6);
   await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, TOTAL - FACES.Antenna, { timeout: 30000 });
   await page.click(row(5));
   await page.click(row(6), { modifiers: ['Control'] });
   await page.click('#scene-part-merge');
   await page.waitForFunction(() => document.querySelectorAll('#clean-parts li').length === 6, null, { timeout: 30000 });
-  check((await tris()) === TOTAL && /merged with Antenna/.test(await page.textContent(row(5))) && (await page.getAttribute(`${row(5)} .eye`, 'aria-pressed')) === 'true',
+  check((await tris()) === TOTAL && /merged with Antenna/.test(await page.textContent(row(5))) && (await page.locator(`${row(5)}.off`).count()) === 0,
     `merged with the helmet, the antenna left out is in the model again: ${await page.textContent(row(5))}`);
   await page.locator('#clean-steps li button').last().click();
   await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, TOTAL - FACES.Antenna, { timeout: 30000 });
   check((await page.locator(`${row(6)}.off`).count()) === 1, 'the merge taken away, the antenna is left out as it was');
-  await page.click(`${row(6)} .eye`);
+  await leave(6);
   await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, TOTAL, { timeout: 30000 });
   // the arms merged again, kept for the project below
   await page.click(row(3));
@@ -230,7 +241,7 @@ export async function smokeParts({ page, check, open, out }) {
   // ---------- Select its faces ----------
   await page.click(row(5));
   await page.click('#scene-part-faces');
-  await page.waitForFunction(() => document.getElementById('clean-pick').getAttribute('aria-pressed') === 'true' && /faces? selected/.test(document.getElementById('clean-picked').textContent), null, { timeout: 30000 });
+  await page.waitForFunction(() => window.modelPainter.selectTool.selecting() && /faces? selected/.test(document.getElementById('clean-picked').textContent), null, { timeout: 30000 });
   const sel = await page.evaluate(() => { const st = window.modelPainter.selectTool, m = window.modelPainter.loaded.model; let n = 0, inPart = 0; st.mask.forEach((x, f) => { n += x; if (x && m.faceGroup[f] === 5) inPart++; }); return { n, inPart, tab: document.querySelector('#tabs button[aria-selected="true"]').dataset.tab, picked: document.getElementById('clean-picked').textContent, tint: window.modelPainter.cleanTab.parts.overlay.mesh.visible }; });
   check(sel.tab === 'model' && sel.n === FACES.Head && sel.inPart === FACES.Head && /^192 faces selected/.test(sel.picked) && !sel.tint && !(await page.isDisabled('#clean-remove-picked')),
     `Select its faces turns Select on, on Model, with the helmet's faces selected (the Scene tint stands aside): ${JSON.stringify(sel)}`);
@@ -238,7 +249,7 @@ export async function smokeParts({ page, check, open, out }) {
   check(await page.evaluate(() => window.modelPainter.selectTool.mask.reduce((a, x) => a + x, 0)) === TOTAL - FACES.Head, 'and Invert works on them');
   await page.click('#clean-pick-clear');
   // a part clicked in Part marks its row
-  await page.click('label:has(#select-mode-part)');
+  await page.click('#view-select-part');
   await page.$eval('#views button[data-view="front"]', (b) => b.click());
   await page.waitForTimeout(150);
   const at = await page.evaluate(() => {
@@ -257,7 +268,9 @@ export async function smokeParts({ page, check, open, out }) {
   check((await steps()).at(-1) === 'remove:4. Faces selected on the model', 'Remove takes its faces away, a step after the merge');
   await page.locator('#clean-steps li button').last().click();
   await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, TOTAL, { timeout: 30000 });
-  await page.click('#clean-pick');
+  await page.click('#view-select-part');
+  // Undo brought the torso back selected: cleared, so Fill fills by area (with a selection it fills only inside it)
+  await page.click('#clean-pick-clear');
 
   // Paint's Whole part fills the merged part: both arms, nothing else
   await goTab(page, 'paint');

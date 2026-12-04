@@ -82,12 +82,12 @@ export async function smokeFlat({ page, check, open, out }) {
   const before = await facts(target.f);
 
   // Select on the model on: Lay flat taken up puts it down, and lights its button on the bar over the view
-  await page.click('#rail-select-surface');
-  check((await page.getAttribute('#clean-pick', 'aria-pressed')) === 'true', 'Select on the model is on');
+  if (!(await page.evaluate(() => window.modelPainter.selectTool.selecting()))) await page.click('#view-select-surface');
+  check((await page.evaluate(() => window.modelPainter.selectTool.selecting())), 'Select on the model is on');
   check(await page.isVisible('#view-tools #turn-lay-flat') && !(await page.isDisabled('#turn-lay-flat')), 'Lay flat is on the bar over the view and can be pressed with a model open');
   await page.click('#turn-lay-flat');
   check(await page.evaluate(() => window.modelPainter.layFlat.active) && (await page.getAttribute('#turn-lay-flat', 'aria-pressed')) === 'true'
-    && (await page.getAttribute('#clean-pick', 'aria-pressed')) === 'false',
+    && !(await page.evaluate(() => window.modelPainter.selectTool.selecting())),
   'the bar\'s Lay flat takes the tool up (its button lit) and puts Select on the model down');
   check(/Esc: put Lay flat down/.test(await page.textContent('#view-hint')), `the status bar says what a click does: ${await page.textContent('#view-hint')}`);
 
@@ -114,7 +114,7 @@ export async function smokeFlat({ page, check, open, out }) {
   const after = await facts(target.f);
   check(after.n[2] < -0.99999 && Math.abs(after.lo) < 1e-4, `the side clicked faces straight down and the model stands on the bed: ${after.n.map((x) => x.toFixed(5))}, lowest Z ${after.lo.toFixed(5)}`);
   check(!(await page.evaluate(() => window.modelPainter.layFlat.active)) && /Laid flat/.test(await page.textContent('#status'))
-    && (await page.getAttribute('#clean-pick', 'aria-pressed')) === 'false' && (await page.evaluate(() => window.modelPainter.shapeSteps)) === steps0 + 1,
+    && !(await page.evaluate(() => window.modelPainter.selectTool.selecting())) && (await page.evaluate(() => window.modelPainter.shapeSteps)) === steps0 + 1,
   `the tool put itself down, the status says so, nothing was selected, one step for Undo: ${await page.textContent('#status')}`);
   await page.screenshot({ path: join(out, 'lay-flat-after.png') });
 

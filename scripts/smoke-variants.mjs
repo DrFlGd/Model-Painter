@@ -61,7 +61,8 @@ export async function smokeVariants({ page, check, open, out }) {
   check(meta.includes(`${TOTAL} triangles`), `the row says its triangles and size: ${meta}`);
 
   // ---------- a change: the antenna left out, kept as a second ----------
-  await page.click('#clean-parts li[data-part="6"] .eye');
+  await page.click('#clean-parts li[data-part="6"] .part-name');
+  await page.click('#scene-part-leave');
   await waitTris(TOTAL - FACES.Antenna);
   await page.waitForTimeout(100);
   s = await state();
@@ -92,7 +93,8 @@ export async function smokeVariants({ page, check, open, out }) {
   check(!(await page.$('#variant-unsaved')) && (await page.locator('#clean-parts li.off').count()) === 1, 'the second opens without a question, its antenna left out');
 
   // ---------- a change since: asked what to do ----------
-  await page.click('#clean-parts li[data-part="0"] .eye');
+  await page.click('#clean-parts li[data-part="0"] .part-name');
+  await page.click('#scene-part-leave');
   await waitTris(TOTAL - FACES.Antenna - FACES['Base plate']);
   await page.click('#variants li[data-variant] .variant-open >> nth=0');
   await page.waitForSelector('#variant-unsaved');

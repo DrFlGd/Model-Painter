@@ -227,6 +227,9 @@ export class PaintView extends PaintModel {
   private backingHigh = -1;
   private backingAll = true;
 
+  /** the faces hidden in the view (one byte a face, non-zero: hidden): not drawn, the paint on them kept */
+  private hidden: ArrayLike<number> | null = null;
+
   /** Catch up once per frame (PaintView.flushAll before drawing) rather than after every change. */
   static deferSync = false;
   private static live = new Set<PaintView>();
@@ -294,6 +297,19 @@ export class PaintView extends PaintModel {
       this.pending = true;
       this.flush();
     }
+  }
+
+  /**
+   * Leaves out the faces hidden in the view (one byte a face, non-zero:
+   * hidden; null shows them all): they are not drawn, nor picked (the
+   * triangle index passes them), and their paint is kept.
+   */
+  setHidden(hidden: ArrayLike<number> | null): void {
+    this.hidden = hidden;
+    this.passed = hidden;
+    this.all = true;
+    this.pending = true;
+    this.flush();
   }
 
   /** The brush's ring on the surface (radius 0 hides it), and where symmetry paints the same dab (`mirrored`: the first few). */
@@ -378,7 +394,7 @@ export class PaintView extends PaintModel {
   /** Drawn triangle `t` as a piece of mesh triangle `f` (corner weights `w`, 9 numbers; null for none) in colour `colour`. */
   private write(t: number, f: number, w: ArrayLike<number> | null, colour: number) {
     const pos = this.pos, col = this.col, o = t * 9;
-    if (!w) { pos.fill(0, o, o + 9); col.fill(0, t * 3, t * 3 + 3); return; }
+    if (!w || (this.hidden && this.hidden[f])) { pos.fill(0, o, o + 9); col.fill(0, t * 3, t * 3 + 3); return; }
     const P = this.mesh.positions, T = this.mesh.triangles;
     const a = T[f * 3] * 3, b = T[f * 3 + 1] * 3, c = T[f * 3 + 2] * 3;
     for (let k = 0; k < 3; k++) {
@@ -504,10 +520,10 @@ export class PaintView extends PaintModel {
     const pos = (this.backing.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
     const col = (this.backing.getAttribute('paint') as THREE.BufferAttribute).array as Uint8Array;
     const ids = (this.backing.getAttribute('face') as THREE.BufferAttribute).array as Float32Array;
-    const P = this.mesh.positions, T = this.mesh.triangles;
+    const P = this.mesh.positions, T = this.mesh.triangles, off = !!this.hidden && !!this.hidden[f];
     for (let k = 0; k < 3; k++) {
       const v = T[f * 3 + k] * 3;
-      pos[t * 9 + k * 3] = P[v]; pos[t * 9 + k * 3 + 1] = P[v + 1]; pos[t * 9 + k * 3 + 2] = P[v + 2];
+      pos[t * 9 + k * 3] = off ? 0 : P[v]; pos[t * 9 + k * 3 + 1] = off ? 0 : P[v + 1]; pos[t * 9 + k * 3 + 2] = off ? 0 : P[v + 2];
     }
     col[t * 3] = col[t * 3 + 1] = col[t * 3 + 2] = this.faceMaterial[f];
     ids[t * 3] = ids[t * 3 + 1] = ids[t * 3 + 2] = f;

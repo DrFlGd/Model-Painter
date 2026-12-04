@@ -74,14 +74,24 @@ export async function smokeScene({ page, check, open }) {
   check((await page.locator('#clean-parts li').count()) === 3 && (await page.textContent('#scene-parts-count')) === '3' && (await page.locator('#clean-parts li .eye[aria-pressed="true"]').count()) === 3,
     `Scene lists the 3 parts, each with its eye open: ${await page.textContent('#clean-parts')}`);
   const cape = '#clean-parts li[data-part="2"]';
-  check(/Leave out/.test(await page.getAttribute(`${cape} .eye`, 'aria-label')) && /only on the original|left out of the original/.test(await page.getAttribute(`${cape} .eye`, 'title')), `the eye says what it does: ${await page.getAttribute(`${cape} .eye`, 'title')}`);
+  check(/^Hide /.test(await page.getAttribute(`${cape} .eye`, 'aria-label')) && /hide it in the view/.test(await page.getAttribute(`${cape} .eye`, 'title')), `the eye says what it does: ${await page.getAttribute(`${cape} .eye`, 'title')}`);
+  // the eye hides the part in the view only: the model keeps it
   await page.click(`${cape} .eye`);
+  const hidden = await page.evaluate(() => ({ n: window.modelPainter.selectTool.hiddenCount(), stats: document.getElementById('select-stats').textContent }));
+  check((await page.getAttribute(`${cape} .eye`, 'aria-pressed')) === 'false' && hidden.n === 32 && (await tris()) === 56 && /32 faces hidden/.test(hidden.stats),
+    `its eye shut, the cape is hidden in the view and still in the model (${await tris()} triangles): ${JSON.stringify(hidden)}`);
+  await page.click(`${cape} .eye`);
+  check((await page.getAttribute(`${cape} .eye`, 'aria-pressed')) === 'true' && (await page.evaluate(() => window.modelPainter.selectTool.hiddenCount())) === 0, 'opened again, it shows');
+  // Leave out on the bar over the list takes it out of the model, and puts it back
+  await page.click(`${cape} .part-name`);
+  await page.click('#scene-part-leave');
   await page.waitForFunction(() => window.modelPainter.loaded.model.mesh.triangles.length / 3 === 24, null, { timeout: 30000 });
-  check((await page.getAttribute(`${cape} .eye`, 'aria-pressed')) === 'false' && await page.evaluate((s) => document.querySelector(s).classList.contains('off'), cape) && /left out/.test(await page.textContent(cape)),
-    `its eye shut, the cape is left out (${await tris()} triangles) and still listed`);
-  await page.click(`${cape} .eye`);
+  check(await page.evaluate((s) => document.querySelector(s).classList.contains('off'), cape) && /left out/.test(await page.textContent(cape)) && (await page.getAttribute('#scene-part-leave', 'aria-label')) === 'Put back',
+    `left out, the cape is out of the model (${await tris()} triangles) and still listed`);
+  await page.click('#scene-part-leave');
   await page.waitForFunction(() => window.modelPainter.loaded.model.mesh.triangles.length / 3 === 56, null, { timeout: 30000 });
-  check((await page.getAttribute(`${cape} .eye`, 'aria-pressed')) === 'true', 'opened again, it is back');
+  check(!(await page.evaluate((s) => document.querySelector(s).classList.contains('off'), cape)), 'put back, it is in the model again');
+  await page.keyboard.press('Escape');
 
   // ---------- Model: the numbers and the badges ----------
   const numbers = () => page.$$eval('#scene-numbers .scene-number', (ds) => Object.fromEntries(ds.map((d) => [d.querySelector('dt').textContent, d.querySelector('dd').textContent])));
@@ -126,15 +136,17 @@ export async function smokeScene({ page, check, open }) {
   const b1 = await badges(), n1 = await numbers();
   check(b1[0] === 'watertight:ok:Watertight:SPAN' && Number(n1.Triangles.replace(/,/g, '')) === await tris(), `after Make watertight: ${b1.join(' / ')}; ${JSON.stringify(n1)}`);
 
-  // the eye refuses on the edited model, and says why
+  // Leave out refuses on the edited model, and says why
   await goRight(page, 'history');
   const before = await tris();
-  check((await page.getAttribute(`${cape} .eye`, 'aria-disabled')) === 'true', 'with the edited model shown the eyes are not to be used');
+  await page.click(`${cape} .part-name`);
+  check((await page.getAttribute('#scene-part-leave', 'aria-disabled')) === 'true', 'with the edited model shown Leave out is not to be used');
   // (aria-disabled: Playwright waits for it to be enabled, so the click is forced, as a person's click goes through)
-  await page.click(`${cape} .eye`, { force: true });
+  await page.click('#scene-part-leave', { force: true });
   await page.waitForTimeout(200);
-  check((await tris()) === before && (await page.getAttribute(`${cape} .eye`, 'aria-pressed')) === 'true' && /Start from original/.test(await page.textContent('#elements-note')) && await page.evaluate(() => document.getElementById('elements-note').classList.contains('refused')),
+  check((await tris()) === before && !(await page.evaluate((s) => document.querySelector(s).classList.contains('off'), cape)) && /Start from original/.test(await page.textContent('#elements-note')) && await page.evaluate(() => document.getElementById('elements-note').classList.contains('refused')),
     `clicked, it refuses with the note: ${await page.textContent('#elements-note')}`);
+  await page.keyboard.press('Escape');
 
   // ---------- History: the timeline ----------
   const steps = await page.$$eval('#model-steps > li:not(.hidden)', (ls) => ls.map((l) => `${l.querySelector('.ms-icon .ic')?.dataset.ic}:${l.querySelector('.ms-head b').textContent}${l.classList.contains('current') ? '*' : ''}`));

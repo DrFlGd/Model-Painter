@@ -1,15 +1,17 @@
 // The parts in Scene, on the right: a row a part (the model's own, those of
 // models attached, and those made under Select), each with its icon, name,
-// faces and an eye that leaves it out. Rows are selected as in a file list
+// faces and an eye that hides it in the view (a view state: select-tool.ts
+// keeps it; the model keeps the part). Rows are selected as in a file list
 // (a click; Ctrl or Cmd adds or takes one away; Shift a range; Escape or a
 // click on empty space clears them) and the parts selected are tinted on the
 // model in the selection's blue. The list is one tab stop: arrows move,
 // Space selects, F2 renames, Delete leaves out (or puts back). A small bar
 // over it: Rename (also a double-click on a name), Merge, Select its faces
-// (Select on Model turned on with them), and how many are selected. Renames
+// (Select turned on with them), Leave out (or Put back), and how many are
+// selected. Renames
 // and merges are clean-up steps (core/clean/steps.ts), listed under History
-// and taken away there, kept by projects, recorded by recipes. Like the eye,
-// they change the original only: with the edited model shown they refuse,
+// and taken away there, kept by projects, recorded by recipes. Like leaving
+// a part out, they change the original only: with the edited model shown they refuse,
 // and the note says why. Under them, Move, Turn and Size put handles on the
 // parts selected in the view, and Drop puts them on the bed
 // (part-handles.ts); each is a `move` step, made here.
@@ -26,7 +28,7 @@ import type { MoveHow } from '../core/clean/steps.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-const NOTE = 'Each part of the model, with the parts made under Select. Click to select (Ctrl adds, Shift takes a range), double-click a name to rename it; the eye leaves one out or puts it back.';
+const NOTE = 'Each part of the model, with the parts made under Select. Click to select (Ctrl adds, Shift takes a range), double-click a name to rename it; the eye hides one in the view or shows it again.';
 
 export interface PartsHost {
   /** shows these faces of the model shown as hovered (null: none) */
@@ -76,6 +78,10 @@ export class PartsList {
   faceSelecting: () => boolean = () => false;
   /** the selection or what can be done with it changed (the handles follow it) */
   onSelection: (() => void) | null = null;
+  /** whether the parts are hidden in the view (the eye shut) */
+  hiddenGroups: (groups: number[]) => boolean = () => false;
+  /** the eye pressed: the parts hidden in the view, or shown again */
+  onHide: ((groups: number[], hide: boolean, name: string) => void) | null = null;
 
   constructor(control: SourceControl, host: PartsHost) {
     this.control = control;
@@ -108,6 +114,7 @@ export class PartsList {
     $('scene-part-rename').onclick = () => { const g = this.picked.length === 1 ? this.picked[0] : null; if (g !== null) this.startRename(g); };
     $('scene-part-merge').onclick = () => void this.merge();
     $('scene-part-faces').onclick = () => void this.selectFaces();
+    $('scene-part-leave').onclick = () => { if (this.picked.length) this.leaveOut(this.picked); };
   }
 
   // ---------- the list ----------
@@ -183,17 +190,7 @@ export class PartsList {
     const items = this.rows.map((r) => {
       const g = r.group;
       const was = r.members.reduce((t, m) => t + (counts.get(m) ?? 0), 0);
-      const eye = h('button', {
-        type: 'button', class: 'icon eye', tabindex: '-1', 'aria-pressed': String(!r.off),
-        'aria-label': `${r.off ? 'Put back' : 'Leave out'} ${r.name}`,
-        'aria-disabled': blocked ? 'true' : undefined,
-        title: blocked
-          ? `${r.off ? 'Left out' : 'In the model'}. Parts can only be left out or put back on the original: use Start from original under History first.`
-          : r.off ? 'Left out: click to put it back in the model (parts are left out of the original, before Make watertight)' : 'In the model: click to leave it out (parts are left out of the original, before Make watertight)',
-      }, icon(r.off ? 'eyeOff' : 'eye', 18));
-      // the keys stay with the list (the row is made again once the part is out)
-      eye.onmousedown = (e) => { e.preventDefault(); list.focus({ preventScroll: true }); };
-      eye.onclick = (e) => { e.stopPropagation(); this.leaveOut([g]); };
+      const eye = this.eye(g, r.members, r.name, list);
       const n = r.off || !working ? was : now.get(g) ?? 0;
       const others = r.members.slice(1).map((m) => this.label(m, s, names));
       const extra = [made.has(g) ? 'made under Select' : '', others.length ? `merged with ${listed(others)}` : '', r.off ? 'left out' : '', n ? '' : 'no faces left'].filter(Boolean).join(', ');
@@ -251,7 +248,8 @@ export class PartsList {
       const li = h('li', { id: `scene-part-${r.group}`, role: 'option', 'data-part': String(r.group), 'data-piece': '1', 'aria-selected': 'false', title: `${r.name}: ${plural(n, 'face')}, ${kind}` },
         h('span', { class: 'part-icon', 'aria-hidden': 'true' }, icon(model.pieces?.[r.group]?.kind === 'dowel' ? 'dowel' : 'cut', 18)),
         h('span', { class: 'part-name' }, h('span', { class: 'part-label' }, r.name), h('small', { class: 'block' }, kind)),
-        h('span', { class: 'part-faces', 'data-faces': String(n), title: plural(n, 'face') }, n.toLocaleString()));
+        h('span', { class: 'part-faces', 'data-faces': String(n), title: plural(n, 'face') }, n.toLocaleString()),
+        this.eye(r.group, [r.group], r.name, list));
       li.addEventListener('click', (e) => this.click(r.group, e));
       li.onmouseenter = () => {
         const faces: number[] = [];
@@ -265,6 +263,20 @@ export class PartsList {
     $('clean-parts-none').classList.toggle('hidden', items.length > 0);
     this.renderSelection();
     this.host.listed(this.rows.length);
+  }
+
+  /** A row's eye: the part hidden in the view, or shown again (a view state; the model keeps it). */
+  private eye(g: number, members: number[], name: string, list: HTMLElement): HTMLButtonElement {
+    const hidden = this.hiddenGroups(members);
+    const eye = h('button', {
+      type: 'button', class: 'icon eye', tabindex: '-1', 'aria-pressed': String(!hidden),
+      'aria-label': `${hidden ? 'Show' : 'Hide'} ${name}`,
+      title: hidden ? 'Hidden in the view: click to show it again' : 'Shown: click to hide it in the view (the model keeps it)',
+    }, icon(hidden ? 'eyeOff' : 'eye', 18));
+    // the keys stay with the list
+    eye.onmousedown = (e) => { e.preventDefault(); list.focus({ preventScroll: true }); };
+    eye.onclick = (e) => { e.stopPropagation(); this.onHide?.(members, !hidden, name); };
+    return eye;
   }
 
   /** The selection on the rows, the bar over them and the tint on the model (cheap: the rows are not made again). */
@@ -301,9 +313,14 @@ export class PartsList {
     };
     set('scene-part-rename', k === 1 && !attached, k !== 1 ? 'Rename: select one part (or double-click its name, or press F2)' : attached ? 'A part of a model attached keeps its name' : 'Rename the part (F2, or double-click its name)');
     set('scene-part-merge', k >= 2 && !attached, k < 2 ? 'Merge: select two parts or more (Ctrl or Shift click)' : attached ? 'Parts of a model attached can\'t be merged' : `Merge them into one part, named ${rows[0]?.name ?? ''}`);
-    set('scene-part-faces', k >= 1, k ? 'Select their faces under Select on Model, to remove them, keep only them, grow them…' : 'Select its faces: select a part first');
+    set('scene-part-faces', k >= 1, k ? 'Select their faces, to remove them, keep only them, grow them or paint inside them' : 'Select its faces: select a part first');
+    const out = rows.length > 0 && rows.every((r) => r.off);
+    set('scene-part-leave', k >= 1 && !attached, !k ? 'Leave out: select a part first (or press Delete)' : attached ? 'A part of a model attached is taken off on Pose' : out ? `Put ${k === 1 ? 'it' : 'them'} back in the model (Delete)` : `Leave ${k === 1 ? 'it' : 'them'} out of the model (Delete): a step under History`);
+    const leave = $('scene-part-leave');
+    leave.setAttribute('aria-label', out ? 'Put back' : 'Leave out');
+    leave.classList.toggle('on', out);
     // the handles: on parts of this model that are in it
-    const why = !k ? 'select a part first' : attached ? 'a part of a model attached is placed on Pose' : rows.every((r) => r.off) ? (k === 1 ? 'it is left out (its eye is shut)' : 'they are left out (their eyes are shut)') : null;
+    const why = !k ? 'select a part first' : attached ? 'a part of a model attached is placed on Pose' : rows.every((r) => r.off) ? (k === 1 ? 'it is left out' : 'they are left out') : null;
     const them = k === 1 ? 'the part' : 'the parts';
     set('scene-part-move', !why, why ? `Move: ${why}` : `Move ${them}: arrows in the view along X, Y and Z, and the numbers under it (W)`);
     set('scene-part-turn', !why, why ? `Turn: ${why}` : `Turn ${them}: rings in the view round X, Y and Z (R)`);
@@ -451,7 +468,7 @@ export class PartsList {
 
   // ---------- what is done with them ----------
 
-  /** With the edited model shown: refused, and the note says why (as the eye does). */
+  /** With the edited model shown: refused, and the note says why. */
   private refuse(): boolean {
     const why = this.blocked;
     if (!why) return false;
@@ -464,7 +481,7 @@ export class PartsList {
     return true;
   }
 
-  /** The eye, or Delete: leaves the parts out, or puts them back when all of them are out already. */
+  /** Leave out on the bar, or Delete: leaves the parts out, or puts them back when all of them are out already. */
   private leaveOut(groups: number[]) {
     if (this.refuse()) return;
     const s = this.session;

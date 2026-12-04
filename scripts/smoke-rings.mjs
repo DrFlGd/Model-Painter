@@ -32,7 +32,7 @@ export async function smokeRings({ page, check, open }) {
     ['Escape', async () => { await page.keyboard.press('Escape'); }, async () => {}],
     ['Measure', () => page.click('#view-measure'), async () => { await page.keyboard.press('Escape'); }],
     ['Lay flat', () => page.click('#turn-lay-flat'), async () => { await page.keyboard.press('Escape'); }],
-    ['a select mode', () => page.click('#rail-select-surface'), () => page.click('#rail-select-surface')],
+    ['a select mode', () => page.click('#view-select-surface'), () => page.click('#view-select-surface')],
     ['Section', () => page.click('#aid-section'), () => page.click('#aid-section')],
     ['another workspace', () => goTab(page, 'print'), () => goTab(page, 'model')],
   ];

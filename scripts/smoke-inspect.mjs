@@ -178,12 +178,14 @@ export async function smokeInspect({ page, check, out, png }) {
   }, mid);
   check(hit >= 0 && corners(hit).every((p) => Math.abs(p[1] - 15) < 1e-3), `a click in the middle from the front lands on the back wall's inside, past the cut: face ${hit} at y ${hit >= 0 ? corners(hit)[0][1] : '-'}`);
   // Select on Model, a face: the one that shows
-  await page.click('#rail [data-select-mode="face"]');
+  await page.click('#view-select-tools [data-select-mode="face"]');
   await page.mouse.click(mid[0], mid[1]);
   await page.waitForTimeout(150);
   const selected = await page.evaluate(() => { const m = window.modelPainter.selectTool.mask, out = []; for (let f = 0; f < m.length; f++) if (m[f]) out.push(f); return out; });
   check(selected.length > 0 && selected.every(kept) && selected.every((f) => corners(f).every((p) => p[1] > 14)), `Select picks the face that shows, not the cut-away wall in front of it: ${selected.join(', ')}`);
-  await page.click('#rail [data-select-mode="face"]');
+  await page.click('#view-select-tools [data-select-mode="face"]');
+  // the selection is cleared, or Paint below would keep to it
+  await page.click('#clean-pick-clear');
   // Measure: the point it measures from is the one that shows
   await page.keyboard.press('m');
   await page.click('#measure-modes button[data-measure="thickness"]');

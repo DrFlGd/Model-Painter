@@ -293,8 +293,8 @@ export async function smokePrefs({ page, check, open, out }) {
     const none = await camera(page);
     check(!moved(all.target, none.target, 0.01) && Math.abs(none.ppm - all.ppm) < 1e-6, 'Z with nothing selected frames all of the model');
     // the front face selected (Surface, a click), then Z: it fills the view, framed on it
-    await page.click('#clean-pick');
-    await page.waitForFunction(() => document.getElementById('clean-pick').getAttribute('aria-pressed') === 'true');
+    await page.click('#view-select-surface');
+    await page.waitForFunction(() => window.modelPainter.selectTool.selecting());
     const p = await onPage(page, [0, -15, 10]);
     await page.mouse.click(p[0], p[1]);
     await page.waitForTimeout(300);
@@ -304,7 +304,7 @@ export async function smokePrefs({ page, check, open, out }) {
     check(Math.abs(z.target[1] + 15) < 0.5 && Math.abs(z.target[2] - 10) < 0.5 && z.ppm > all.ppm * 1.05 && /Zoomed to the faces selected/.test(await page.textContent('#status')),
       `Z frames the faces selected: looking at ${z.target.map((v) => +v.toFixed(1))}, ${z.ppm.toFixed(2)} px/mm against ${all.ppm.toFixed(2)}`);
     await page.click('#clean-pick-clear');
-    await page.click('#clean-pick');
+    await page.click('#view-select-surface');
   }
 
   // ---------- units ----------

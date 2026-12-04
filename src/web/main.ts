@@ -2218,11 +2218,14 @@ const cut = new CutTab({ stage, jobs, source: cutSource, status, progress, chang
 // the extra paint tools and rules (symmetry, protect, tips, line, shape, band, height, pattern, parts, clean up): tools/paint-tools.ts
 const tools = new PaintTools({
   stage, paint: () => paint, picker: () => picker, active: () => active, palette: () => palette, colourName: (i) => nameOf(i), status,
-  canPaint: (e) => tab === 'paint' && !!paint && !!picker && e.button === 0 && !moving(),
+  canPaint: (e) => tab === 'paint' && !!paint && !!picker && e.button === 0 && !moving() && !selectTool.selecting(),
   stepAside: () => setTool('extra'),
   painted: () => { updatePaintInfo(); updateHistory(); },
   paletteChanged: () => { takePalette(); renderPalette(); updatePaintInfo(); updateHistory(); },
   symmetryChanged: () => { renderHint(); updateHover(); },
+  selection: () => selectTool.selection(),
+  hidden: () => selectTool.hiddenFaces(),
+  select: (faces, text) => selectTool.setSelection(faces, text),
 });
 
 // ---------- posing and cleaning ----------
@@ -2245,14 +2248,50 @@ const sources = new SourceControl({
 });
 const poseTab = new PoseTab(sources);
 const cleanTab = new CleanTab(sources);
-// Select on Model: faces picked on the original, removed or made a part (select-tool.ts)
+// Select, in every workspace with the bar over the view: one selection of the model shown, which Paint, Texture and
+// Remesh keep to; on the original removed, made a part or kept (select-tool.ts). Faces hidden in the view.
 const selectTool = new SelectTool(sources, {
   moving: () => moving(), mouseChanged: () => { setMouse(); cleanTab.parts.showPicked(); },
   partPicked: (g, how) => cleanTab.parts.mark(g, how),
+  shown: () => loaded,
+  changed: () => selectionChanged(),
+  hiddenChanged: (hidden) => applyHidden(hidden),
+  takeOver: () => {
+    // one tool on the model at a time: Measure, Lay flat, the part handles and the rings put down
+    if (measurer?.active) setMeasuring(false);
+    if (layFlat?.active) void layFlat.setActive(false);
+    handles?.setMode(null);
+    if (smarts?.orient.free) smarts.orient.setFree(false);
+    paint?.showBrush(null, 0);
+  },
 });
+/** The selection changed: its size in the status bar, Paint's Fill the selection, the view's hint. */
+function selectionChanged() {
+  const n = selectTool.countText(), hid = selectTool.hiddenCount();
+  const el = $('select-stats');
+  const text = [n ? `${n} selected` : '', hid ? `${plural(hid, 'face')} hidden` : ''].filter(Boolean).join(' · ');
+  el.textContent = text;
+  el.title = text ? `${text}. Paint, Texture and Remesh keep to the selection.` : '';
+  el.classList.toggle('hidden', !text);
+  $('bucket-selection-row').classList.toggle('hidden', !n);
+  // Texture and Remesh name what they work on (stage 3); the view's hint follows
+  renderHint();
+}
+/** The faces hidden in the view (null: none): the textured and painted views, and what Measure can click, leave them out. */
+function applyHidden(hidden: Uint8Array | null) {
+  if (loaded) loaded.textured.setHidden(hidden);
+  paint?.setHidden(hidden);
+  faceMapCache = null;
+  cleanTab.parts.render();
+  selectionChanged();
+  stage.render();
+}
 // Scene's parts: their faces selected under Select on Model; renames and merges recorded by a recipe (scene-parts.ts)
 cleanTab.parts.faceSelecting = () => selectTool.selecting();
-cleanTab.parts.onSelectFaces = async (faces, what) => { setTab('model'); await selectTool.selectFaces(faces, what); };
+cleanTab.parts.onSelectFaces = async (faces, what) => { if (!VIEW_TOOLS_TABS.includes(tab)) setTab('model'); await selectTool.selectFaces(faces, what); };
+// the eye on each row of Scene: the part hidden in the view, or shown again (the model keeps it)
+cleanTab.parts.hiddenGroups = (groups) => selectTool.groupHidden(groups);
+cleanTab.parts.onHide = (groups, hide, name) => selectTool.setGroupHidden(groups, hide, name);
 cleanTab.parts.onRecipe = (step) => recipePanel?.partStep(step);
 // handles on the parts selected in Scene: move, turn, size, drop to the bed, each a step on the original (part-handles.ts)
 handles = new PartHandles({
@@ -2302,6 +2341,8 @@ async function replaceModel(model: ImportedModel, p: FacePaint | null, faceMap?:
   dropSlot({ loaded: l, paint, picker, look, palette, names });
   paint = null; picker = null;
   const nl: Loaded = { ...l, id: ++models, version: 0, model, original: model.mesh.positions.slice(), turn: l.turn.slice(), pictures, use, check: undefined, textured: null as unknown as TexturedView };
+  // the selection and the faces hidden follow the faces onto the model made again
+  selectTool.carry(l.model.mesh.triangles, model.mesh.triangles, faceMap);
   loaded = nl;
   place(nl);
   nl.textured = new TexturedView(model, looks(nl));
@@ -2371,6 +2412,8 @@ function ensurePaint() {
   stage.content.add(paint.object);
   picker = new Picker(stage.renderer, paint);
   faceMapCache = null;
+  const hidden = selectTool.hiddenFaces();
+  if (hidden) paint.setHidden(hidden);
 }
 
 let infoTimer = 0;
@@ -2673,8 +2716,8 @@ let spaceHeld = false;
 const moving = () => moveOn || spaceHeld;
 function setMouse() {
   const slide = moving();
-  // Face under Select on Model: a left drag selects the faces it passes, as a brush paints
-  const selecting = tab === 'model' && selectTool.dragSelects();
+  // selecting (in any workspace): a click selects, and in Face, Box or Lasso a left drag does, as a brush paints
+  const selecting = selectTool.selecting();
   // Measure (in any workspace): a left click measures, so the view turns with the right button as in Paint
   // the buttons themselves are the mouse controls chosen in Preferences (mouse-presets.ts), set by the stage on each press
   stage.setMouseContext({ leftForTool: !!(tab === 'paint' || selecting || measurer?.active || layFlat?.active), leftMoves: slide });
@@ -2700,6 +2743,13 @@ const PAINT_HINTS: Record<string, string> = {
   parts: 'Click: pick a part · Esc: clear the selection',
   clean: 'Click: the colour to clean up',
 };
+/** Select's presses, by how it selects. */
+const SELECT_HINTS: Record<string, string> = {
+  face: 'Click or drag: select faces',
+  click: 'Click: select',
+  box: 'Drag a box: select what shows inside it',
+  lasso: 'Draw a loop: select what shows inside it',
+};
 /** Measure's clicks, by what it measures. */
 const MEASURE_HINTS: Record<MeasureMode, string> = {
   distance: 'Click two points: the distance between them, snapped to a corner near one',
@@ -2719,8 +2769,8 @@ function viewHolder(): Record<string, string> {
     layFlat: layFlat?.active ? 'on' : '',
     handles: handles?.mode ?? '',
     section: section?.active ? 'on' : '',
-    select: tab === 'model' && selectTool.selecting() ? document.querySelector<HTMLInputElement>('input[name="select-mode"]:checked')?.value ?? 'on' : '',
-    paint: tab === 'paint' ? extra ?? tool : '',
+    select: selectTool.selecting() ? `${selectTool.mode()}:${selectTool.how}` : '',
+    paint: tab === 'paint' && !selectTool.selecting() ? extra ?? tool : '',
   };
 }
 /** what held the view when the rings of Rotate in the view went up (null: they are down) */
@@ -2757,9 +2807,8 @@ function renderHint() {
     : layFlat?.active ? `Click a face: turn the model so it lies on the bed · Esc: put Lay flat down · ${turnRight}`
     : handles?.mode ? `${HANDLE_HINTS[handles.mode]} · Enter a number under the view · Esc: put the handles down · ${tab === 'paint' ? turnRight : turnLeft}`
     : tab === 'cut' ? `Drag a plane or its arrow: slide it · A free cut's ring: turn it round that axis, its yellow middle: slide it · ${turnLeft}`
+    : selectTool.selecting() ? `${SELECT_HINTS[selectTool.how === 'click' && selectTool.mode() === 'face' ? 'face' : selectTool.how]} · Shift: add · Alt: take away · Esc: stop selecting · ${turnRight}`
     : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.hint() ?? ''}`
-    : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
-    : tab === 'model' && selectTool.selecting() ? `Click: select · Shift: add · Alt: take away · ${turnLeft}`
     : document.activeElement?.id === 'clean-parts' ? 'Up and Down: move · Space: select · Shift: a range · F2: rename · Delete: leave out or put back · Esc: clear'
     : document.activeElement?.closest?.('#variants') ? 'Enter: open the variant · F2: rename it · Delete: delete it · Tab: its buttons'
     : `${cut}${turnLeft} · F: fit${sideBySide?.hint() ?? ''}`;
@@ -2809,6 +2858,8 @@ function renderTabs() {
 function setTab(want: string) {
   const name = TAB_NAMES[want] ?? (TABS.includes(want) ? want : 'model');
   if (name !== tab) $('panel').scrollTop = 0;
+  // another workspace: selecting is put down (the selection stays)
+  if (name !== tab && selectTool.selecting()) void selectTool.setPicking(false);
   tab = name;
   renderTabs();
   for (const t of TABS) $(`tab-${t}`).classList.toggle('hidden', t !== name);
@@ -2820,7 +2871,8 @@ function setTab(want: string) {
   poseTab.setActive(name === 'pose');
   // the Repair tab picks faces on the model; the parts are listed in Scene, on the right
   cleanTab.setActive(name === 'repair');
-  selectTool.setActive(name === 'model');
+  selectTool.setActive(VIEW_TOOLS_TABS.includes(name));
+  placeSelectSettings(name);
   if (!VIEW_TOOLS_TABS.includes(name)) void layFlat?.setActive(false);
   if (name === 'model') cleanTab.renderLists();
   if (name === 'paint' && loaded) { ensurePaint(); setLook('painted'); renderPalette(); updatePaintInfo(); }
@@ -2838,6 +2890,18 @@ function setTab(want: string) {
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>('#tabs button[data-tab]')) b.onclick = () => setTab(b.dataset.tab!);
 arrowKeys($('tabs'));
+
+/** Select's settings: in its panel on Model, and in a menu on the bar over the view in the other workspaces. */
+function placeSelectSettings(name: string) {
+  const settings = $('select-settings');
+  const home = name === 'model' ? $('select-step') : $('select-settings-slot');
+  if (name === 'model') $('select-mode').after(settings); else if (settings.parentElement !== home) home.append(settings);
+  $('select-settings-wrap').dataset.model = String(name === 'model');
+}
+// a way to select pressed on Model: Select's settings in the panel
+for (const b of document.querySelectorAll<HTMLButtonElement>('#view-select-tools [data-select-mode], #view-select-tools [data-select-how]')) {
+  b.addEventListener('click', () => { if (tab === 'model' && selectTool.selecting()) rail?.show('model-select'); });
+}
 
 // ---------- paint tools ----------
 /** the Paint tool to go back to when Measure is put down there */
@@ -2862,7 +2926,9 @@ function setTool(t: Tool) {
   drawOverlay();
   stage.render();
 }
-for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button, #paint-tools-rare button')) b.onclick = () => setTool(b.dataset.tool as Tool);
+for (const b of document.querySelectorAll<HTMLButtonElement>('#paint-tools button, #paint-tools-rare button')) b.onclick = () => { void selectTool.setPicking(false); setTool(b.dataset.tool as Tool); };
+// a tool under More taken up: the left button paints again
+$('paint-tools-more').addEventListener('click', (e) => { if ((e.target as Element).closest('button[data-tool]')) void selectTool.setPicking(false); }, { capture: true });
 
 /** The coloured part of a slider's track. */
 function fillSlider(r: HTMLInputElement) {
@@ -2970,7 +3036,7 @@ function updateHover() {
   requestAnimationFrame(() => {
     hoverQueued = false;
     if (!paint || !picker || tab !== 'paint') return;
-    if (tool === 'brush' && hover && !orbiting) {
+    if (tool === 'brush' && hover && !orbiting && !selectTool.selecting()) {
       const hit = picker.hit(stage.camera, hover[0], hover[1], stage.width, stage.height);
       // with symmetry, a ring too where the mirrored dab lands
       paint.showBrush(hit ? hit.point : null, brushRadius(), palette[active], hit ? tools.otherSides(hit, brushRadius()) : []);
@@ -3004,6 +3070,8 @@ const dabs = new DabQueue((x, y) => { if (stroke) brushAt(x, y); }, () => stage.
 
 view.addEventListener('pointerdown', (e) => {
   if (tab !== 'paint' || !paint || !picker) return;
+  // selecting: the left button selects, not paints
+  if (e.button === 0 && selectTool.selecting()) return;
   if (e.button === 2 || e.button === 1 || (e.button === 0 && moving())) { orbiting = true; paint.showBrush(null, 0); return; }
   if (e.button !== 0) return;
   const [x, y] = local(e);
@@ -3016,6 +3084,13 @@ view.addEventListener('pointerdown', (e) => {
   } else if (tool === 'bucket') {
     const hit = picker.hit(stage.camera, x, y, stage.width, stage.height);
     if (!hit) { status('Click the model to fill a region of it.'); return; }
+    // with something selected, Fill fills the selection
+    const sel = selectTool.selection();
+    if (sel) {
+      if (sel[hit.face]) tools.fillSelection();
+      else status('Click inside the selection to fill it, or clear the selection to fill by area.');
+      return;
+    }
     if (tools.fill(hit, active, fillRule())) return;
     paint.snapshot();
     const t0 = performance.now();
@@ -3102,10 +3177,17 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && measurer?.active) { setMeasuring(false); return; }
   if (e.key === 'Escape' && layFlat?.active) { void layFlat.setActive(false); return; }
   if (e.key === 'Escape' && smarts?.orient.free) { smarts.orient.setFree(false); return; }
+  // Hide (V), Show only this (Shift+V), Show all (Alt+V): H is Move the view's already
+  if (e.code === 'KeyV' && !e.repeat) {
+    e.preventDefault();
+    if (e.altKey) selectTool.showAll(); else if (e.shiftKey) selectTool.showOnly(); else selectTool.hide();
+    return;
+  }
+  if (e.key === 'Escape' && selectTool.selecting() && !e.defaultPrevented) { void selectTool.setPicking(false); return; }
   if (tab !== 'paint') return;
   if (stamps.key(e)) { e.preventDefault(); return; }
   const tools: Record<string, Tool> = { b: 'brush', g: 'bucket', l: 'corners', t: 'text', i: 'image', k: 'pick' };
-  if (tools[e.key]) { setTool(tools[e.key]); return; }
+  if (tools[e.key]) { void selectTool.setPicking(false); setTool(tools[e.key]); return; }
   if (e.key === '[' || e.key === ']') {
     const r = $<HTMLInputElement>('brush');
     const v = Math.max(Number(r.min), Math.min(Number(r.max), brushRadius() * (e.key === ']' ? 1.25 : 0.8)));
@@ -4390,7 +4472,7 @@ smarts.orient.onFree = (on) => {
     handles?.setMode(null);
     if (measurer?.active) setMeasuring(false);
     if (layFlat?.active) void layFlat.setActive(false);
-    if (selectTool.selecting()) $('clean-pick').click();
+    if (selectTool.selecting()) void selectTool.setPicking(false);
     ringsHeld = viewHolder();
   } else ringsHeld = null;
   renderHint();
@@ -4463,6 +4545,8 @@ measurer = new MeasureTool({
     if (paint && paint.mesh === mesh) return paint.spatial;
     if (!measureIndex || measureIndex.mesh !== mesh) measureIndex = { mesh, index: new TriangleIndex(mesh), placed };
     else if (measureIndex.placed !== placed) { measureIndex.index.refit(); measureIndex.placed = placed; }
+    // faces hidden in the view are not measured
+    measureIndex.index.skip = loaded && mesh === loaded.model.mesh ? selectTool.hiddenFaces() : null;
     return measureIndex.index;
   },
   adjacency: () => {
@@ -4503,7 +4587,7 @@ function renderMeasure() {
 /** Takes Measure up or puts it down, in whichever workspace is shown (on Paint, as its tool). */
 function setMeasuring(on: boolean) {
   if (on && !loaded) return;
-  if (on) handles?.setMode(null);
+  if (on) { handles?.setMode(null); void selectTool.setPicking(false); }
   if (tab === 'paint') { setTool(on ? 'measure' : tool === 'measure' ? toolBeforeMeasure : tool); return; }
   measurer?.setActive(on);
 }
@@ -4524,13 +4608,16 @@ layFlat = new LayFlatTool({
     b.setAttribute('aria-pressed', String(on));
     // one tool on the model at a time: Measure, Select on the model and the part handles put down
     if (on && measurer?.active) setMeasuring(false);
-    if (on && selectTool.selecting()) $('clean-pick').click();
+    if (on && selectTool.selecting()) void selectTool.setPicking(false);
     if (on) handles?.setMode(null);
     setMouse();
   },
 });
 $('turn-lay-flat').onclick = () => void layFlat?.setActive(!layFlat.active);
-$('clean-pick').addEventListener('click', () => { if (selectTool.selecting()) void layFlat?.setActive(false); });
+$('view-hide').onclick = () => selectTool.hide();
+$('view-show-only').onclick = () => selectTool.showOnly();
+$('view-show-all').onclick = () => selectTool.showAll();
+$('fill-selection').onclick = () => { ensurePaint(); tools.fillSelection(); };
 for (const m of $('measure-modes').querySelectorAll<HTMLButtonElement>('button[data-measure]')) m.onclick = () => measurer?.setMode(m.dataset.measure as MeasureMode);
 for (const id of ['measure-clear', 'measure-bar-clear']) $(id).onclick = () => measurer?.clear();
 renderMeasure();
@@ -4600,7 +4687,7 @@ variants = new VariantsPanel({
   (window as unknown as { modelVariants: VariantsPanel }).modelVariants = variants;
 }
 // the top bar's menus, the tool rail, the status bar (workbench.ts)
-rail = setupWorkbench();
+rail = setupWorkbench(() => void selectTool.setPicking(true));
 // a tool under More tools taken up or put down: the status bar says what it does
 new MutationObserver(() => { if (tool === 'extra') renderHint(); }).observe($('paint-tools-more'), { attributes: true, subtree: true, attributeFilter: ['class'] });
 

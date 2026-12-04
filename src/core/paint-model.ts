@@ -260,8 +260,12 @@ export class PaintModel {
   get spatial(): TriangleIndex {
     if (!this.index) { this.index = new TriangleIndex(this.mesh); this.indexStale = false; }
     else if (this.indexStale) { this.index.refit(); this.indexStale = false; }
+    this.index.skip = this.passed;
     return this.index;
   }
+
+  /** Triangles rays pass through (hidden in the view: one byte a triangle, non-zero: passed), or null for none. */
+  protected passed: ArrayLike<number> | null = null;
 
   /** Whether the triangle index is built already (the first brush or pick on a big model builds it). */
   get spatialReady(): boolean { return !!this.index; }
