@@ -273,10 +273,11 @@ export async function smokeSelectShared({ page, check, open }) {
 
   // Paint fills only the surface chosen, in a step that Undo takes back.
   await goTab(page, 'paint');
-  await page.click('#clean-pick-clear');
+  check((await selected()) === 0, 'no selection remains after hiding and showing the piece');
   await page.keyboard.press('3');
   const paintWas = await paintState();
-  await right(frontPoint);
+  const paintPoint = await onPage([h.mid[0], h.lo[1], h.mid[2]]);
+  await right(paintPoint);
   check(await page.isVisible(item('fill')), 'Paint adds Fill with current colour');
   await page.click(item('fill'));
   const filled = await st(() => {
@@ -289,7 +290,8 @@ export async function smokeSelectShared({ page, check, open }) {
   await page.click('#undo');
   check(JSON.stringify(await paintState()) === JSON.stringify(paintWas), 'Undo takes the context Fill back');
   await goTab(page, 'model');
-  await page.click('#clean-pick-clear');
+  if (await selected()) await page.click('#clean-pick-clear');
+  check((await selected()) === 0, 'selection is clear before placing a cut');
 
   // Cut here adds a free plane at the point, without cutting the model yet.
   const cutWas = await st(() => window.modelPainter.cut.planesState().cuts.length);
