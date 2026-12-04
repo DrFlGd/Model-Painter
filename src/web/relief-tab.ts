@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import type { Stage } from './stage.ts';
 import type { TextureJobs, MapBytes, MapOverride } from './texture-jobs.ts';
 import { h, hex } from './prepare-image.ts';
+import { icon, type IconName } from './icons.ts';
 import type { ImportedModel, ListedTexture } from '../core/model.ts';
 import type { DisplaceSettings } from '../core/relief/displace.ts';
 import type { FinishSource, FinishedModel } from '../core/finish-map.ts';
@@ -48,6 +49,8 @@ export interface ReliefHost {
   replace(m: FinishedModel, what: string): number;
   /** the steps applied to the model shown, oldest first */
   history(): string[];
+  /** an icon for each of `history`'s steps that has one of its own (a cut), else null */
+  historyIcons?(): (IconName | null)[];
   undo(): boolean;
   /** back to the model shown as it was before any relief */
   restart(): boolean;
@@ -346,7 +349,8 @@ export class ReliefTab {
   renderApplied(): void {
     const t = this.host.target();
     const hist = this.host.history();
-    $('relief-history').replaceChildren(...hist.map((x) => h('li', null, x)));
+    const icons = this.host.historyIcons?.() ?? [];
+    $('relief-history').replaceChildren(...hist.map((x, i) => (icons[i] ? h('li', { class: 'with-icon' }, icon(icons[i]!, 14), x) : h('li', null, x))));
     $<HTMLButtonElement>('relief-undo').disabled = !hist.length;
     $<HTMLButtonElement>('relief-restart').disabled = !hist.length;
     $('relief-restart').textContent = t && !t.watertight ? 'Back to the model as opened' : 'Back to the edited model';

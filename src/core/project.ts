@@ -39,7 +39,7 @@
 
 import { TEXTURE_ROLES, type ImportedModel, type ListedTexture, type ModelMaterial, type MapRef, type MaterialMaps, type TextureRef } from './model.ts';
 import type { FinishedModel } from './finish-map.ts';
-import type { CutFace, Joint, JointReport } from './cut.ts';
+import type { CutFace, Joint, JointReport, PieceInfo } from './cut.ts';
 import type { RGB } from './colour.ts';
 import { localsOf, type Animation, type Rig } from './pose/rig.ts';
 import { checkPlace, type Attachment } from './pose/attach.ts';
@@ -92,6 +92,8 @@ export interface ProjectRelief {
   steps: string[];
   /** which of the steps (by place in `steps`) are repairs made on the Repair tab, not remesh steps (absent in older files: none) */
   repairs?: number[];
+  /** which of the steps are cuts made on Cut (absent in older files: none); a cut is listed among the repairs too */
+  cuts?: number[];
   before?: ProjectModel;
   inlays?: ProjectInlay[];
 }
@@ -125,7 +127,17 @@ export interface ProjectPiece {
   volume: number;
 }
 
-export interface ProjectCutPlane { normal: [number, number, number]; point: [number, number, number]; joint: Joint }
+export interface ProjectCutPlane {
+  normal: [number, number, number];
+  point: [number, number, number];
+  joint: Joint;
+  /** across X, Y or Z, or a free cut (absent in older files: told from its normal) */
+  dir?: 'x' | 'y' | 'z' | 'free';
+  /** a free cut's angles round X, Y and Z, degrees (cut-parts.ts) */
+  turn?: [number, number, number];
+  /** its plane hidden in the view */
+  hidden?: boolean;
+}
 
 /** The Cut tab: its planes, and the pieces when it was cut. */
 export interface ProjectCut {
@@ -176,7 +188,7 @@ interface TextureEntry { name: string; path: string; file: string | null }
 type MapEntry = Omit<MapRef, 'texture'> & { texture: TextureEntry; scale?: number; midLevel?: number; depth?: number; strength?: number };
 interface MaterialEntry { name: string; colour?: RGB; tint?: RGB; note?: string; texture?: TextureEntry; maps?: Partial<Record<keyof MaterialMaps, MapEntry>> }
 /** a model's parts' names and its listed textures (absent in older files, and for a model without them) */
-interface ExtrasEntry { groupNames?: string[]; textures?: { role: ListedTexture['role']; texture: TextureEntry }[] }
+interface ExtrasEntry { groupNames?: string[]; textures?: { role: ListedTexture['role']; texture: TextureEntry }[]; pieces?: PieceInfo[] }
 interface ModelEntry extends ExtrasEntry {
   name: string; format: string; units: ImportedModel['units']; notes: string[];
   materials: MaterialEntry[];
@@ -186,7 +198,7 @@ interface ModelEntry extends ExtrasEntry {
   /** the stamps' records; the paint under them is in stamps-*.  */
   stamps?: { records: StampRecord[]; under: number };
   source?: SourceEntry;
-  relief?: { steps: string[]; repairs?: number[]; before?: ModelEntry; inlays?: { colour: number; volume: number; triangles: number; vertices: number }[] };
+  relief?: { steps: string[]; repairs?: number[]; cuts?: number[]; before?: ModelEntry; inlays?: { colour: number; volume: number; triangles: number; vertices: number }[] };
 }
 interface ImportedEntry extends ExtrasEntry {
   name: string; format: string; units: ImportedModel['units']; notes: string[];
@@ -512,6 +524,7 @@ async function writeFiles(p: Project, zip: FileSink): Promise<ProjectFile> {
   async function addExtras(m: ImportedModel): Promise<ExtrasEntry> {
     const e: ExtrasEntry = {};
     if (m.groupNames?.some((n) => n)) e.groupNames = m.groupNames.map(String);
+    if (m.pieces?.length) e.pieces = m.pieces.map((p) => ({ name: p.name, kind: p.kind, faces: p.faces, ...(p.axis ? { axis: p.axis } : {}) }));
     if (m.textures?.length) {
       e.textures = [];
       for (const t of m.textures) e.textures.push({ role: t.role, texture: await addTexture(t.texture) });
@@ -550,6 +563,7 @@ async function writeFiles(p: Project, zip: FileSink): Promise<ProjectFile> {
   async function addRelief(prefix: string, r: ProjectRelief): Promise<NonNullable<ModelEntry['relief']>> {
     const out: NonNullable<ModelEntry['relief']> = { steps: r.steps.map(String) };
     if (r.repairs?.length) out.repairs = r.repairs.slice();
+    if (r.cuts?.length) out.cuts = r.cuts.slice();
     if (r.before) out.before = await addModel(`${prefix}/relief-before`, r.before);
     if (r.inlays?.length) {
       out.inlays = [];
@@ -747,9 +761,12 @@ export function projectFromFiles(files: Map<string, Uint8Array>): Project {
     }
     return { name: t.name, path: t.path, bytes };
   }
-  function extras(e: ExtrasEntry): Pick<ImportedModel, 'groupNames' | 'textures'> {
-    const out: Pick<ImportedModel, 'groupNames' | 'textures'> = {};
+  function extras(e: ExtrasEntry): Pick<ImportedModel, 'groupNames' | 'textures' | 'pieces'> {
+    const out: Pick<ImportedModel, 'groupNames' | 'textures' | 'pieces'> = {};
     if (Array.isArray(e.groupNames)) out.groupNames = e.groupNames.map((n) => (typeof n === 'string' ? n : ''));
+    if (Array.isArray(e.pieces)) out.pieces = e.pieces.filter((p) => p && typeof p.name === 'string').map((p) => ({
+      name: p.name, kind: p.kind === 'dowel' ? 'dowel' : 'piece', faces: Array.isArray(p.faces) ? p.faces : [], ...(Array.isArray(p.axis) && p.axis.length === 3 ? { axis: p.axis } : {}),
+    }));
     if (Array.isArray(e.textures)) {
       const listed: ListedTexture[] = [];
       for (const t of e.textures) {
@@ -774,6 +791,10 @@ export function projectFromFiles(files: Map<string, Uint8Array>): Project {
   }
   function relief(prefix: string, e: NonNullable<ModelEntry['relief']>): ProjectRelief {
     const out: ProjectRelief = { steps: e.steps.map(String) };
+    if (Array.isArray(e.cuts)) {
+      const at = e.cuts.filter((i) => Number.isInteger(i) && i >= 0 && i < out.steps.length);
+      if (at.length) out.cuts = at;
+    }
     if (Array.isArray(e.repairs)) {
       const at = e.repairs.filter((i) => Number.isInteger(i) && i >= 0 && i < out.steps.length);
       if (at.length) out.repairs = at;

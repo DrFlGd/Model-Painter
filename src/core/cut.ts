@@ -402,10 +402,12 @@ function joined(m: ManifoldToplevel, shapes: Manifold[], T: Mat4): Manifold {
 export class Cutter {
   private o: Origins;
   private solid: Manifold;
+  /** the parts kept apart (a model cut before: its pieces), each cut on its own; empty: the solid is one */
+  private parts: { s: Manifold; faces: CutFace[]; kind: Piece['kind']; axis?: Vec3 }[];
   /** what making it solid did */
   readonly notes: string[];
 
-  private constructor(o: Origins, solid: Manifold, notes: string[]) { this.o = o; this.solid = solid; this.notes = notes; }
+  private constructor(o: Origins, solid: Manifold, notes: string[], parts: Cutter['parts'] = []) { this.o = o; this.solid = solid; this.notes = notes; this.parts = parts; }
 
   /**
    * The model as a solid. `solid`: it is one already (the watertight model), so
@@ -413,10 +415,11 @@ export class Cutter {
    * made solid the way finishing does it, without filling hollows, as Dark
    * STL's cut does.
    */
-  static async of(mesh: IndexedMesh, options: { solid?: boolean; groups?: ArrayLike<number> | null; sheet?: number; progress?: Progress } = {}): Promise<Cutter> {
+  static async of(mesh: IndexedMesh, options: { solid?: boolean; groups?: ArrayLike<number> | null; sheet?: number; progress?: Progress; parts?: CutParts | null } = {}): Promise<Cutter> {
     const m = await manifold();
     const o = new Origins(m);
     if (!mesh.triangles.length) throw new Error("There's nothing to cut: the model has no triangles.");
+    if (options.parts) return Cutter.ofParts(m, o, mesh, options.parts, options.sheet ?? 1.2, options.progress);
     if (options.solid) {
       const n = mesh.triangles.length / 3;
       const s = o.solid(mesh.positions, mesh.triangles, Int32Array.from({ length: n }, (_, i) => i));
@@ -426,6 +429,57 @@ export class Cutter {
     const s = o.solid(fin.mesh.positions, fin.mesh.triangles, fin.source);
     if (!s) throw new Error("The model couldn't be made solid to cut.");
     return new Cutter(o, s, fin.notes.filter((t) => !t.includes('separate pieces')));
+  }
+
+  /**
+   * A model cut before: each of its parts (its pieces) a solid of its own, so
+   * cutting again splits each piece on its own and the pieces stay apart. A
+   * part that is not a clean closed surface (after a remesh) is made solid on
+   * its own first.
+   */
+  private static async ofParts(m: ManifoldToplevel, o: Origins, mesh: IndexedMesh, parts: CutParts, sheet: number, progress?: Progress): Promise<Cutter> {
+    const n = mesh.triangles.length / 3;
+    const byGroup = new Map<number, number[]>();
+    for (let t = 0; t < n; t++) {
+      const g = parts.group[t];
+      let list = byGroup.get(g);
+      if (!list) byGroup.set(g, (list = []));
+      list.push(t);
+    }
+    const out: Cutter['parts'] = [];
+    const notes: string[] = [];
+    let k = 0;
+    try {
+      for (const [g, tris] of [...byGroup].sort((a, b) => a[0] - b[0])) {
+        progress?.(k++ / byGroup.size, 'Reading the pieces');
+        // the part's own vertices, in order
+        const map = new Map<number, number>();
+        const pos: number[] = [];
+        const tri = new Uint32Array(tris.length * 3);
+        tris.forEach((t, i) => {
+          for (let c = 0; c < 3; c++) {
+            const v = mesh.triangles[t * 3 + c];
+            let w = map.get(v);
+            if (w === undefined) { w = map.size; map.set(v, w); pos.push(mesh.positions[v * 3], mesh.positions[v * 3 + 1], mesh.positions[v * 3 + 2]); }
+            tri[i * 3 + c] = w;
+          }
+        });
+        const positions = Float32Array.from(pos);
+        let s = o.solid(positions, tri, Int32Array.from(tris));
+        if (!s) {
+          const fin = await makeWatertight({ positions, triangles: tri }, null, { sheet, fillHollows: false });
+          s = o.solid(fin.mesh.positions, fin.mesh.triangles, Int32Array.from(fin.source, (x) => (x >= 0 ? tris[x] : x)));
+          if (!s) throw new Error("A piece of the model couldn't be made solid to cut.");
+        }
+        const info = parts.info[g];
+        out.push({ s, faces: info?.faces ? info.faces.map((f) => ({ ...f, normal: [...f.normal] as Vec3 })) : [], kind: info?.kind ?? 'piece', ...(info?.axis ? { axis: [...info.axis] as Vec3 } : {}) });
+      }
+    } catch (e) {
+      for (const p of out) p.s.delete();
+      throw e;
+    }
+    const whole = m.Manifold.compose(out.map((p) => p.s));
+    return new Cutter(o, whole, notes, out);
   }
 
   /** mm³ */
@@ -468,7 +522,9 @@ export class Cutter {
     const joints: JointReport[] = [];
     const wall = Math.max(settings.wall, 0.4);
     // `own`: made here (the solid itself is kept for the next cut)
-    let pieces: { s: Manifold; faces: CutFace[]; own: boolean }[] = [{ s: this.solid, faces: [], own: false }];
+    let pieces: { s: Manifold; faces: CutFace[]; own: boolean; kind: Piece['kind']; axis?: Vec3 }[] = this.parts.length
+      ? this.parts.map((p) => ({ s: p.s, faces: p.faces, own: false, kind: p.kind, axis: p.axis }))
+      : [{ s: this.solid, faces: [], own: false, kind: 'piece' }];
     const dowels: { s: Manifold; axis: Vec3 }[] = [];
     const live = new Set<Manifold>();
     try {
@@ -502,7 +558,7 @@ export class Cutter {
             if (f.sub[si(side)].length) { const t = joined(m, f.sub[si(side)], back); const x = part.subtract(t); t.delete(); part.delete(); part = x; }
             if (f.add[si(side)].length) { const t = joined(m, f.add[si(side)], back); const x = part.add(t); t.delete(); part.delete(); part = x; }
             live.add(part);
-            next.push({ s: part, faces: [...p.faces, { normal: [-side * n[0], -side * n[1], -side * n[2]], offset: -side * offset, raised }], own: true });
+            next.push({ s: part, faces: [...p.faces, { normal: [-side * n[0], -side * n[1], -side * n[2]], offset: -side * offset, raised }], own: true, kind: p.kind, axis: p.axis });
           }
           for (const d of f.dowels) { const s = d.transform(back); d.delete(); live.add(s); dowels.push({ s, axis: n }); }
           if (p.own) { live.delete(p.s); p.s.delete(); }
@@ -515,19 +571,40 @@ export class Cutter {
       progress?.(0.95, 'Reading the pieces');
       // the pieces from the top down, then the dowels
       const middle = (s: Manifold) => { const b = s.boundingBox(); return (b.min[2] + b.max[2]) / 2; };
-      const order = pieces.map((p, i) => ({ i, z: middle(p.s) })).sort((a, b) => b.z - a.z);
+      // (dowels of a cut made before stay dowels, after the pieces)
+      const order = pieces.map((p, i) => ({ i, z: middle(p.s) })).filter(({ i }) => pieces[i].kind === 'piece').sort((a, b) => b.z - a.z);
       const out: Piece[] = order.map(({ i }, k) => {
         const p = pieces[i];
         return { name: `Piece ${k + 1}`, kind: 'piece', ...this.o.read(p.s, BASE), faces: p.faces, volume: p.s.volume() };
       });
-      dowels.forEach((d, k) => out.push({ name: `Dowel ${k + 1}`, kind: 'dowel', ...this.o.read(d.s, BASE), faces: [], axis: d.axis, volume: d.s.volume() }));
+      const allDowels = [...pieces.filter((p) => p.kind === 'dowel').map((p) => ({ s: p.s, axis: p.axis ?? [0, 0, 1] as Vec3 })), ...dowels];
+      allDowels.forEach((d, k) => out.push({ name: `Dowel ${k + 1}`, kind: 'dowel', ...this.o.read(d.s, BASE), faces: [], axis: d.axis, volume: d.s.volume() }));
       return { pieces: out, notes, joints };
     } finally {
       for (const s of live) s.delete();
     }
   }
 
-  dispose(): void { this.solid.delete(); }
+  dispose(): void {
+    this.solid.delete();
+    for (const p of this.parts) p.s.delete();
+  }
+}
+
+/** What a model cut before keeps of its pieces, by part (faceGroup): how each is laid to print. */
+export interface PieceInfo {
+  name: string;
+  kind: 'piece' | 'dowel';
+  /** the faces a cut made on it (to lie it on one to print) */
+  faces: CutFace[];
+  /** a dowel's length runs this way */
+  axis?: Vec3;
+}
+
+/** A model cut before, to be cut again with its pieces kept apart: each triangle's part, and each part's piece. */
+export interface CutParts {
+  group: ArrayLike<number>;
+  info: (PieceInfo | null | undefined)[];
 }
 
 /** A model cut into pieces: made solid (see Cutter.of), then cut. */

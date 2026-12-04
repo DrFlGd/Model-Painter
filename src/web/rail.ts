@@ -40,8 +40,8 @@ export const SHORT: Record<string, string> = {
   'remesh-simplify': 'Simplify',
   'remesh-colours': 'Colour relief',
   'remesh-bump': 'Bump',
-  'cut-place': 'Cuts',
-  'cut-edit': 'This cut',
+  'cut-place': 'Add a cut',
+  'cut-list': 'Cut list',
   'cut-run': 'Cut it',
   'printer-step': 'Printer',
   'print-colours': 'Colour changes',
@@ -253,7 +253,7 @@ export function setupRail(host: RailHost): Rail {
   };
   panel.addEventListener('scroll', track, { passive: true });
   panel.addEventListener('toggle', track, true);
-  // sections shown or hidden as the work goes (Remesh's Preview, a cut chosen on Cut): the map follows
+  // sections shown or hidden as the work goes (Remesh's Preview): the map follows
   let remap = 0;
   new MutationObserver((records) => {
     if (!['pose', 'repair', 'textures', 'relief', 'cut', 'print'].includes(tab)) return;

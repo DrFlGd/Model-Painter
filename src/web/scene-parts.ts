@@ -137,6 +137,9 @@ export class PartsList {
     const note = $('elements-note');
     note.textContent = blocked ?? NOTE;
     note.classList.remove('refused');
+    // the edited model shown, cut on Cut: its pieces are its parts
+    const cutModel = blocked ? host.cutModel?.() ?? null : null;
+    if (cutModel?.pieces?.length) { this.renderPieces(cutModel.model, list); return; }
     if (!s || (blocked && !host.original)) {
       this.rows = [];
       list.replaceChildren();
@@ -223,6 +226,43 @@ export class PartsList {
     if (!shown) { this.picked = []; this.focus = null; this.editing = null; }
     if (this.editing) this.showEditor(hadFocus);
     else if (hadFocus && shown && !list.contains(document.activeElement) && document.activeElement !== list) list.focus({ preventScroll: true });
+    this.renderSelection();
+    this.host.listed(this.rows.length);
+  }
+
+  /**
+   * The pieces of the cut model shown, each a part: listed with how many
+   * faces each has, the faces lit on the model while the pointer is on a
+   * row. They are made by the Cut step, so they are not renamed, merged or
+   * left out here: Undo, or the step under History, takes the cut back.
+   */
+  private renderPieces(model: { faceGroup: Uint32Array; groupNames?: string[]; pieces?: { name: string; kind: string }[] }, list: HTMLElement) {
+    $('elements-note').textContent = 'The pieces the model was cut into on Cut, each a part. Each piece under Export saves them one by one; Undo takes the cut back.';
+    const counts = new Map<number, number>();
+    for (const g of model.faceGroup) counts.set(g, (counts.get(g) ?? 0) + 1);
+    this.rows = [...counts.keys()].sort((a, b) => a - b).map((g) => ({
+      group: g, name: model.groupNames?.[g] || model.pieces?.[g]?.name || `Part ${g + 1}`, own: false, attached: false, named: true, members: [g], off: false,
+    }));
+    const listed = new Set(this.rows.map((r) => r.group));
+    this.picked = this.picked.filter((g) => listed.has(g));
+    const items = this.rows.map((r) => {
+      const n = counts.get(r.group) ?? 0;
+      const kind = model.pieces?.[r.group]?.kind === 'dowel' ? 'a dowel of the cut' : 'a piece of the cut';
+      const li = h('li', { id: `scene-part-${r.group}`, role: 'option', 'data-part': String(r.group), 'data-piece': '1', 'aria-selected': 'false', title: `${r.name}: ${plural(n, 'face')}, ${kind}` },
+        h('span', { class: 'part-icon', 'aria-hidden': 'true' }, icon(model.pieces?.[r.group]?.kind === 'dowel' ? 'dowel' : 'cut', 18)),
+        h('span', { class: 'part-name' }, h('span', { class: 'part-label' }, r.name), h('small', { class: 'block' }, kind)),
+        h('span', { class: 'part-faces', 'data-faces': String(n), title: plural(n, 'face') }, n.toLocaleString()));
+      li.addEventListener('click', (e) => this.click(r.group, e));
+      li.onmouseenter = () => {
+        const faces: number[] = [];
+        for (let f = 0; f < model.faceGroup.length; f++) if (model.faceGroup[f] === r.group) faces.push(f);
+        this.host.hover(faces);
+      };
+      li.onmouseleave = () => this.host.hover(null);
+      return li;
+    });
+    list.replaceChildren(...items);
+    $('clean-parts-none').classList.toggle('hidden', items.length > 0);
     this.renderSelection();
     this.host.listed(this.rows.length);
   }

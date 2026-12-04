@@ -3,8 +3,8 @@
 // texture (or vertex colours) and saved as a painted 3MF, which is read back.
 // Then a model of overlapping parts made watertight on the Repair tab (the
 // original shown to compare by Original under the view, nothing painted on
-// it, and Edited back), cut into pieces with joints on the Cut tab and each
-// piece saved, and the hand tools on a cube (and the extra ones: symmetry,
+// it, and Edited back), cut into pieces with joints on the Cut tab (a step
+// in History, undone) and each piece saved, and the hand tools on a cube (and the extra ones: symmetry,
 // protected colours, tips, line, shape, band, height and slope, pattern,
 // parts, clean-up, replace and sort), with text in a bundled font and an icon
 // stamped on it, stamps kept as stamps (wrapped, with a border, dragged,
@@ -30,8 +30,10 @@
 // (smoke-parts.mjs), and painting both sides at once and side by side (smoke-paint2.mjs), then the
 // view's Section and Measure, in every workspace (smoke-inspect.mjs), Lay flat on Model (smoke-flat.mjs),
 // variants kept, switched and compared (smoke-variants.mjs), and handles on a part selected in Scene: moved,
-// turned, sized and dropped to the bed, by numbers and by a drag (smoke-handles.mjs), and last Preferences: the mouse,
-// the orthographic camera, Zoom to selected, inches, the theme and the printer, kept over a reload (smoke-prefs.mjs). Run with
+// turned, sized and dropped to the bed, by numbers and by a drag (smoke-handles.mjs), the Cut tab: its directions
+// and handles, the cut's card and the Cut list, and Cut it as a step in History, kept by a project (smoke-cut.mjs), and
+// last Preferences: the mouse, the orthographic camera, Zoom to selected, inches, the theme and the printer, kept over a
+// reload (smoke-prefs.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
 import { createRequire } from 'node:module';
@@ -56,6 +58,7 @@ import { smokeVariants } from './smoke-variants.mjs';
 import { smokeHandles } from './smoke-handles.mjs';
 import { smokeRings } from './smoke-rings.mjs';
 import { smokePrefs } from './smoke-prefs.mjs';
+import { smokeCut } from './smoke-cut.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab (one view since the Basic and Advanced parts were joined); every fold opened, so the checks reach what is in them
@@ -741,35 +744,46 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(await page.isHidden('#finish-stale'), 'and its settings put back, it is not');
 }
 
-// the Cut tab: the painted watertight model cut across Z with pegs, its paint carried onto the pieces, each piece saved laid
-// flat; then dowels, which come out as pieces too, and a cut moved through a point picked on the model
+// the Cut tab: the painted watertight model cut across Z with pegs, a step in History; its paint carried onto the
+// pieces, each piece saved laid flat; Undo puts the plane back; then dowels, which come out as pieces too (undone again,
+// so the project below keeps the base alone), and a cut moved through a point picked on the model
 {
-  const knobAt = () => page.evaluate(() => {
+  // where on the page a handle of the chosen cut is (the arrow's tip)
+  const arrowAt = () => page.evaluate(() => {
     const st = window.modelPainter.stage;
-    let k = null;
-    st.extras.traverse((o) => { if (o.userData?.part === 'knob') k = o; });
-    const v = k.getWorldPosition(k.position.clone()).project(st.camera);
+    let best = null;
+    st.extras.traverse((o) => { if (o.userData?.part === 'arrow' && o.type === 'Mesh' && (!best || o.position.z > best.position.z)) best = o; });
+    const v = best.getWorldPosition(best.position.clone()).project(st.camera);
     const r = st.renderer.domElement.getBoundingClientRect();
     return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
   });
+  const planes = () => page.evaluate(() => window.modelPainter.cut.planesState().cuts);
+  const zOf = () => page.evaluate(() => {
+    const P = window.modelPainter.loaded.model.mesh.positions;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 2; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); }
+    return { lo, hi, mid: (lo + hi) / 2 };
+  });
+  const waitCut = () => page.waitForFunction(() => /^Cut into|couldn't|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   await goTab(page, 'cut');
   check(/edited model/.test(await page.textContent('#cut-what')), `the Cut tab cuts the edited model shown: ${await page.textContent('#cut-what')}`);
+  const z = await zOf();
   await page.click('#cut-add button[data-axis="z"]');
-  check((await page.locator('#cut-list li').count()) === 1 && /across Z · 0\.0 mm from the middle · Pegs, 0\.20 mm clearance/.test(await page.textContent('#cut-list')), `a cut across Z through the middle, with pegs: ${await page.textContent('#cut-list')}`);
-  // its round handle tilts it, and Z puts it level again
-  const [kx, ky] = await knobAt();
-  await page.mouse.move(kx, ky);
+  check((await page.locator('#cut-list li').count()) === 1 && new RegExp(`Z at ${z.mid.toFixed(1)} mm · Pegs, 0\\.20 mm clearance`).test(await page.textContent('#cut-list')),
+    `a cut across Z through the middle, with pegs: ${await page.textContent('#cut-list')}`);
+  // its arrow slides it up Z, and only along Z
+  const [ax, ay] = await arrowAt();
+  await page.mouse.move(ax, ay);
   await page.mouse.down();
-  await page.mouse.move(kx + 80, ky + 10, { steps: 5 });
+  await page.mouse.move(ax + 30, ay - 40, { steps: 5 });
   await page.mouse.up();
-  const tilt = Number(await page.inputValue('#cut-tilt-num'));
-  check(tilt > 10 && /tilted/.test(await page.textContent('#cut-list')), `dragging the handle tilts the plane: ${tilt}°`);
-  await page.click('#cut-dir button[data-dir="z"]');
-  await page.fill('#cut-position-num', '2');
+  const slid = (await planes())[0];
+  check(JSON.stringify(slid.normal) === '[0,0,1]' && slid.point[2] > z.mid + 0.5 && /Z at/.test(await page.textContent('#cut-list')), `dragging its arrow slides it along Z, still across Z: ${JSON.stringify(slid)}`);
+  await page.fill('#cut-position-num', (z.mid + 2).toFixed(1));
   await page.dispatchEvent('#cut-position-num', 'change');
-  check(/across Z · 2\.0 mm from the middle/.test(await page.textContent('#cut-list')), `the position box moves it: ${await page.textContent('#cut-list')}`);
+  check(new RegExp(`Z at ${(z.mid + 2).toFixed(1)} mm`).test(await page.textContent('#cut-list')), `the position box moves it: ${await page.textContent('#cut-list')}`);
   await page.click('#cut-run');
-  await page.waitForFunction(() => /Cut into|couldn't|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  await waitCut();
   const done = await page.textContent('#status');
   check(/^Cut into 2 pieces/.test(done), `cut: ${done}`);
   const pieces = await page.evaluate(() => window.modelPainter.cut.pieces.map((p) => {
@@ -779,7 +793,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     return { kind: p.kind, n: c.length, painted, codes: p.model.paint.codes.size, volume: p.volume, uvs: !!p.model.uvs };
   }));
   check(pieces.length === 2 && pieces.every((p) => p.painted > 0 && p.uvs && p.volume > 1000), `each piece keeps its paint and UVs: ${JSON.stringify(pieces)}`);
-  check((await page.locator('#piece-list li[data-piece]').count()) === 2, `the pieces are listed: ${await page.textContent('#piece-list')}`);
+  check((await page.locator('#piece-list li[data-piece]').count()) === 2 && (await planes()).length === 0, `the pieces are listed, and the plane is used up: ${await page.textContent('#piece-list')}`);
   await page.click('#cut-show button[data-show="painted"]');
   await page.fill('#cut-spread', '0.4');
   await page.dispatchEvent('#cut-spread', 'input');
@@ -814,45 +828,51 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     check(/2 pieces in parts_pieces\.3mf, each its own object/.test(await page.textContent('#export-info')), `the save says so: ${await page.textContent('#export-info')}`);
   }
   await page.uncheck('#export-one');
-  // dowels: the joint changed shows the pieces out of date until cut again
-  await page.click('#cut-show button[data-show="model"]');
+  await page.click('#export-what button[data-what="model"]');
+  // Undo takes the cut back: the model as it was, the plane where it was
+  await page.click('#undo');
+  const undone = await page.evaluate(() => ({ pieces: window.modelPainter.cut.pieces?.length ?? 0, cuts: window.modelPainter.cut.planesState().cuts.length, shown: window.modelPainter.shown }));
+  check(undone.pieces === 0 && undone.cuts === 1 && undone.shown === 'finished' && new RegExp(`Z at ${(z.mid + 2).toFixed(1)} mm`).test(await page.textContent('#cut-list')),
+    `Undo takes the cut back, its plane where it was: ${JSON.stringify(undone)} ${await page.textContent('#cut-list')}`);
+  // dowels: the same plane cut again with them, then undone
+  await page.click('#cut-list li[data-cut="0"]');
   await page.click('#cut-joint button[data-joint="dowels"]');
-  check(await page.isVisible('#cut-stale'), `another joint says the pieces are out of date: ${await page.textContent('#cut-stale')}`);
   await page.evaluate(() => { document.getElementById('status').textContent = ''; });
   await page.click('#cut-run');
-  await page.waitForFunction(() => /Cut into|couldn't|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  await waitCut();
   const dowels = await page.evaluate(() => window.modelPainter.cut.pieces.filter((p) => p.kind === 'dowel').length);
   check(dowels > 0 && /dowel/.test(await page.textContent('#piece-list')), `dowels come out as pieces: ${await page.textContent('#status')}`);
+  await page.click('#undo');
+  check((await page.evaluate(() => window.modelPainter.cut.pieces?.length ?? 0)) === 0 && /Dowels/.test(await page.textContent('#cut-list')), `and undone, the plane back with its dowels: ${await page.textContent('#cut-list')}`);
   // Pick a point moves the plane through where the model is clicked
-  await page.click('#cut-show button[data-show="model"]');
+  await page.click('#cut-list li[data-cut="0"]');
   await page.click('#cut-pick');
   const view = await page.locator('#stage > canvas').first().boundingBox();
   await page.mouse.click(view.x + view.width / 2, view.y + view.height * 0.4);
   check(/goes through the point picked/.test(await page.textContent('#status')), `Pick a point: ${await page.textContent('#status')}`);
-  await page.click('#export-what button[data-what="model"]');
 }
 
-// a project: the work saved as a .mpaint and opened again, with the edited model, both paints, the cuts and the pieces
+// a project: the work saved as a .mpaint and opened again, with the edited model, both paints and the cuts (a cut model
+// kept by a project: smoke-cut.mjs)
 {
   const state = () => page.evaluate(() => {
     const m = window.modelPainter, p = m.paint;
     return {
       shown: m.shown, n: p.count, faces: Array.from(p.faceMaterial).join(''), codes: JSON.stringify([...p.codes].sort((a, b) => a[0] - b[0])), palette: JSON.stringify(m.palette),
       positions: Array.from(m.loaded.model.mesh.positions.slice(0, 30)).map((v) => v.toFixed(4)).join(','), materials: m.loaded.model.materials.length,
-      pieces: m.cut.pieces.map((x) => `${x.name}:${x.model.mesh.triangles.length}:${x.model.paint?.codes.size}`).join(';'),
+      pieces: (m.cut.pieces ?? []).map((x) => `${x.name}:${x.model.mesh.triangles.length}:${x.model.paint?.codes.size}`).join(';'),
       cuts: document.getElementById('cut-list').textContent, size: document.getElementById('size-info').textContent,
     };
   });
   await goTab(page, 'cut');
-  const cutStale = await page.isVisible('#cut-stale');
   const before = await state();
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#project-file')]);
   const file = join(out, 'parts.mpaint');
   await download.saveAs(file);
   const parts = unzip(readFileSync(file));
   const head = JSON.parse(parts.get('project.json').toString());
-  check(head.format === 'model-painter-project' && head.version === 2 && parts.has('finished/codes.bin') && parts.has('pieces/0/positions.f32') && [...parts.keys()].some((k) => k.startsWith('textures/')),
-    `the project file keeps both models, the pieces and the texture: ${[...parts.keys()].length} files`);
+  check(head.format === 'model-painter-project' && head.version === 2 && parts.has('finished/codes.bin') && [...parts.keys()].some((k) => k.startsWith('textures/')),
+    `the project file keeps both models and the texture: ${[...parts.keys()].length} files`);
   await open(['cube.ply']);
   // work never saved, changed, is autosaved into a project of its own
   const auto = await page.evaluate(async () => {
@@ -866,10 +886,11 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.evaluate(() => { document.getElementById('status').textContent = ''; });
   await page.setInputFiles('#model-file', file);
   await page.waitForFunction(() => /as it was saved|couldn't|:/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
-  check(/is open as it was saved, with its pieces/.test(await page.textContent('#status')), `the project opens: ${await page.textContent('#status')}`);
+  check(/is open as it was saved\./.test(await page.textContent('#status')), `the project opens: ${await page.textContent('#status')}`);
   const after = await state();
-  check(JSON.stringify(after) === JSON.stringify(before), `the edited model, its paint, the palette, the cuts and the pieces come back as they were${JSON.stringify(after) === JSON.stringify(before) ? '' : `: ${JSON.stringify(before)} / ${JSON.stringify(after)}`}`);
-  check((await page.isVisible('#cut-stale')) === cutStale && cutStale, `a cut moved since cutting still says so: ${await page.textContent('#cut-stale')}`);
+  check(JSON.stringify(after) === JSON.stringify(before), `the edited model, its paint, the palette and the cuts come back as they were${JSON.stringify(after) === JSON.stringify(before) ? '' : `: ${JSON.stringify(before)} / ${JSON.stringify(after)}`}`);
+  const kept = head.cut?.cuts?.[0];
+  check(head.cut?.cuts?.length === 1 && kept.dir === 'z' && kept.joint.kind === 'dowels' && !head.cut.result, `the cut not made yet is kept with its direction and joint: ${JSON.stringify(kept)}`);
   await goTab(page, 'finish');
   check(await page.isHidden('#finish-stale'), 'the edited model is not out of date after opening');
   const original = await page.evaluate(() => ({ n: window.modelPainter.other.paint.count, codes: window.modelPainter.other.paint.codes.size }));
@@ -1987,6 +2008,10 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.click('#export-slicer');
   check(/can't start another program/.test(await page.textContent('#slicer-dialog')), 'Open in slicer explains itself in a browser');
   await page.keyboard.press('Escape');
+  // the cut undone (it made the edited model, a step with it): the cube as opened again, with no edited model
+  await page.click('#undo');
+  const uncut = await page.evaluate(() => ({ shown: window.modelPainter.shown, other: !!window.modelPainter.other, pieces: window.modelPainter.cut.pieces?.length ?? 0 }));
+  check(uncut.shown === 'original' && !uncut.other && uncut.pieces === 0, `Undo takes back the cut and the watertight model it was made on, in one step: ${JSON.stringify(uncut)}`);
 
   // hollowed on the Repair tab: with no edited model yet, Hollow it out makes it watertight and hollows it in one go
   await page.click('#check-hollow');
@@ -2355,6 +2380,11 @@ await smokeHandles({ page, check, open, out });
 // one tool holds the view: the rings of Rotate in the view go down when another tool is taken up, the workspace changes
 // or Escape is pressed (smoke-rings.mjs)
 await smokeRings({ page, check, open });
+
+// the Cut tab on a box: X, Y, Z and Free cut, the arrow, the rings and the yellow middle, the cut's card at the top left
+// and the Cut list; Cut it as a step in History (Scene, Original | Edited, paint, a repair, Each piece, Undo and Redo, a
+// project, a recipe) (smoke-cut.mjs)
+await smokeCut({ page, check, open, out });
 
 // Preferences: the mouse controls of other programs, the orthographic camera (and the tools working in it), turning round
 // and zooming to the pointer, Zoom to selected, inches, the theme and the printer, kept over a reload; last, as it

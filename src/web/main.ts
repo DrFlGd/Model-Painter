@@ -13,13 +13,16 @@ import { PaintView } from './paint-view.ts';
 import { Picker } from './pick.ts';
 import { TexturedView, type MaterialLook } from './textured.ts';
 import { TextureJobs, Cancelled, type FinishOutput } from './texture-jobs.ts';
-import { CutTab, type CutSource, type PieceFormat } from './cut-tab.ts';
+import { CutTab, type CutAsMade, type CutPlanesState, type CutSource, type PieceFormat } from './cut-tab.ts';
 import { colourChips, defaultMix, mixSourceText, prepareTexture, planNames, planPalette, spoolList, type MixPlan, type TexturePlan } from './prepare-texture.ts';
 import { planTexture, withEntries } from './texture-plan.ts';
 import { mixRecipes } from './mix-recipes.ts';
 import { DEFAULT_MIXES, MIN_MIXES } from '../core/mixing/palette.ts';
 import { materialFaces, mergedFaces, mergePaint, PaintMergeError } from '../core/paint-merge.ts';
 import { prepareImage, tracedPreview, dialog, h, hex, type ImageSettings } from './prepare-image.ts';
+import { joinPieces, normalOfTurn } from '../core/cut-parts.ts';
+import { absolutePoint, boxOf } from '../core/recipe.ts';
+import { JOINT_DEFAULTS, type CutSettings } from '../core/cut.ts';
 import { registerThreeImporters } from './import-three.ts';
 import { browserDecoder } from './decode.ts';
 import { droppedFiles, givenSource, inputFiles, modelsAmong, diskSource, type GivenFile } from './files.ts';
@@ -1391,9 +1394,9 @@ interface WorkState {
   head: object | null;
 }
 /** `turn`: a step that only turned the model (Lay flat), its turn before and after */
-interface ShapeStep { what: string; before: WorkState; after: WorkState; turn?: { model: Loaded; from: M3; to: M3 } }
+interface ShapeStep { what: string; before: WorkState; after: WorkState; turn?: { model: Loaded; from: M3; to: M3 }; planes?: { before: CutPlanesState; after: CutPlanesState } }
 /** A step made on the model as opened or the edited one that put a new model in its place: a remesh step, or (`repair`) a repair on Repair; `before`: the model it replaced, while kept. */
-interface ModelStep { what: string; on: 'original' | 'finished'; before: Slot | null; repair?: boolean }
+interface ModelStep { what: string; on: 'original' | 'finished'; before: Slot | null; repair?: boolean; cut?: boolean }
 const SHAPE_KEEP = 5;
 let shapeUndo: ShapeStep[] = [];
 let shapeRedo: ShapeStep[] = [];
@@ -1486,6 +1489,8 @@ function undoAny() {
   if (top && (atWork(top.after) || !paint?.canUndo)) {
     shapeUndo.pop();
     if (top.turn) setTurnOf(top.turn.model, top.turn.from); else restoreWork(top.before);
+    // a Cut step undone: its planes back where they were
+    if (top.planes) cut.setPlanes(top.planes.before);
     shapeRedo.push(top);
     // (restoreWork set the buttons before the step was kept for Redo)
     updateHistory();
@@ -1500,6 +1505,7 @@ function redoAny() {
   if (top && (atWork(top.before) || !paint?.canRedo)) {
     shapeRedo.pop();
     if (top.turn) setTurnOf(top.turn.model, top.turn.to); else restoreWork(top.after);
+    if (top.planes) cut.setPlanes(top.planes.after);
     shapeUndo.push(top);
     updateHistory();
     status(`Redone: ${top.what}.`);
@@ -1770,10 +1776,12 @@ function finishedWorkLost(): string {
   if (!f || !finishedWork) return '';
   const stampCount = stamps.stackOf(f.paint)?.records.length ?? 0;
   const steps = stepsOn('finished');
-  const repairs = steps.filter((x) => x.repair).map((x) => lowerFirst(x.what));
-  const relief = steps.length - repairs.length;
+  const repairs = steps.filter((x) => x.repair && !x.cut).map((x) => lowerFirst(x.what));
+  const cuts = steps.filter((x) => x.cut).map((x) => lowerFirst(x.what));
+  const relief = steps.length - repairs.length - cuts.length;
   const parts = [
     ...(repairs.length ? [`${repairs.length === 1 ? 'the repair' : `${repairs.length} repairs`} (${repairs.join('; ')})`] : []),
+    ...(cuts.length ? [`${cuts.length === 1 ? 'the cut' : `${cuts.length} cuts`} (${cuts.join('; ')})`] : []),
     ...(relief ? [plural(relief, 'relief step')] : []),
     ...(stampCount ? [plural(stampCount, 'stamp')] : []),
     'the paint and changes made on it',
@@ -1938,6 +1946,100 @@ async function applyRepair(op: RepairOp): Promise<boolean> {
 }
 $('finish-run').onclick = () => void runFinish();
 
+// ---------- a cut, a step on the edited model ----------
+// Cut it on Cut cuts the edited model as it is now (making it watertight
+// first when there is none, as a repair does) into watertight pieces in the
+// worker (cut.ts, their paint, stamps, UVs and materials carried over by
+// finish-map.ts), joins them in place as one model, each piece a part named
+// after it (cut-parts.ts), and puts it in the edited model's place, as a
+// repair does: one step of Undo (its planes back on Cut with it), listed
+// under Model steps on History with its own icon, kept by a project, and
+// recorded by a recipe. Painting, texturing, remeshing and repairing then go
+// on on the cut model; Original | Edited compares it with the model as
+// opened, and Export's Each piece saves the pieces one by one.
+
+const lastWords = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+/** The step's words: what it cut the model into. */
+function cutWords(pieces: { kind: string }[], cuts: CutAsMade[]): string {
+  const n = pieces.filter((p) => p.kind === 'piece').length, dowels = pieces.length - n;
+  const joints = [...new Set(cuts.map((c) => ({ flat: 'flat', pegs: 'pegs', dowels: 'dowels', magnets: 'magnets', key: 'a key' })[c.joint.kind]))];
+  return `Cut into ${plural(n, 'piece')}${dowels ? ` and ${plural(dowels, 'dowel')}` : ''}, ${plural(cuts.length, 'plane')}, ${joints.join(' and ')}`;
+}
+
+/**
+ * Cuts the edited model (making it first, when there is none) with these
+ * planes and puts the cut model in its place. What the cut noted, or null
+ * when it failed or was stopped.
+ */
+async function applyCut(settings: CutSettings, cuts: CutAsMade[]): Promise<string[] | null> {
+  if (!loaded || jobs.busy || !cuts.length) return null;
+  backToEdited();
+  if (shown === 'original' && other) show('finished');
+  const before = workNow();
+  const planesBefore = cut.planesState();
+  const first = !finishedSlot();
+  const t0 = performance.now();
+  progress(first ? 'Making it watertight…' : 'Cutting…', 0.01, () => jobs.cancel());
+  status(first ? `Making ${loaded.model.name} watertight, then cutting it with ${plural(cuts.length, 'plane')}…` : `Cutting ${loaded.model.name} with ${plural(cuts.length, 'plane')}…`);
+  $<HTMLButtonElement>('cut-run').disabled = true;
+  let made = false, applied = false, what = '';
+  try {
+    if (first) { await watertightNow((f, m) => progress(m, f * 0.4)); made = true; }
+    const lo = made ? 0.4 : 0;
+    const cur = finishedSlot()!;
+    const l = cur.loaded;
+    modelChanged();
+    // the cut faces and joints are a material of their own (Cut faces), painted colour 1
+    const materials = l.model.materials.slice(), pictures = l.pictures.slice(), use = l.use.slice();
+    let baseMaterial = materials.findIndex((x) => x.name === 'Cut faces');
+    if (baseMaterial < 0) baseMaterial = materials.length;
+    // the paint under the stamps goes, and the stamps are laid on the cut model afresh
+    const stamped = stamps.stackOf(cur.paint);
+    const sent = cur.paint ? (stamped?.records.length ? unstamped(cur.paint, stamped.under) : { colour: cur.paint.faceMaterial.slice(), codes: new Map(cur.paint.codes) }) : null;
+    // a model cut before: each piece cut on its own
+    const pieces = l.model.pieces?.length ? l.model.pieces : null;
+    const out = await jobs.cut(`${l.id}:${l.version}:${pieces ? 'pieces' : 'solid'}`, l.model.faceGroup, true, finishSettings().sheet, settings, sent, baseMaterial,
+      (f, m) => progress(m, lo + f * (1 - lo)), pieces);
+    if (!out.pieces.some((p) => p.kind === 'piece')) throw new Error('nothing came out of it');
+    progress('Showing it…', 0.99);
+    await frame();
+    const joined = joinPieces(out.pieces);
+    if (baseMaterial === materials.length && joined.model.faceMaterial.includes(baseMaterial)) { materials.push({ name: 'Cut faces', colour: [205, 205, 205] }); pictures.push(null); use.push('none'); }
+    const next = makeSlot(joined.model, { name: l.model.name, format: l.model.format, materials, pictures, use, palette: cur.palette, names: cur.names, look: cur.look, from: l.model });
+    next.loaded.model.groupNames = joined.names;
+    next.loaded.model.pieces = joined.info;
+    if (stamped?.records.length && next.paint) carryStamps(stamped, stamps.stackOf(next.paint)!, { painted: 'under' });
+    what = cutWords(out.pieces, cuts);
+    const replaced = putFinished(next);
+    reliefSteps.push({ what, on: 'finished', before: replaced, repair: true, cut: true });
+    // keep the model before the first step and the last few
+    const mine = stepsOn('finished');
+    for (let i = 1; i < mine.length - RELIEF_KEEP; i++) if (mine[i].before) { dropSlot(mine[i].before); mine[i].before = null; }
+    edited();
+    applied = true;
+    recipePanel?.cut(next.loaded.model.mesh.positions, cuts, settings.wall);
+    cut.cutDone(out.notes);
+    const secs = (performance.now() - t0) / 1000;
+    const skipped = out.joints.reduce((a, j) => a + j.skipped, 0);
+    status(`${what.split(',')[0]} in ${secs.toFixed(1)} s${made ? ', after making it watertight' : ''}${skipped ? `; ${plural(skipped, 'place')} left flat (see Cut)` : ''}. The pieces are parts of the model now, listed in Scene; Undo takes the cut back, and Each piece under Export saves them.`);
+    return out.notes;
+  } catch (e) {
+    const why = errorText(e);
+    if (e instanceof Cancelled) status(first && !made ? 'Making it watertight stopped.' : made ? 'Made watertight; cutting stopped.' : 'Cutting stopped: the model is as it was.');
+    else status(first && !made ? `It couldn't be made watertight: ${why}` : `It couldn't be cut: ${why}`);
+    return null;
+  } finally {
+    if (shown === 'original' && other) show('finished');
+    if (made || applied) {
+      recordStep(applied ? (made ? `making it watertight, then ${lastWords(what)}` : lastWords(what)) : 'making it watertight', before);
+      const top = shapeUndo.at(-1);
+      if (applied && top && top.before === before) top.planes = { before: planesBefore, after: cut.planesState() };
+    }
+    progress(null);
+    updateButtons();
+  }
+}
+
 /** A watertight model as a slot to show: its view, paint (in `palette`) and picker. */
 function makeSlot(m: FinishedModel, o: { name: string; format: string; materials: ImportedModel['materials']; pictures: (Picture | null)[]; use: Use[]; palette: RGB[]; names: string[]; look: 'original' | 'painted'; from: ImportedModel }): Slot {
   const model: ImportedModel = {
@@ -2040,6 +2142,7 @@ const reliefTab: ReliefTab = new ReliefTab({
     return next.loaded.id;
   },
   history: () => stepsOn(shown).map((s) => s.what),
+  historyIcons: () => stepsOn(shown).map((s) => (s.cut ? 'cut' : null)),
   undo: () => {
     const on: ReliefOn = shown;
     const last = stepsOn(on).pop();
@@ -2100,6 +2203,7 @@ loadFinishSettings();
 /** The model shown, as the Cut tab cuts it. */
 function cutSource(): CutSource | null {
   if (!loaded) return null;
+  // the edited model is the one cut; while the original is shown to compare, it is still the one
   return {
     key: `${loaded.id}:${loaded.version}`, edits: paintEdits, watertight: shown === 'finished',
     model: loaded.model, target: loaded.textured.object,
@@ -2107,7 +2211,7 @@ function cutSource(): CutSource | null {
     palette, names: palette.map((_, i) => names[i] ?? ''), looks: looks(loaded), sheet: finishSettings().sheet,
   };
 }
-const cut = new CutTab({ stage, jobs, source: cutSource, status, progress, changed: () => { edited(); updateButtons(); } });
+const cut = new CutTab({ stage, jobs, source: cutSource, status, progress, changed: () => { edited(); updateButtons(); }, cut: (settings, cuts) => applyCut(settings, cuts) });
 // the extra paint tools and rules (symmetry, protect, tips, line, shape, band, height, pattern, parts, clean up): tools/paint-tools.ts
 const tools = new PaintTools({
   stage, paint: () => paint, picker: () => picker, active: () => active, palette: () => palette, colourName: (i) => nameOf(i), status,
@@ -2129,6 +2233,7 @@ const sources = new SourceControl({
   model: () => (loaded && shown === 'original' ? loaded : null),
   blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'Pose, Repair and leaving parts out change the original, and the edited model is made from it: use Start from original under History, on the right, first, then make it watertight again.' : null),
   original: () => originalSlot()?.source ?? null,
+  cutModel: () => (loaded && shown === 'finished' && loaded.model.pieces?.length ? { model: loaded.model, pieces: loaded.model.pieces } : null),
   session: () => (loaded && shown === 'original' ? (loaded.source ??= freshSession(loaded.model, loaded.original)) : null),
   paint: () => (paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null),
   apply: (model, p, faceMap) => replaceModel(model, p, faceMap),
@@ -2317,8 +2422,12 @@ function renderChain() {
   $('ms-watertight').classList.toggle('stale', !!fin && stale);
   mark('ms-relief-finished', !!fin && rf > 0, !onOrig, onOrig ? plural(rf, 'step') : '');
   // the repairs made on the edited model are listed there too, in order with its remesh steps
-  const repairs = stepsOn('finished').filter((x) => x.repair).length;
-  $('ms-relief-finished-title').textContent = !repairs ? 'Remesh' : repairs === rf ? 'Repairs' : 'Repairs and remesh';
+  const onFin = stepsOn('finished');
+  const repairs = onFin.filter((x) => x.repair && !x.cut).length, cuts = onFin.filter((x) => x.cut).length;
+  const kinds = [repairs ? 'repairs' : '', cuts ? 'cut' : '', rf - repairs - cuts ? 'remesh' : ''].filter(Boolean);
+  const title = kinds.length ? kinds.length === 1 ? kinds[0] : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}` : 'remesh';
+  $('ms-relief-finished-title').textContent = title.charAt(0).toUpperCase() + title.slice(1);
+  // (its icon follows the title: scene-panel.ts)
   // the Remesh steps of the model shown, under its own Remesh line
   const applied = $('relief-applied');
   const at = $(onOrig ? 'ms-relief-original' : 'ms-relief-finished');
@@ -2627,7 +2736,7 @@ function renderHint() {
     : measurer?.active ? `${MEASURE_HINTS[measurer.mode]} · Esc or M: put Measure down · ${turnRight}`
     : layFlat?.active ? `Click a face: turn the model so it lies on the bed · Esc: put Lay flat down · ${turnRight}`
     : handles?.mode ? `${HANDLE_HINTS[handles.mode]} · Enter a number under the view · Esc: put the handles down · ${tab === 'paint' ? turnRight : turnLeft}`
-    : tab === 'cut' ? `Drag a plane: slide it · Drag its round handle: tilt it · ${turnLeft}`
+    : tab === 'cut' ? `Drag a plane or its arrow: slide it · A free cut's ring: turn it round that axis, its yellow middle: slide it · ${turnLeft}`
     : tab === 'paint' ? `${paintHint ? `${paintHint} · ` : ''}${turnRight}${sideBySide?.hint() ?? ''}`
     : tab === 'model' && selectTool.dragSelects() ? `Click or drag: select faces · Shift: add · Alt: take away · ${turnRight}`
     : tab === 'model' && selectTool.selecting() ? `Click: select · Shift: add · Alt: take away · ${turnLeft}`
@@ -3771,6 +3880,7 @@ function reliefOf(on: ReliefOn, s: Slot): Pick<ProjectModel, 'relief'> {
     relief: {
       steps: steps.map((x) => x.what),
       ...(steps.some((x) => x.repair) ? { repairs: steps.flatMap((x, i) => (x.repair ? [i] : [])) } : {}),
+      ...(steps.some((x) => x.cut) ? { cuts: steps.flatMap((x, i) => (x.cut ? [i] : [])) } : {}),
       ...(first ? { before: { ...slotProject(first), ...(on === 'original' ? madeFrom(first.loaded) : {}) } } : {}),
       ...(inlays.length ? { inlays } : {}),
     },
@@ -3975,7 +4085,7 @@ async function openProjectBytes(bytes: Uint8Array, name: string, from?: { meta: 
   lastSave = performance.now();
   renderProject();
   const what = from?.version ? `${from.meta.name} as saved ${new Date(from.version.at).toLocaleString()}` : from ? from.meta.name : name;
-  status(`${what} is open as it was saved${p.cut?.result ? ', with its pieces' : ''}.`);
+  status(`${what} is open as it was saved${p.finished?.model.pieces?.length ? ', cut into its pieces' : p.cut?.result ? '. Its pieces were cut by an older Model Workshop: Cut it on Cut makes them again, as a step in History' : ''}.`);
 }
 
 /** Puts a project's work back: its models, paint, palettes, the tab and tool, settings, cuts and pieces, the stamp and the view. */
@@ -3997,7 +4107,7 @@ async function openProject(p: Project) {
   reliefSteps = [];
   const sides: [ReliefOn, ProjectModel | null, Slot | null, Slot | null][] = [['original', p.original, o, ob], ['finished', p.finished, f, fb]];
   for (const [on, pm, slot, before] of sides) {
-    pm?.relief?.steps.forEach((what, i) => reliefSteps.push({ what, on, before: i === 0 ? before : null, ...(pm.relief!.repairs?.includes(i) ? { repair: true } : {}) }));
+    pm?.relief?.steps.forEach((what, i) => reliefSteps.push({ what, on, before: i === 0 ? before : null, ...(pm.relief!.repairs?.includes(i) ? { repair: true } : {}), ...(pm.relief!.cuts?.includes(i) ? { cut: true } : {}) }));
     if (slot && pm?.relief?.inlays) reliefTab.setInlays(slot.loaded.id, pm.relief.inlays);
   }
   // what was done on its edited model before it was saved isn't known: making it again asks first
@@ -4113,6 +4223,17 @@ recipePanel = new RecipePanel($<HTMLButtonElement>('recipe-record'), $<HTMLButto
   watertight: async () => { await runFinish(); return shown === 'finished' && !!finishInfo; },
   repair: (op) => applyRepair(op),
   parts: (step) => cleanTab.parts.replay(step),
+  cut: async (step) => {
+    if (!loaded) return 'no model is open';
+    // the planes placed on the box of the model to be cut: the edited one, or the original it is made from
+    const box = boxOf((finishedSlot()?.loaded ?? loaded).model.mesh.positions);
+    const cuts: CutAsMade[] = step.cuts.map((c) => ({
+      dir: c.dir, normal: (c.dir === 'free' && c.turn ? normalOfTurn(c.turn) : c.normal) as [number, number, number], point: absolutePoint(box, c.at) as [number, number, number],
+      ...(c.turn ? { turn: [...c.turn] as [number, number, number] } : {}), joint: { ...JOINT_DEFAULTS, ...c.joint },
+    }));
+    const notes = await applyCut({ cuts: cuts.map((c) => ({ normal: c.normal, point: c.point, joint: c.joint })), wall: step.wall }, cuts);
+    return notes ? true : 'it could not be cut';
+  },
   applied: () => { if (paint) setLook('painted'); updatePaintInfo(); updateButtons(); stage.render(); },
   open: async (src) => { const was = loaded; await openSource(src); return !!loaded && loaded !== was; },
   make3mf: async () => { const { name, parts } = await make3mf(); return { name, parts }; },

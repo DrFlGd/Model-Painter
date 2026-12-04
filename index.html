@@ -431,62 +431,20 @@
         <!-- ============ Cut ============ -->
         <section id="tab-cut" class="tab hidden" role="tabpanel" aria-labelledby="cut-tab-button">
           <div class="step" data-fold="cut-place">
-            <h2 data-icon="plane">Place the cuts</h2>
-            <p class="small muted">Split the model with planes so it prints in pieces that fit your printer, joined by pegs, dowels, magnets or a key. Drag a plane in the view to slide it, drag its round handle to tilt it, or pick a point on the model to put it there. Each piece comes out watertight, with its paint.</p>
+            <h2 data-icon="plane">Add a cut</h2>
+            <p class="small muted">Split the model with planes so it prints in pieces that fit your printer, joined by pegs, dowels, magnets or a key. A cut across X, Y or Z slides along that axis; a free cut also turns on its rings. Each piece comes out watertight, with its paint.</p>
             <p id="cut-what" class="small muted">Open a model first.</p>
-            <span class="field-label">Add a cut</span>
             <div class="row cut-add" id="cut-add">
-              <button type="button" data-axis="x" title="A plane across X, through the middle of the model" disabled>Across X</button>
-              <button type="button" data-axis="y" title="A plane across Y, through the middle of the model" disabled>Across Y</button>
-              <button type="button" data-axis="z" title="A plane across Z (level), through the middle of the model" disabled>Across Z</button>
-              <button type="button" data-axis="view" title="A plane facing you, as the view is turned now" disabled>Facing me</button>
+              <button type="button" data-axis="x" title="A plane across X, through the middle of the model: it slides along X" disabled>X</button>
+              <button type="button" data-axis="y" title="A plane across Y, through the middle of the model: it slides along Y" disabled>Y</button>
+              <button type="button" data-axis="z" title="A level plane across Z, through the middle of the model: it slides up and down" disabled>Z</button>
+              <button type="button" data-axis="free" title="A free cut: turn it on its three rings and slide it by its yellow middle" disabled>Free cut</button>
             </div>
-            <ul id="cut-list" class="cut-list" role="listbox" aria-label="Cuts"></ul>
-            <p id="cut-none" class="small muted">No cuts yet. Add one, then move it where the model should come apart.</p>
           </div>
-          <div class="step hidden" id="cut-edit">
-            <h2 data-icon="peg"><span id="cut-edit-title">Cut 1</span></h2>
-            <div class="slider" title="Slide the plane along its direction (or drag it in the view)">
-              <div class="slider-head"><span>Position</span><span class="val"><input type="number" id="cut-position-num" step="0.5" /><span class="unit">mm</span></span></div>
-              <input type="range" id="cut-position" min="-50" max="50" step="0.5" value="0" />
-            </div>
-            <span class="field-label">Direction</span>
-            <div class="segmented" id="cut-dir" role="group" aria-label="Direction">
-              <button type="button" data-dir="x" title="Across X">X</button>
-              <button type="button" data-dir="y" title="Across Y">Y</button>
-              <button type="button" data-dir="z" title="Across Z (level)">Z</button>
-              <button type="button" data-dir="view" title="Face the plane towards you, as the view is turned now">Facing me</button>
-            </div>
-            <div class="row"><button type="button" id="cut-pick" title="Click a point on the model to move the plane through it">Pick a point</button></div>
-            <div class="slider" title="How far the plane leans from lying level (0°) to standing upright (90°); or drag its round handle in the view">
-              <div class="slider-head"><span>Tilt</span><span class="val"><input type="number" id="cut-tilt-num" min="0" max="180" step="1" /><span class="unit">°</span></span></div>
-              <input type="range" id="cut-tilt" min="0" max="180" step="1" value="0" />
-            </div>
-            <div class="slider" title="Which way the plane faces round the vertical">
-              <div class="slider-head"><span>Turn</span><span class="val"><input type="number" id="cut-turn-num" min="-180" max="180" step="1" /><span class="unit">°</span></span></div>
-              <input type="range" id="cut-turn" min="-180" max="180" step="1" value="0" />
-            </div>
-            <span class="field-label">Joint</span>
-            <div class="segmented" id="cut-joint" role="group" aria-label="Joint">
-              <button type="button" data-joint="flat" title="The cut faces as they are, to glue together">Flat</button>
-              <button type="button" data-joint="pegs" title="Round pegs on one side and holes on the other, wider by the clearance">Pegs</button>
-              <button type="button" data-joint="dowels" title="Holes on both sides and separate dowels (printed, or bought pins or filament)">Dowels</button>
-              <button type="button" data-joint="magnets" title="Round pockets on both sides for disc magnets">Magnets</button>
-              <button type="button" data-joint="key" title="A tongue in the shape of the cut face into a groove: the pieces only fit one way">Key</button>
-            </div>
-            <p id="cut-joint-about" class="small muted"></p>
-            <div class="field" id="cut-clearance-row" title="The gap left on each side between parts that fit together: 0.1 to 0.2 mm for a tight fit on a well-tuned printer, 0.3 mm or more for a loose fit or resin"><span>Clearance</span><span class="val"><input type="number" id="cut-clearance" min="0" max="2" step="0.05" /><span class="unit">mm</span></span></div>
-            <div class="field" id="cut-diameter-row"><span id="cut-diameter-label">Peg diameter</span><span class="val"><input type="number" id="cut-diameter" min="0.5" max="50" step="0.5" /><span class="unit">mm</span></span></div>
-            <div class="field" id="cut-magnet-d-row" title="The magnet's own size: the pocket is wider by the clearance"><span>Magnet diameter</span><span class="val"><input type="number" id="cut-magnet-d" min="0.5" max="50" step="0.5" /><span class="unit">mm</span></span></div>
-            <div class="field" id="cut-magnet-h-row" title="One magnet goes in each side"><span>Magnet thickness</span><span class="val"><input type="number" id="cut-magnet-h" min="0.2" max="50" step="0.5" /><span class="unit">mm</span></span></div>
-            <div class="field" id="cut-depth-row" title="Made shorter where a piece is too thin for it"><span id="cut-depth-label">Depth into each piece</span><span class="val"><input type="number" id="cut-depth" min="0.5" max="100" step="0.5" /><span class="unit">mm</span></span></div>
-            <div class="field" id="cut-count-row" title="How many on each separate area of the cut face. Automatic puts two where they fit (so the pieces can't turn), else one."><span>How many</span>
-              <select id="cut-count"><option value="0">Automatic</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
-            </div>
-            <div class="row" id="cut-hand-row" title="Lay the cut flat and put each one where you want it"><button type="button" id="cut-hand">Place them by hand…</button><small class="muted" id="cut-hand-note"></small></div>
-            <label class="check" id="cut-flip-row"><input type="checkbox" id="cut-flip" /><span><span id="cut-flip-label">Pegs on the other side</span><small class="block muted">Normally on the side the round handle points to.</small></span></label>
-            <label class="check" id="cut-print-dowels-row"><input type="checkbox" id="cut-print-dowels" checked /><span>Make the dowels as pieces too<small class="block muted">Off: holes only, for bought pins or filament of that diameter.</small></span></label>
-            <div class="row hidden" id="cut-joint-all-row"><button type="button" id="cut-joint-all" title="Every cut gets this joint and its sizes">Use this joint for every cut</button></div>
+          <div class="step" data-fold="cut-list">
+            <h2 data-icon="cutList">Cut list</h2>
+            <ul id="cut-list" class="cut-list cut-rows" role="listbox" aria-label="Cuts"></ul>
+            <p id="cut-none" class="small muted">No cuts yet. Add one, then move it where the model should come apart.</p>
           </div>
           <div class="step" data-fold="cut-run">
             <h2 data-icon="cut">Cut it</h2>
@@ -494,16 +452,16 @@
               <summary>More settings</summary>
               <div class="field" title="The least material kept between a peg, hole, pocket or key and the outside. Where there is no room for it, the cut is left flat there."><span>Wall around joints</span><span class="val"><input type="number" id="cut-wall" min="0.4" max="20" step="0.2" value="1.6" /><span class="unit">mm</span></span></div>
             </details>
-            <div class="actions"><button id="cut-run" class="primary" disabled>Cut</button></div>
+            <div class="actions"><button id="cut-run" class="primary" disabled>Cut it</button></div>
+            <p id="cut-run-note" class="small muted">Cut it is a step in History: the pieces become parts of the model, so you can still paint, texture, remesh and repair it. Undo takes it back.</p>
             <div id="cut-result" class="hidden">
-              <p id="cut-stale" class="small warn hidden"></p>
               <span class="field-label">Show</span>
               <div class="segmented" id="cut-show" role="group" aria-label="Show">
-                <button type="button" data-show="model" title="The model whole, with the cut planes">Model</button>
+                <button type="button" data-show="model" title="The model as it is shown in every workspace, the pieces in place">Model</button>
                 <button type="button" data-show="pieces" class="active" title="Each piece in its own colour">Pieces</button>
-                <button type="button" data-show="painted" id="cut-show-painted" title="Each piece in the paint it took from the model">Paint</button>
+                <button type="button" data-show="painted" id="cut-show-painted" title="Each piece in its paint">Paint</button>
               </div>
-              <div class="slider" title="Shows the pieces apart in the view; it doesn't change them">
+              <div class="slider" title="Shows the pieces apart in the view; it doesn't move them">
                 <div class="slider-head"><span>Spread apart</span></div>
                 <input type="range" id="cut-spread" min="0" max="1" step="0.01" value="0.25" />
               </div>
@@ -885,6 +843,55 @@
             </div>
           </div>
         </div>
+        <section class="view-card cut-card hidden" id="cut-card" aria-labelledby="cut-card-title">
+          <header class="view-card-head">
+            <button type="button" class="icon view-card-fold" id="cut-card-fold" data-icon="chevronDown" data-icon-size="16" aria-expanded="true" aria-controls="cut-card-body" title="Fold the card to its title"></button>
+            <h3 class="view-card-title" id="cut-card-title">Cut 1</h3>
+            <button type="button" class="icon" id="cut-card-close" data-icon="close" data-icon-size="16" aria-label="Put the cut down" title="Put the cut down (Esc)"></button>
+          </header>
+          <div class="view-card-body" id="cut-card-body">
+            <div class="segmented cut-dir" id="cut-dir" role="group" aria-label="Direction">
+              <button type="button" data-dir="x" title="Across X: it slides along X only">X</button>
+              <button type="button" data-dir="y" title="Across Y: it slides along Y only">Y</button>
+              <button type="button" data-dir="z" title="Across Z (level): it slides up and down only">Z</button>
+              <button type="button" data-dir="free" title="Free cut: turn it on its rings, slide it by its yellow middle">Free cut</button>
+            </div>
+            <div class="field" id="cut-position-row" title="Where the cut is: drag its arrow or the plane in the view, or type it">
+              <span id="cut-position-label">Position</span><span class="val"><input type="number" id="cut-position-num" step="0.5" aria-label="Position, in mm" /><span class="unit">mm</span></span>
+            </div>
+            <input type="range" id="cut-position" min="-50" max="50" step="0.5" value="0" aria-label="Position" />
+            <div class="cut-angles hidden" id="cut-angles" role="group" aria-label="Turn round X, Y and Z" title="Turn the cut round one axis: drag its ring in the view (5° steps), or type the angle">
+              <label class="val cut-angle" data-axis="x"><span class="axis-tag">X</span><input type="number" id="cut-turn-x" step="5" aria-label="Turn round X, in degrees" /><span class="unit">°</span></label>
+              <label class="val cut-angle" data-axis="y"><span class="axis-tag">Y</span><input type="number" id="cut-turn-y" step="5" aria-label="Turn round Y, in degrees" /><span class="unit">°</span></label>
+              <label class="val cut-angle" data-axis="z"><span class="axis-tag">Z</span><input type="number" id="cut-turn-z" step="5" aria-label="Turn round Z, in degrees" /><span class="unit">°</span></label>
+            </div>
+            <div class="row"><button type="button" id="cut-pick" data-icon="pick" data-icon-size="16" title="Click a point on the model to move the plane through it">Pick a point</button></div>
+            <span class="field-label">Joint</span>
+            <div class="segmented cut-joint" id="cut-joint" role="group" aria-label="Joint">
+              <button type="button" data-joint="flat" title="Flat: the cut faces as they are, to glue together">Flat</button>
+              <button type="button" data-joint="pegs" title="Pegs: round pegs on one side and holes on the other, wider by the clearance">Pegs</button>
+              <button type="button" data-joint="dowels" title="Dowels: holes on both sides and separate dowels (printed, or bought pins or filament)">Dowels</button>
+              <button type="button" data-joint="magnets" title="Magnets: round pockets on both sides for disc magnets">Magnets</button>
+              <button type="button" data-joint="key" title="Key: a tongue in the shape of the cut face into a groove, so the pieces only fit one way">Key</button>
+            </div>
+            <details class="cut-joint-fold" id="cut-joint-fold">
+              <summary>Joint details</summary>
+              <p id="cut-joint-about" class="small muted"></p>
+              <div class="field" id="cut-clearance-row" title="The gap left on each side between parts that fit together: 0.1 to 0.2 mm for a tight fit on a well-tuned printer, 0.3 mm or more for a loose fit or resin"><span>Clearance</span><span class="val"><input type="number" id="cut-clearance" min="0" max="2" step="0.05" /><span class="unit">mm</span></span></div>
+              <div class="field" id="cut-diameter-row"><span id="cut-diameter-label">Peg diameter</span><span class="val"><input type="number" id="cut-diameter" min="0.5" max="50" step="0.5" /><span class="unit">mm</span></span></div>
+              <div class="field" id="cut-magnet-d-row" title="The magnet's own size: the pocket is wider by the clearance"><span>Magnet diameter</span><span class="val"><input type="number" id="cut-magnet-d" min="0.5" max="50" step="0.5" /><span class="unit">mm</span></span></div>
+              <div class="field" id="cut-magnet-h-row" title="One magnet goes in each side"><span>Magnet thickness</span><span class="val"><input type="number" id="cut-magnet-h" min="0.2" max="50" step="0.5" /><span class="unit">mm</span></span></div>
+              <div class="field" id="cut-depth-row" title="Made shorter where a piece is too thin for it"><span id="cut-depth-label">Depth into each piece</span><span class="val"><input type="number" id="cut-depth" min="0.5" max="100" step="0.5" /><span class="unit">mm</span></span></div>
+              <div class="field" id="cut-count-row" title="How many on each separate area of the cut face. Automatic puts two where they fit (so the pieces can't turn), else one."><span>How many</span>
+                <select id="cut-count"><option value="0">Automatic</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+              </div>
+              <div class="row" id="cut-hand-row" title="Lay the cut flat and put each one where you want it"><button type="button" id="cut-hand">Place by hand…</button><small class="muted" id="cut-hand-note"></small></div>
+              <label class="check" id="cut-flip-row"><input type="checkbox" id="cut-flip" /><span id="cut-flip-label">Pegs on the other side</span></label>
+              <label class="check" id="cut-print-dowels-row" title="Off: holes only, for bought pins or filament of that diameter"><input type="checkbox" id="cut-print-dowels" checked /><span>Make the dowels as pieces too</span></label>
+              <div class="row hidden" id="cut-joint-all-row"><button type="button" id="cut-joint-all" title="Every cut gets this joint and its sizes">Use for every cut</button></div>
+            </details>
+          </div>
+        </section>
         <p class="compare-note hidden" id="compare-note">The original, as opened. Let go to see the edited model again.</p>
         <div id="empty" class="empty">
           <div>

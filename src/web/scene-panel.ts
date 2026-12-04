@@ -82,12 +82,12 @@ export class ScenePanel {
     decorateIcons($('right'));
   }
 
-  /** The model steps' icons where they depend on what was done (Repairs or Remesh on the edited model). */
+  /** The model steps' icons where they depend on what was done (Repairs, Cut or Remesh on the edited model). */
   private renderTimeline() {
     const fin = document.getElementById('ms-relief-finished');
     const title = document.getElementById('ms-relief-finished-title')?.textContent ?? '';
     const slot = fin?.querySelector<HTMLElement>('.ms-icon');
-    const want = title === 'Repairs' ? 'repair' : 'remesh';
+    const want = title === 'Repairs' ? 'repair' : title === 'Cut' ? 'cut' : 'remesh';
     if (slot && slot.dataset.icon !== want) { slot.dataset.icon = want; decorateIcons(fin!); }
   }
 }
