@@ -611,28 +611,10 @@ button.danger { color: var(--err); }
 .attach-nums input[type='number'] { flex: 1 1 0; min-width: 0; margin: 0; min-height: 28px; padding: 2px 6px; }
 canvas.picking-faces { cursor: crosshair; }
 
-/* ---------- History: comparing, the model's steps, the paint's ---------- */
+/* ---------- History: comparing, then every step in one list (scene.css) ---------- */
 .compare-actions { flex-direction: column; margin-top: 0; }
 .compare-actions button { flex: none; min-height: 34px; }
 #compare-info { margin-bottom: 0; }
-.model-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; counter-reset: none; }
-.model-steps > li { position: relative; padding: 6px 0 8px 18px; font-size: 12.5px; }
-.model-steps > li::before { content: ''; position: absolute; left: 4px; top: 12px; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
-.model-steps > li:not(:last-child)::after { content: ''; position: absolute; left: 7px; top: 21px; bottom: -6px; width: 1px; background: var(--line); }
-.model-steps > li.current::before { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.model-steps > li.current > .ms-head b { color: var(--accent-ink); }
-.model-steps > li.stale > .ms-head small { color: var(--warn); }
-.ms-head { display: flex; flex-direction: column; gap: 1px; }
-.ms-head b { font-weight: 620; }
-.ms-head small { font-size: 11.5px; overflow-wrap: anywhere; }
-.ms-head small:empty { display: none; }
-.model-steps .cut-list { margin-top: 6px; }
-.model-steps .cut-list li { cursor: default; padding: 4px 4px 4px 8px; font-size: 12px; }
-.model-steps #clean-none { margin: 4px 0 0; }
-.relief-applied { margin-top: 6px; }
-.relief-applied ol { margin: 0; padding-left: 18px; }
-.relief-applied .actions { margin-top: 8px; flex-wrap: wrap; }
-.relief-applied .actions button { min-height: 30px; font-size: 12px; padding: 0 8px; }
 #history-step .history { max-height: none; }
 
 /* ---------- Texture: the mode as a segmented choice of radio buttons, the planned colours as chips ---------- */

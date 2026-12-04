@@ -1,22 +1,46 @@
-// The paint history, under History in the Scene panel: every undo step of the
-// paint (core/paint-model.ts keeps them as a tree) on a timeline, each with an
-// icon for what it did, its name and a small picture of the model after it.
-// Click a step to go back (or forward) to it. Painting after going back
-// starts a branch; the steps left behind stay in the list, indented under the
-// step they branched from, and a click brings them back too. The pictures
-// are taken a moment after the paint stops changing.
+// History, under Scene on the right: every step done to the work in one list,
+// in the order it was done (main.ts keeps them: core/history.ts), each with
+// its tool's icon, a short name and when it was done; paint steps with a
+// small picture of the paint after them. The step the work is at is marked;
+// steps undone stay listed below it, faded, until something new is done.
+// Click a step to go back (or forward) to it. A repair listed has a × that
+// takes it away on its own, leaving what came after. Steps a project kept
+// from before it was opened are listed above, by name, and can't be gone to.
 
-import type { PaintModel } from '../core/paint-model.ts';
 import { h } from './prepare-image.ts';
 import { icon, type IconName } from './icons.ts';
 import './infra.css';
 
+/** One step of History as listed. */
+export interface HistoryRow {
+  /** the same for the same step from one listing to the next */
+  key: string;
+  icon: IconName;
+  label: string;
+  /** more words for its tip (the full name of a step listed short) */
+  title?: string;
+  /** when it was done, ms since 1970 */
+  at?: number;
+  /** what it did, in a few words, under its name (a repair: what it found) */
+  note?: string;
+  /** a small picture of the work after it */
+  thumb?: string;
+  /** the step the work is at now; done before it; undone (Redo brings it back); or kept by a project from before it was opened */
+  state: 'current' | 'done' | 'undone' | 'saved';
+  /** goes to it; absent when it can't be gone to */
+  go?: () => void;
+  /** the × that takes it away on its own (a repair), and why it can't be used now, when it can't */
+  remove?: { run: () => void; blocked?: string | null };
+}
+
 export interface HistoryHost {
-  paint(): PaintModel | null;
-  /** a small picture of the paint as it shows now (PNG bytes), or null */
+  rows(): HistoryRow[];
+  /** the line under the list */
+  info(): string;
+  /** a small picture of the work as it shows now (PNG bytes), or null */
   picture(): Promise<Uint8Array | null>;
-  /** after a click moved the paint to another step (the palette and the numbers catch up) */
-  went(): void;
+  /** the step the work is at, to keep a picture with, when it is the paint's and has none yet */
+  thumbTarget(): { key: string; set(url: string): void } | null;
   /** whether a stroke is under way (no pictures then) */
   busy(): boolean;
 }
@@ -39,6 +63,12 @@ export function paintStepIcon(label: string): IconName {
 }
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const STATE_TIP: Record<HistoryRow['state'], string> = {
+  current: 'The work is at this step now',
+  done: 'Go back to the work right after this step',
+  undone: 'Undone: go forward to the work after this step again',
+  saved: 'Done before the project was opened: Undo reaches back to when it was opened',
+};
 
 export class HistoryPanel {
   private timer = 0;
@@ -48,7 +78,7 @@ export class HistoryPanel {
 
   constructor(private list: HTMLElement, private info: HTMLElement | null, private host: HistoryHost) {}
 
-  /** The paint changed (a step, undo, redo, another model): the list again soon, and a picture of the step once it settles. */
+  /** The work changed (a step, an Undo, a Redo, another model): the list again soon, and a picture of a paint step once it settles. */
   changed(): void {
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => this.render(), 120);
@@ -57,49 +87,49 @@ export class HistoryPanel {
   }
 
   private async shoot() {
-    const paint = this.host.paint();
-    if (!paint || this.shooting) return;
+    const target = this.host.thumbTarget();
+    if (!target || this.shooting) return;
     if (this.host.busy()) { this.changed(); return; }
-    const head = paint.historyHead;
-    const entry = paint.history().find((e) => e.id === head);
-    if (!entry || entry.thumb) return;
     this.shooting = true;
     try {
       const png = await this.host.picture();
-      if (!png || paint !== this.host.paint() || paint.historyHead !== head) return;
+      if (!png || this.host.thumbTarget()?.key !== target.key) return;
       const url = URL.createObjectURL(new Blob([png as BlobPart], { type: 'image/png' }));
       this.urls.push(url);
-      paint.setThumb(url, head);
+      target.set(url);
       this.render();
     } catch { /* no picture this time */ } finally { this.shooting = false; }
   }
 
   render(): void {
-    const paint = this.host.paint();
-    if (!paint) {
-      this.list.replaceChildren(h('li', { class: 'muted small' }, 'Paint something and each step shows here.'));
+    clearTimeout(this.timer);
+    const rows = this.host.rows();
+    if (!rows.length) {
+      this.list.replaceChildren(h('li', { class: 'muted small' }, 'Open a model and each step you take shows here.'));
       if (this.info) this.info.textContent = '';
       return;
     }
-    const steps = paint.history();
-    this.list.replaceChildren(...steps.map((e, i) => {
+    this.list.replaceChildren(...rows.map((r) => {
+      const go = r.go;
       const button = h('button', {
-        type: 'button', class: 'history-step', 'aria-current': e.current ? 'step' : 'false',
-        title: e.current ? 'The paint as it is now' : e.undone ? `Bring back the paint after this step (${e.depth ? 'a branch left behind' : 'undone'})` : 'Go back to the paint after this step',
-        onclick: () => { if (!e.current && paint.goTo(e.id)) { this.host.went(); this.render(); } },
+        type: 'button', class: 'history-step', 'aria-current': r.state === 'current' ? 'step' : 'false', 'data-key': r.key,
+        title: `${r.title ? `${r.title}. ` : ''}${STATE_TIP[r.state]}`,
+        'aria-disabled': !go && r.state !== 'current' ? 'true' : undefined,
+        onclick: () => { if (go && r.state !== 'current') go(); },
       },
-      h('span', { class: 'history-icon', 'aria-hidden': 'true' }, icon(paintStepIcon(e.label), 16)),
+      h('span', { class: 'history-icon', 'aria-hidden': 'true' }, icon(r.icon, 16)),
       h('span', { class: 'history-text' },
-        h('span', { class: 'history-label' }, i === 0 ? (e.label === 'Start' ? 'Start' : `${e.label} (oldest kept)`) : e.label),
-        h('span', { class: 'history-time small muted' }, e.current ? `now, ${time(e.at)}` : time(e.at))),
-      e.thumb ? h('img', { src: e.thumb, alt: '', width: '32', height: '32' }) : h('span', { class: 'history-blank' }));
-      const li = h('li', { class: `${e.current ? 'current' : ''} ${e.undone ? 'undone' : ''} ${e.depth ? 'branch' : ''}`.trim() }, button);
-      li.style.setProperty('--depth', String(e.depth));
-      return li;
+        h('span', { class: 'history-label' }, r.label),
+        h('span', { class: 'history-time small muted' }, [r.note, r.state === 'current' ? (r.at ? `now, ${time(r.at)}` : 'now') : r.at ? time(r.at) : r.state === 'saved' ? 'before it was opened' : ''].filter(Boolean).join(' · '))),
+      r.thumb ? h('img', { src: r.thumb, alt: '', width: '32', height: '32' }) : h('span', { class: 'history-blank' }));
+      const remove = r.remove;
+      const x = remove ? h('button', {
+        type: 'button', class: 'history-x', title: remove.blocked ?? 'Take this step away, keeping what came after it', 'aria-label': 'Take this step away',
+        disabled: remove.blocked ? true : undefined, onclick: () => remove.run(),
+      }, icon('close', 14)) : null;
+      return h('li', { class: `${r.state}${x ? ' removable' : ''}`, 'data-icon-name': r.icon }, button, x);
     }));
-    const mb = paint.historySize / (1024 * 1024);
-    const branches = steps.filter((e) => e.depth > 0).length;
-    if (this.info) this.info.textContent = `${steps.length - 1} step${steps.length === 2 ? '' : 's'}${branches ? `, ${branches} on branches left behind` : ''}, ${mb < 1 ? '< 1' : mb.toFixed(0)} MB. The oldest go first past 100 steps back.`;
+    if (this.info) this.info.textContent = this.host.info();
     this.list.querySelector('li.current')?.scrollIntoView({ block: 'nearest' });
   }
 

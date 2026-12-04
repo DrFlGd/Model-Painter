@@ -106,7 +106,8 @@ export async function smokeParts({ page, check, open, out }) {
       focus: list.getAttribute('aria-activedescendant'),
     };
   });
-  const steps = () => page.$$eval('#clean-steps li', (ls) => ls.map((l) => `${l.querySelector('.step-icon .ic')?.dataset.ic}:${l.querySelector('.step-label').firstChild.textContent}`));
+  // the steps on History whose repairs are on the model now (each has its ×), with their icons
+  const steps = async () => (await page.waitForTimeout(200), page.$$eval('#history li.removable', (ls) => ls.map((l) => `${l.querySelector('.history-icon .ic')?.dataset.ic}:${l.querySelector('.history-label').textContent}`)));
   const off = (b) => page.isDisabled(b);
 
   // ---------- the rows: a click, Ctrl, Shift, Escape, empty space ----------
@@ -181,7 +182,7 @@ export async function smokeParts({ page, check, open, out }) {
   await page.fill('#scene-part-name', 'Torso');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => /Torso/.test(document.getElementById('clean-parts').textContent) && !document.getElementById('scene-part-name'), null, { timeout: 30000 });
-  check(JSON.stringify(await steps()) === '["rename:1. Part renamed: Body to Torso"]' && (await page.evaluate(() => window.modelPainter.loaded.model.groupNames))[2] === 'Torso' && (await page.evaluate(() => document.activeElement?.id)) === 'clean-parts',
+  check(JSON.stringify(await steps()) === '["rename:Part renamed: Body to Torso"]' && (await page.evaluate(() => window.modelPainter.loaded.model.groupNames))[2] === 'Torso' && (await page.evaluate(() => document.activeElement?.id)) === 'clean-parts',
     `Enter keeps it, a step on History with its icon: ${(await steps()).join(' | ')}`);
   await page.click(row(5));
   await page.keyboard.press('F2');
@@ -202,8 +203,8 @@ export async function smokeParts({ page, check, open, out }) {
   await page.click('#scene-part-rename');
   await page.fill('#scene-part-name', 'Helmet');
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 2, null, { timeout: 30000 });
-  check((await steps())[1] === 'rename:2. Part renamed: Head to Helmet' && (await state()).rows[5] === 'Helmet*', `the Rename button, then Enter: ${(await steps()).join(' | ')}`);
+  await page.waitForFunction(() => document.querySelectorAll('#history li.removable').length === 2, null, { timeout: 30000 });
+  check((await steps())[1] === 'rename:Part renamed: Head to Helmet' && (await state()).rows[5] === 'Helmet*', `the Rename button, then Enter: ${(await steps()).join(' | ')}`);
 
   // ---------- merge, and taking it away ----------
   await page.click(row(3));
@@ -213,9 +214,10 @@ export async function smokeParts({ page, check, open, out }) {
   s = await state();
   const groups = () => page.evaluate(() => [...new Set(window.modelPainter.loaded.model.faceGroup)].sort((a, b) => a - b).join());
   check(s.rows.join() === 'Base plate,Legs,Torso,Left arm*,Helmet,Antenna' && /merged with Right arm/.test(await page.textContent(row(3))) && (await page.getAttribute(`${row(3)} .part-faces`, 'data-faces')) === String(FACES['Left arm'] + FACES['Right arm'])
-    && (await groups()) === '0,1,2,3,5,6' && (await tris()) === TOTAL && s.picked.join() === '3' && (await steps())[2] === 'merge:3. Parts merged: Left arm and Right arm',
+    && (await groups()) === '0,1,2,3,5,6' && (await tris()) === TOTAL && s.picked.join() === '3' && (await steps())[2] === 'merge:Parts merged: Left arm and Right arm',
   `Merge makes the arms one part, named after the first, listed where it was: ${JSON.stringify(s)}; ${(await steps()).join(' | ')}`);
-  await page.locator('#clean-steps li button').nth(2).click();
+  await page.waitForTimeout(250); // (History lists the step just taken a moment after)
+  await page.locator('#history li.removable .history-x').nth(2).click();
   await page.waitForFunction(() => document.querySelectorAll('#clean-parts li').length === 7, null, { timeout: 30000 });
   check((await groups()) === '0,1,2,3,4,5,6' && (await state()).rows[4] === 'Right arm' && (await steps()).length === 2, 'taken away on History, they are two parts again');
   // a merged part that takes in a part left out: in the model, and taking the merge away leaves it out again
@@ -227,7 +229,8 @@ export async function smokeParts({ page, check, open, out }) {
   await page.waitForFunction(() => document.querySelectorAll('#clean-parts li').length === 6, null, { timeout: 30000 });
   check((await tris()) === TOTAL && /merged with Antenna/.test(await page.textContent(row(5))) && (await page.locator(`${row(5)}.off`).count()) === 0,
     `merged with the helmet, the antenna left out is in the model again: ${await page.textContent(row(5))}`);
-  await page.locator('#clean-steps li button').last().click();
+  await page.waitForTimeout(250); // (History lists the step just taken a moment after)
+  await page.locator('#history li.removable .history-x').last().click();
   await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, TOTAL - FACES.Antenna, { timeout: 30000 });
   check((await page.locator(`${row(6)}.off`).count()) === 1, 'the merge taken away, the antenna is left out as it was');
   await leave(6);
@@ -265,8 +268,9 @@ export async function smokeParts({ page, check, open, out }) {
   check(s.picked.join() === '2' && s.rows[2] === 'Torso*', `in Part, a click on the torso marks its row in Scene: ${JSON.stringify(s)}`);
   await page.click('#clean-remove-picked');
   await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, TOTAL - FACES.Body, { timeout: 30000 });
-  check((await steps()).at(-1) === 'remove:4. Faces selected on the model', 'Remove takes its faces away, a step after the merge');
-  await page.locator('#clean-steps li button').last().click();
+  check((await steps()).at(-1) === 'remove:Faces selected on the model', 'Remove takes its faces away, a step after the merge');
+  await page.waitForTimeout(250); // (History lists the step just taken a moment after)
+  await page.locator('#history li.removable .history-x').last().click();
   await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, TOTAL, { timeout: 30000 });
   await page.click('#view-select-part');
   // Undo brought the torso back selected: cleared, so Fill fills by area (with a selection it fills only inside it)

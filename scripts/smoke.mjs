@@ -32,8 +32,9 @@
 // view's Section and Measure, in every workspace (smoke-inspect.mjs), Lay flat on Model (smoke-flat.mjs),
 // variants kept, switched and compared (smoke-variants.mjs), and handles on a part selected in Scene: moved,
 // turned, sized and dropped to the bed, by numbers and by a drag (smoke-handles.mjs), the Cut tab: its directions
-// and handles, the cut's card and the Cut list, and Cut it as a step in History, kept by a project (smoke-cut.mjs), and
-// last Preferences: the mouse, the orthographic camera, Zoom to selected, inches, the theme and the printer, kept over a
+// and handles, the cut's card and the Cut list, and Cut it as a step in History, kept by a project (smoke-cut.mjs),
+// History as one list of every step, undone in order whatever each was, Original the model as opened
+// (smoke-history.mjs), and last Preferences: the mouse, the orthographic camera, Zoom to selected, inches, the theme and the printer, kept over a
 // reload (smoke-prefs.mjs). Run with
 // `npm run smoke` (it builds first); it needs Playwright's Chromium.
 
@@ -61,6 +62,7 @@ import { smokeHandles } from './smoke-handles.mjs';
 import { smokeRings } from './smoke-rings.mjs';
 import { smokePrefs } from './smoke-prefs.mjs';
 import { smokeCut } from './smoke-cut.mjs';
+import { smokeHistory } from './smoke-history.mjs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
 // tab (one view since the Basic and Advanced parts were joined); every fold opened, so the checks reach what is in them
@@ -73,6 +75,8 @@ const openFolds = (page) => page.evaluate(() => { for (const d of document.query
 // the right panel's Scene (data-rtab "history": the parts, the model's numbers, the compare, the model's steps, the
 // paint history) or Export (the project, Save, filaments)
 const goRight = (page, t) => page.click(`#right-tabs button[data-rtab="${t}"]`);
+/** The rows of History: icon:name, the step the work is at marked * */
+const historyRows = () => page.$$eval('#history li', (ls) => ls.map((l) => `${l.querySelector('.history-icon .ic')?.dataset.ic}:${l.querySelector('.history-label').textContent}${l.classList.contains('current') ? '*' : ''}`));
 // a side to look from: the cube's face buttons, pressed as the View menu presses them (a face turned away can't be clicked)
 const lookFrom = (page, view) => page.$eval(`#views button[data-view="${view}"]`, (b) => b.click());
 
@@ -640,11 +644,13 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await paintAndSave('parts-painted');
   const before = await page.evaluate(() => { const p = window.modelPainter.paint; return { n: p.count, codes: p.codes.size }; });
   await goTab(page, 'finish');
-  check(await page.isVisible('#show-which') && await page.isDisabled('#show-edited') && (await page.getAttribute('#show-original', 'aria-pressed')) === 'true',
-    'under the view, Original is shown and Edited waits for Make watertight');
+  check(await page.isVisible('#show-which') && !(await page.isDisabled('#show-edited')) && (await page.getAttribute('#show-edited', 'aria-pressed')) === 'true',
+    'under the view, Edited lights up once it is painted (a step in History), and shows');
   await goRight(page, 'history');
-  check(await page.isDisabled('#finish-compare') && await page.isDisabled('#finish-back') && await page.isVisible('#ms-opened') && await page.isHidden('#ms-watertight'),
-    'History has nothing to compare yet: the model steps say it was opened');
+  await page.waitForTimeout(200);
+  const rows0 = await historyRows();
+  check(!(await page.isDisabled('#finish-compare')) && await page.isDisabled('#finish-back') && rows0[0] === 'opened:Opened' && rows0.length === 2 && /\*$/.test(rows0[1]),
+    `History lists the paint, and the original can be compared: ${rows0.join(' | ')}`);
   await goRight(page, 'export');
   const check0 = await page.textContent('#finish-check');
   check(/4 open edges/.test(check0), `the Repair tab says what is wrong with it: ${check0}`);
@@ -668,7 +674,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     const mp = window.modelPainter, p = mp.paint, l = mp.loaded;
     return {
       id: l.id, n: p.count, codes: p.codes.size, used: [...p.materialsUsed()].length, materials: l.model.materials.length, uvs: !!l.model.uvs, shown: mp.shown,
-      listed: [...document.querySelectorAll('#relief-history li')].map((li) => li.textContent),
+      listed: window.modelPainter.modelSteps,
       camera: mp.stage.camera.position.toArray().map((v) => v.toFixed(3)).join(','),
     };
   });
@@ -694,8 +700,9 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     `the edited model keeps its paint and UVs, with a base in a material of its own, the view as it was: ${JSON.stringify(after)}`);
   await goRight(page, 'history');
   {
-    const msteps = await page.$$eval('#model-steps > li:not(.hidden) .ms-head b', (bs) => bs.map((b) => b.textContent).join(' → '));
-    check(msteps === 'Opened → Repairs → Made watertight → Repairs' && JSON.stringify(after.listed) === '["Round base added, 2 mm thick, 3 mm past the feet"]' && await page.isVisible('#relief-history') && !(await page.isDisabled('#relief-undo')),
+    await page.waitForTimeout(200);
+    const msteps = (await historyRows()).join(' → ');
+    check(/^opened:Opened → \w+:[^→]+ → watertight:Made watertight → base:Round base added\*$/.test(msteps) && JSON.stringify(after.listed) === '["Round base added, 2 mm thick, 3 mm past the feet"]' && !(await page.isDisabled('#undo')),
       `History lists the base after Made watertight, with its values: ${msteps}; ${after.listed}`);
   }
   // one Undo takes it back, Redo puts it back
@@ -715,12 +722,12 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   await page.click('#finish-again-no');
   const kept = await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''));
   check(/is replaced/.test(asked) && /the repair \(round base added, 2 mm thick, 3 mm past the feet\)/.test(asked) && kept === own && /Base kept/.test(await page.textContent('#status')), `making it watertight again asks before losing what was done on it, the base named, and Cancel keeps it: ${asked}`);
-  // the original, to compare: shown only while Compare is held; the edited model stays the one painted and saved
+  // the model as opened, to compare: shown only while Compare is held; the model after every step stays the one painted and saved
   const seen = () => page.evaluate(() => {
-    const mp = window.modelPainter, o = mp.other;
+    const mp = window.modelPainter;
     return {
       comparing: mp.comparing, shown: mp.shown, note: !document.getElementById('compare-note').classList.contains('hidden'),
-      original: !!o && (o.loaded.textured.object.visible || !!o.paint?.object.visible) && mp.stage.content.children.includes(o.loaded.textured.object),
+      original: mp.opened.shown,
       watertight: mp.loaded.textured.object.visible || !!mp.paint?.object.visible,
     };
   });
@@ -740,11 +747,11 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(held.during.comparing && held.during.original && !held.during.watertight && held.during.note && held.during.shown === 'finished'
     && !held.after.comparing && !held.after.original && held.after.watertight && !held.after.note,
     `Hold to compare shows the original, and letting go the edited model: ${JSON.stringify(held)}`);
-  // the model steps on History: what was done, in order, the model worked on marked
-  const msteps = await page.$$eval('#model-steps > li:not(.hidden) .ms-head b', (bs) => bs.map((b) => b.textContent).join(' → '));
-  const current = await page.$$eval('#model-steps > li.current .ms-head b', (bs) => bs.map((b) => b.textContent).join(', '));
-  check(/^Opened → Repairs → Made watertight → Repairs$/.test(msteps) && current === 'Made watertight, Repairs' && /the edited model/.test(await page.textContent('#ms-watertight-info')),
-    `the model steps show what was done, the edited model worked on: ${msteps}; current: ${current}`);
+  // History: what was done, in order, the step the work is at marked
+  const msteps = (await historyRows()).join(' → ');
+  // (the paint laid on it above is a paint step after the base)
+  check(/^opened:Opened → \w+:[^→]+ → watertight:Made watertight → base:Round base added → paint:Paint\*$/.test(msteps) && (await page.locator('#history li.current').count()) === 1,
+    `History shows what was done, the step the work is at marked: ${msteps}`);
   await goRight(page, 'export');
   // Original | Edited under the view: Original stays (latched) to compare, nothing painted on it, and Edited goes back
   check(!(await page.isDisabled('#show-edited')) && (await page.getAttribute('#show-edited', 'aria-pressed')) === 'true', 'once made watertight, Edited is shown and can be chosen');
@@ -765,8 +772,8 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await page.waitForTimeout(200);
     const now = await both();
-    check(now[1] === was[1] && now[0] === was[0] && !(await page.evaluate(() => window.modelPainter.comparing)) && /Back to the edited model/.test(await page.textContent('#status')),
-      `a stroke while the original shows lands on neither model, and goes back to the edited model: ${await page.textContent('#status')}`);
+    check(now[1] === was[1] && now[0] === was[0] && !(await page.evaluate(() => window.modelPainter.comparing)) && /Back to Edited/.test(await page.textContent('#status')),
+      `a stroke while the original shows lands on neither model, and goes back to Edited: ${await page.textContent('#status')}`);
     await page.click('#show-original');
     await page.click('#show-edited');
     const edited = await seen();
@@ -1004,16 +1011,21 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(await page.isHidden('#finish-stale'), 'the edited model is not out of date after opening');
   const original = await page.evaluate(() => ({ n: window.modelPainter.other.paint.count, codes: window.modelPainter.other.paint.codes.size }));
   check(original.n === 26 && original.codes > 0, `and the original, with its own paint: ${JSON.stringify(original)}`);
-  // the base added on the edited model: kept as a repair, listed again under Made watertight, and Undo last still takes it back
+  // the base added on the edited model: kept as a repair, listed again on History after Made watertight, and History's Back to before it takes it off
   await goRight(page, 'history');
-  const listed = await page.$$eval('#relief-history li', (lis) => lis.map((li) => li.textContent));
-  check(JSON.stringify(head.models.finished?.relief?.repairs) === '[0]' && JSON.stringify(listed) === '["Round base added, 2 mm thick, 3 mm past the feet"]'
-    && (await page.textContent('#ms-relief-finished-title')) === 'Repairs' && await page.isVisible('#relief-history'),
-    `the project keeps the repair, listed under Model steps: ${JSON.stringify(head.models.finished?.relief)} ${listed}`);
+  await page.waitForTimeout(200);
+  const listed = (await historyRows()).join(' → ');
+  check(JSON.stringify(head.models.finished?.relief?.repairs) === '[0]' && /watertight:Made watertight → base:Round base added → paint:Paint → /.test(listed) && (await page.locator('#history li.saved').count()) >= 3
+    && await page.isVisible('#history-restart') && /Back to before round base added/.test(await page.textContent('#history-restart')),
+    `the project keeps the repair, listed on History with the steps before it: ${JSON.stringify(head.models.finished?.relief)} ${listed}`);
   const withBase = await page.evaluate(() => window.modelPainter.paint.count);
-  await page.click('#relief-undo');
-  const without = await page.evaluate(() => ({ n: window.modelPainter.paint.count, materials: window.modelPainter.loaded.model.materials.length, listed: document.querySelectorAll('#relief-history li').length }));
-  check(without.n < withBase && without.materials === 1 && without.listed === 0 && /The last step is undone/.test(await page.textContent('#status')), `Undo last takes the base off the reopened project: ${JSON.stringify(without)}`);
+  await page.click('#history-restart');
+  const without = await page.evaluate(() => ({ n: window.modelPainter.paint.count, materials: window.modelPainter.loaded.model.materials.length }));
+  check(without.n < withBase && without.materials === 1 && /Back to before round base added/.test(await page.textContent('#status')) && await page.isHidden('#history-restart'),
+    `Back to before round base added takes the base off the reopened project: ${JSON.stringify(without)}`);
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction((n) => window.modelPainter.paint.count === n, withBase, { timeout: 30000 }).catch(() => {});
+  check((await page.evaluate(() => window.modelPainter.paint.count)) === withBase, 'and Ctrl+Z puts it back');
   await goRight(page, 'export');
 }
 
@@ -1178,8 +1190,8 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const faces = () => page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3);
   const colours = () => page.evaluate(() => { const c = {}; for (const m of window.modelPainter.paint.faceMaterial) c[m] = (c[m] ?? 0) + 1; return c; });
   await page.click('#clean-hidden-parts');
-  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 1, null, { timeout: 30000 });
-  const row1 = await page.textContent('#clean-steps');
+  await page.waitForFunction(() => document.querySelectorAll('#history li.removable').length === 1, null, { timeout: 30000 });
+  const row1 = await page.textContent('#history li.removable');
   check(/removed 1 part, 12 faces/.test(row1) && (await faces()) === 44, `the body hidden in the coat is removed: ${row1} (${await faces()} faces)`);
   check(JSON.stringify(await colours()) === '{"0":32,"3":12}', `the coat keeps its paint: ${JSON.stringify(await colours())}`);
   await page.click('#clean-find-sheets');
@@ -1188,13 +1200,17 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   check(/Open sheet/.test(sheets) && /32 faces/.test(sheets), `the cape is found as an open sheet: ${sheets}`);
   await page.locator('#clean-sheets li input').first().check();
   await page.click('#clean-remove-sheets');
-  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 2, null, { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelectorAll('#history li.removable').length === 2, null, { timeout: 30000 });
   check((await faces()) === 12 && JSON.stringify(await colours()) === '{"3":12}', `the ticked sheet is removed: ${await faces()} faces, ${JSON.stringify(await colours())}`);
-  // the first step taken away (under Model steps on History): the body is back, painted as it was
+  // the first step taken away (its × in History): the body is back, painted as it was
   await goRight(page, 'history');
-  check(/removed 1 part, 12 faces/.test(await page.textContent('#ms-clean')) && /2 steps/.test(await page.textContent('#ms-clean-info')), `the repairs are listed under Model steps: ${await page.textContent('#ms-clean')}`);
-  await page.locator('#clean-steps li button').first().click();
-  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 1, null, { timeout: 30000 });
+  {
+    const listed = await page.$$eval('#history li', (ls) => ls.map((l) => `${l.querySelector('.history-icon .ic')?.dataset.ic}:${l.querySelector('.history-label').textContent}${l.querySelector('.history-x') ? ' ×' : ''}`));
+    check(listed.length === 4 && listed[0] === 'opened:Opened' && /^paint:/.test(listed[1]) && /^hidden:.* ×$/.test(listed[2]) && /^sheet:.* ×$/.test(listed[3]) && /removed 1 part, 12 faces/.test(await page.locator('#history li').nth(2).textContent()),
+      `the repairs are listed in History in order with the paint, each with what it did and its ×: ${listed.join(' | ')}`);
+  }
+  await page.locator('#history li.removable .history-x').first().click();
+  await page.waitForFunction(() => document.querySelectorAll('#history li.removable').length === 1, null, { timeout: 30000 });
   await goRight(page, 'export');
   check((await faces()) === 24 && JSON.stringify(await colours()) === '{"1":12,"3":12}', `taking the first step away brings the body back with its paint: ${await faces()} faces, ${JSON.stringify(await colours())}`);
   const steps = await page.evaluate(() => JSON.stringify(window.modelPainter.sources.host.session().state.clean.steps.map((s) => [s.op, s.kind])));
@@ -2162,7 +2178,7 @@ await smokeTexture({ page, check, open, out, unzip });
   const hollowSaid = await page.textContent('#status');
   const hollowed = await page.evaluate(() => ({
     shown: window.modelPainter.shown, inside: window.modelPainter.loaded.model.materials.map((m) => m.name).join(', '), steps: window.modelPainter.shapeSteps,
-    listed: [...document.querySelectorAll('#relief-history li')].map((li) => li.textContent), made: !document.getElementById('finish-result').classList.contains('hidden'),
+    listed: window.modelPainter.modelSteps, made: !document.getElementById('finish-result').classList.contains('hidden'),
     progress: window.hollowProgress,
   }));
   check(/^Hollowed, 3 mm wall, 1 drain hole 3 mm wide, after making it watertight/.test(hollowSaid) && /Hollowed with 3 mm walls/.test(hollowSaid) && /drain hole/.test(hollowSaid)
@@ -2200,15 +2216,15 @@ await smokeTexture({ page, check, open, out, unzip });
 // ---------- repairs on Repair: recorded as steps of their own and made again by a recipe, a recipe of 0.16.0's ticks
 // made as repairs, and Start from original naming them as work lost ----------
 {
-  const repaired = () => page.evaluate(() => {
+  const repaired = async () => (await page.waitForTimeout(200), page.evaluate(() => {
     const mp = window.modelPainter, P = mp.loaded.model.mesh.positions;
     let lo = Infinity, hi = -Infinity;
     for (let i = 2; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); }
     return {
-      shown: mp.shown, height: Number((hi - lo).toFixed(2)), listed: [...document.querySelectorAll('#relief-history li')].map((li) => li.textContent),
-      steps: [...document.querySelectorAll('#model-steps > li:not(.hidden)')].map((li) => li.querySelector('.ms-head b').textContent).join(' → '),
+      shown: mp.shown, height: Number((hi - lo).toFixed(2)), listed: window.modelPainter.modelSteps,
+      steps: [...document.querySelectorAll('#history li')].map((li) => `${li.querySelector('.history-icon .ic')?.dataset.ic}:${li.querySelector('.history-label').textContent}`).join(' → '),
     };
-  });
+  }));
   const applyRecipe = async (name) => {
     await page.evaluate(() => { document.getElementById('recipe-info').textContent = ''; });
     await page.click('#recipes');
@@ -2245,14 +2261,14 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.click('#work-original-yes');
   await page.waitForFunction(() => /Working on the original again/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
   const fromOriginal = await repaired();
-  check(/the repair \(bottom cut flat, 0\.5 mm off\)/.test(lost) && fromOriginal.shown === 'original' && fromOriginal.height === 40 && fromOriginal.listed.length === 0 && await page.isHidden('#ms-relief-finished'),
+  check(/the repair \(bottom cut flat, 0\.5 mm off\)/.test(lost) && fromOriginal.shown === 'original' && fromOriginal.height === 40 && fromOriginal.listed.length === 0 && /reset:Started from original$/.test(fromOriginal.steps),
     `Start from original names the repair as lost, and drops it: ${lost} ${JSON.stringify(fromOriginal)}`);
   await goRight(page, 'export');
   // the recipe on a fresh cube: with no edited model yet, it is made watertight first, then cut flat, listed after Made watertight
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
   const said = await applyRecipe('Flat bottom');
   const again = await repaired();
-  check(/1 step done/.test(said) && again.shown === 'finished' && again.height === 39.5 && JSON.stringify(again.listed) === '["Bottom cut flat, 0.5 mm off"]' && again.steps === 'Opened → Repairs → Made watertight → Repairs',
+  check(/1 step done/.test(said) && again.shown === 'finished' && again.height === 39.5 && JSON.stringify(again.listed) === '["Bottom cut flat, 0.5 mm off"]' && /^opened:Opened → (watertight:Made watertight → flatten:Bottom cut flat|flatten:Made watertight, bottom cut flat)$/.test(again.steps),
     `the recipe makes the repair again: ${said} ${JSON.stringify(again)}`);
   // a recipe of 0.16.0: Make watertight with Cut the bottom flat (1 mm) ticked does the same, as Make watertight and then the repair
   const old = {
@@ -2288,7 +2304,7 @@ await smokeTexture({ page, check, open, out, unzip });
     const mp = window.modelPainter, m = mp.loaded.model;
     let lo = Infinity, hi = -Infinity;
     for (let i = 2; i < m.mesh.positions.length; i += 3) { lo = Math.min(lo, m.mesh.positions[i]); hi = Math.max(hi, m.mesh.positions[i]); }
-    return { n: m.mesh.triangles.length / 3, id: mp.loaded.id, shown: mp.shown, painted: mp.paint ? mp.paint.count : 0, height: hi - lo, uvs: !!m.uvs, materials: m.materials.length, history: document.getElementById('relief-history').textContent };
+    return { n: m.mesh.triangles.length / 3, id: mp.loaded.id, shown: mp.shown, painted: mp.paint ? mp.paint.count : 0, height: hi - lo, uvs: !!m.uvs, materials: m.materials.length, history: window.modelPainter.modelSteps.join(' ') };
   });
   const waitPreview = (timeout = 120000) => page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed/.test(document.getElementById('status').textContent), null, { timeout });
   check(await page.isDisabled('#relief-colours-run') && await page.isDisabled('#relief-texture-run') && !(await page.isDisabled('#relief-simplify-run')) && !(await page.isDisabled('#relief-thickness-run')),
@@ -2359,17 +2375,29 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.click('#work-original-yes');
   await page.waitForFunction(() => /Working on the original again/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
   check(await page.evaluate(() => window.modelPainter.shown === 'original' && !window.modelPainter.other), `Start from original puts the edited model away: ${await page.textContent('#status')}`);
-  // undone on the model as opened, under Model steps on History
+  // every step on History in order: a click on one goes back to the model after it, the steps after it undone
   await goTab(page, 'relief');
-  check(await page.isVisible('#relief-history') && await page.isVisible('#ms-relief-original') && (await page.textContent('#relief-restart')) === 'Back to the model as opened' && (await page.locator('#relief-history li').count()) === 3,
-    'the steps on the model as opened are listed under Model steps, with a way back to it');
-  await page.click('#relief-undo');
-  check((await relief()).n === iso.n, 'Undo puts the remeshed model back');
-  await page.click('#relief-undo');
-  check((await relief()).n === meshed.n && (await page.locator('#relief-history li').count()) === 1, 'and again the refined one');
-  await page.click('#relief-restart');
+  await page.waitForTimeout(200);
+  const hist = await page.evaluate(() => window.modelPainter.history);
+  const rowOf = (re) => hist.steps.findIndex((st) => re.test(st.title ?? st.label));
+  const meshRow = rowOf(/adaptive subdivision/), isoRow = rowOf(/isotropic, 4,000/);
+  check(meshRow >= 0 && isoRow === meshRow + 1 && hist.steps.at(-1).label === 'Started from original' && hist.steps.at(-2).label === 'Made watertight' && hist.done === hist.steps.length,
+    `the steps on the model as opened are listed on History in order: ${hist.steps.map((st) => st.label).join(' | ')}`);
+  await page.click(`#history .history-step[data-key="${hist.steps[isoRow].key}"]`);
+  await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, iso.n, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  const isoBack = { ...(await relief()), undone: await page.locator('#history li.undone').count() };
+  check(isoBack.n === iso.n && isoBack.shown === 'original' && isoBack.undone >= 4, `clicking the isotropic step puts the remeshed model back, the steps after it undone: ${JSON.stringify(isoBack)}`);
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, meshed.n, { timeout: 30000 }).catch(() => {});
+  check((await relief()).n === meshed.n && (await page.evaluate(() => window.modelPainter.remeshSteps)) === 1, 'and Ctrl+Z the refined one');
+  // the step before the first refine: the model as opened, as painted then
+  await page.click(`#history .history-step[data-key="${hist.steps[meshRow - 1].key}"]`);
+  await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, opened.n, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(200);
   const back = await relief();
-  check(back.n === opened.n && back.shown === 'original' && (await page.locator('#relief-history li').count()) === 0, `Back to the model as opened: ${JSON.stringify(back)}`);
+  check(back.n === opened.n && back.shown === 'original' && (await page.evaluate(() => window.modelPainter.remeshSteps)) === 0 && back.painted === opened.painted && (await page.locator('#history li.undone').count()) >= 6,
+    `the step before the first refine goes back to the model as opened: ${JSON.stringify(back)}`);
   await goRight(page, 'export');
   await goTab(page, 'finish');
   await page.click('#finish-run');
@@ -2396,7 +2424,7 @@ await smokeTexture({ page, check, open, out, unzip });
     const mp = window.modelPainter, m = mp.loaded.model.mesh;
     let lo = Infinity, hi = -Infinity;
     for (let i = 2; i < m.positions.length; i += 3) { lo = Math.min(lo, m.positions[i]); hi = Math.max(hi, m.positions[i]); }
-    return { n: m.triangles.length / 3, id: mp.loaded.id, painted: mp.paint ? mp.paint.count : 0, height: hi - lo, history: document.getElementById('relief-history').textContent };
+    return { n: m.triangles.length / 3, id: mp.loaded.id, painted: mp.paint ? mp.paint.count : 0, height: hi - lo, history: window.modelPainter.modelSteps.join(' ') };
   });
   check(after.n > before.n && after.id !== before.id && after.painted === after.n && Math.abs(after.height - 43) < 0.05 && /Raised and sunk colours/.test(after.history), `applied in place of the edited model, painted, 1.5 mm higher at the top and the bottom: ${JSON.stringify(after)}`);
   // Split by colour has the inlay as a part of its own
@@ -2409,19 +2437,23 @@ await smokeTexture({ page, check, open, out, unzip });
   await page.evaluate(async (b) => { await window.modelPainter.openProject(Uint8Array.from(b), 'relief.mpaint'); }, rbytes);
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   await goTab(page, 'relief');
+  await goRight(page, 'history');
+  await page.waitForTimeout(200);
   const kept = await page.evaluate(() => ({
-    n: window.modelPainter.loaded.model.mesh.triangles.length / 3, history: document.getElementById('relief-history').textContent, inlays: window.modelPainter.inlays(),
-    steps: [...document.querySelectorAll('#model-steps > li:not(.hidden)')].map((li) => li.querySelector('.ms-head b').textContent + (li.classList.contains('current') ? '*' : '')).join(' → '),
+    n: window.modelPainter.loaded.model.mesh.triangles.length / 3, history: window.modelPainter.modelSteps.join(' '), inlays: window.modelPainter.inlays(),
   }));
+  kept.steps = (await historyRows()).join(' → ');
+  await goRight(page, 'export');
   const [split2] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#export-split')]);
   await split2.saveAs(join(out, 'relief-split-2.3mf'));
   const split2Xml = unzip(readFileSync(join(out, 'relief-split-2.3mf'))).get('3D/3dmodel.model').toString();
-  check(kept.n === after.n && /Raised and sunk colours/.test(kept.history) && kept.steps === 'Opened → Repairs → Made watertight* → Remesh*' && kept.inlays === 1 && /Inlay 1/.test(split2Xml), `a project keeps the relief step and its inlay: ${JSON.stringify(kept)}`);
-  // undone (on History): the edited model as it was
+  check(kept.n === after.n && /Raised and sunk colours/.test(kept.history) && /^opened:Opened → .* → watertight:Made watertight → \w+:Raised and sunk colours\*$/.test(kept.steps) && kept.inlays === 1 && /Inlay 1/.test(split2Xml), `a project keeps the relief step and its inlay: ${JSON.stringify(kept)}`);
+  // taken back on History (the steps before it was opened are listed by name, not undone): the watertight model as it was
   await goTab(page, 'relief');
   await goRight(page, 'history');
-  await page.click('#relief-undo');
-  check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n, 'Undo puts the edited model back');
+  check(/Back to before raised and sunk colours/.test(await page.textContent('#history-restart')), `History offers to go back to before the step the project kept: ${await page.textContent('#history-restart')}`);
+  await page.click('#history-restart');
+  check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n, 'Back to before it puts the watertight model back');
   // knurling all over, simplified
   await page.selectOption('#relief-pattern', 'knurl');
   await page.fill('#relief-scale', '4');
@@ -2450,8 +2482,9 @@ await smokeTexture({ page, check, open, out, unzip });
   check(least > 30 && least < 45, `the walls measured: ${thick}`);
   await page.click('#relief-thickness-run');
   await goTab(page, 'relief');
-  await page.click('#relief-restart');
-  check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n && (await page.locator('#relief-history li').count()) === 0, 'Back to the edited model undoes every step');
+  await page.click('#undo');
+  await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, before.n, { timeout: 30000 }).catch(() => {});
+  check((await page.evaluate(() => window.modelPainter.loaded.model.mesh.triangles.length / 3)) === before.n && (await page.evaluate(() => window.modelPainter.remeshSteps)) === 0, 'Undo takes the knurling off: the watertight model as it was');
   await goRight(page, 'export');
   // Displace on a model as opened with a height map: no Finish needed
   const plate = await open(['plate-height.glb']);
@@ -2485,7 +2518,7 @@ await smokeSelect({ page, check, open, out, png });
 await smokeSelectShared({ page, check, open });
 
 // the view's cube, the display aids, and the Scene tab on the right: the parts' eyes, the model's numbers and badges,
-// the history's timeline, and Export (smoke-scene.mjs)
+// History's list of steps, and Export (smoke-scene.mjs)
 await smokeScene({ page, check, open, out });
 
 // the parts in Scene: rows selected (a click, Ctrl, Shift, the keys) and tinted on the model, renamed, merged and the
@@ -2512,6 +2545,11 @@ await smokeRings({ page, check, open });
 // and the Cut list; Cut it as a step in History (Scene, Original | Edited, paint, a repair, Each piece, Undo and Redo, a
 // project, a recipe) (smoke-cut.mjs)
 await smokeCut({ page, check, open, out });
+
+// History as one list: Edited lit after a pose and a stroke, Original the model as opened, a mixed sequence (paint,
+// pose, resize, a repair, paint) undone with Ctrl+Z step by step and done again, a step clicked, a repair's × and a
+// project reopened with its steps (smoke-history.mjs)
+await smokeHistory({ page, check, open, out });
 
 // Preferences: the mouse controls of other programs, the orthographic camera (and the tools working in it), turning round
 // and zooming to the pointer, Zoom to selected, inches, the theme and the printer, kept over a reload; last, as it

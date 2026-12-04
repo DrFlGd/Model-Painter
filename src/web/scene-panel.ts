@@ -3,7 +3,7 @@
 // section (its size, triangles, materials and parts, and badges: watertight,
 // the printer's bed, the thin walls, each a button to where it is fixed when
 // there is something to fix; scene-badges.ts says what) and History (the
-// compare buttons, the model's steps and the paint's, on a timeline). The
+// compare buttons and every step taken, in one list: history-view.ts). The
 // folds remember whether they are open. Also puts the icons on the view's
 // controls and the panel's (icons.ts), and on the Export tab's buttons.
 
@@ -77,17 +77,7 @@ export class ScenePanel {
         ? h('button', { ...attrs, type: 'button', onclick: () => this.host.go(b.go!) }, icon(b.icon, 16), h('span', null, b.text), icon('chevronRight', 14))
         : h('span', attrs, icon(b.icon, 16), h('span', null, b.text));
     }));
-    this.renderTimeline();
     // a button whose words were set again (Record, Stop and save…) gets its icon back
     decorateIcons($('right'));
-  }
-
-  /** The model steps' icons where they depend on what was done (Repairs, Cut or Remesh on the edited model). */
-  private renderTimeline() {
-    const fin = document.getElementById('ms-relief-finished');
-    const title = document.getElementById('ms-relief-finished-title')?.textContent ?? '';
-    const slot = fin?.querySelector<HTMLElement>('.ms-icon');
-    const want = title === 'Repairs' ? 'repair' : title === 'Cut' ? 'cut' : 'remesh';
-    if (slot && slot.dataset.icon !== want) { slot.dataset.icon = want; decorateIcons(fin!); }
   }
 }

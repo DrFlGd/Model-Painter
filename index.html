@@ -964,8 +964,8 @@
           </div>
           <div class="view-bars" id="view-bars">
             <div class="tool-group segmented show-which hidden" id="show-which" role="group" aria-label="Which model is shown">
-              <button type="button" id="show-original" aria-pressed="true" class="active" data-icon="file" title="The model as opened. Once there is an edited model, this shows the original to compare, and nothing can be changed on it"><span class="bar-name">Original</span></button>
-              <button type="button" id="show-edited" aria-pressed="false" disabled data-icon="inProgress" title="The edited model (made by Make watertight on Repair): the one you paint and save"><span class="bar-name">Edited</span></button>
+              <button type="button" id="show-original" aria-pressed="true" class="active" data-icon="file" title="Original: the model as you opened it. Once History holds a step, this shows it to compare, and nothing can be changed on it"><span class="bar-name">Original</span></button>
+              <button type="button" id="show-edited" aria-pressed="false" disabled data-icon="inProgress" title="Edited lights up after the first step in History"><span class="bar-name">Edited</span></button>
             </div>
             <div class="view-bar tool-group segmented look hidden" id="look" role="group" aria-label="How the model is drawn">
               <button data-look="original" class="active" data-icon="textured" title="The model in its own textures and colours (as each material is set on Texture)"><span class="bar-name">Textured</span></button>
@@ -1042,33 +1042,15 @@
             <summary><h2 data-icon="history">History</h2></summary>
           <div class="group-static" id="compare-group">
             <div class="actions compare-actions">
-              <button type="button" id="finish-compare" disabled data-icon="compare" title="Shows the model as opened while you hold it down">Hold to compare with the original</button>
-              <button type="button" id="finish-back" disabled data-icon="reset" title="Puts the edited model away, to pose, repair or change the original; Make watertight makes it again">Start from original</button>
+              <button type="button" id="finish-compare" disabled data-icon="compare" title="Shows the model as you opened it while you hold it down">Hold to compare with the original</button>
+              <button type="button" id="finish-back" disabled data-icon="reset" title="Puts the watertight model away, to pose or repair the model it was made from; Make watertight makes it again">Start from original</button>
             </div>
-            <p id="compare-info" class="small muted">Make watertight on Repair makes the edited model; the original is kept to compare with.</p>
-          </div>
-          <div class="group-static" id="model-steps-group">
-            <h3 class="panel-title">Model steps</h3>
-            <ol id="model-steps" class="model-steps">
-              <li id="ms-opened"><span class="ms-icon" data-icon="opened" data-icon-size="16"></span><span class="ms-head"><b>Opened</b><small id="ms-opened-info" class="muted"></small></span></li>
-              <li id="ms-posed" class="hidden"><span class="ms-icon" data-icon="pose" data-icon-size="16"></span><span class="ms-head"><b>Posed</b><small class="muted">on Pose</small></span></li>
-              <li id="ms-clean"><span class="ms-icon" data-icon="repair" data-icon-size="16"></span><span class="ms-head"><b>Repairs</b><small id="ms-clean-info" class="muted"></small></span>
-                <ul id="clean-steps" class="cut-list"></ul>
-                <p id="clean-none" class="small muted">None yet: Quick repair and the other surface repairs on Repair add them here.</p>
-              </li>
-              <li id="ms-relief-original" class="hidden"><span class="ms-icon" data-icon="remesh" data-icon-size="16"></span><span class="ms-head"><b>Remesh</b><small id="ms-relief-original-info" class="muted"></small></span></li>
-              <li id="ms-watertight" class="hidden"><span class="ms-icon" data-icon="watertight" data-icon-size="16"></span><span class="ms-head"><b>Made watertight</b><small id="ms-watertight-info" class="muted"></small></span></li>
-              <li id="ms-relief-finished" class="hidden"><span class="ms-icon" data-icon="remesh" data-icon-size="16"></span><span class="ms-head"><b id="ms-relief-finished-title">Remesh</b><small id="ms-relief-finished-info" class="muted"></small></span></li>
-            </ol>
-            <div id="relief-applied" class="relief-applied hidden">
-              <ol id="relief-history" class="small"></ol>
-              <div class="actions"><button type="button" id="relief-undo" disabled data-icon="undo" data-icon-size="16">Undo last</button><button type="button" id="relief-restart" disabled>Back to the edited model</button></div>
-            </div>
+            <p id="compare-info" class="small muted">Original under the view shows the model as you opened it; Edited shows it after every step below.</p>
           </div>
           <div class="group-static" id="history-step">
-            <h3 class="panel-title">Paint history</h3>
-            <p class="small muted">Click a step to go back to it. Painting after going back keeps the steps you left as a branch below, so you can still go to them.</p>
-            <ol id="history" class="history"><li class="muted small">Paint something and each step shows here.</li></ol>
+            <p class="small muted">Every step, in the order you took it. Click a step to go back to it; Ctrl+Z and Ctrl+Y undo and redo the last one, whatever it was.</p>
+            <ol id="history" class="history" aria-label="Steps taken"><li class="muted small">Open a model and each step you take shows here.</li></ol>
+            <button type="button" id="history-restart" class="hidden" data-icon="reset" data-icon-size="16"><span class="history-restart-name">Back to before</span></button>
             <p id="history-info" class="small muted"></p>
           </div>
           </details>
