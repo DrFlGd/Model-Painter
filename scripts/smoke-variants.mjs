@@ -84,8 +84,18 @@ export async function smokeVariants({ page, check, open, out }) {
   await waitTris(TOTAL);
   await page.waitForFunction(() => /Full detail is open/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
   s = await state();
-  check(s.rows.join() === 'Full detail*,No antenna' && (await tris()) === TOTAL && await page.isDisabled('#undo'),
-    `a click opens the first, every part back, Undo starting again: ${JSON.stringify(s)}`);
+  check(s.rows.join() === 'Full detail*,No antenna' && (await tris()) === TOTAL && !(await page.isDisabled('#undo')),
+    `a click opens the first, every part back, and Undo can go back to the work left: ${JSON.stringify(s)}`);
+  // opening it is a step on History: Undo goes back to the second as it was left, Redo opens the first again
+  await page.click('#undo');
+  await waitTris(TOTAL - FACES.Antenna);
+  s = await state();
+  check(s.rows.join() === 'Full detail,No antenna*' && (await page.locator('#clean-parts li.off').count()) === 1, `Undo goes back to the work left, No antenna open again: ${JSON.stringify(s)}`);
+  await page.click('#redo');
+  await waitTris(TOTAL);
+  s = await state();
+  check(s.rows.join() === 'Full detail*,No antenna' && /^variants:Opened Full detail$/.test(await page.evaluate(() => { const st = window.modelPainter.history.steps.at(-1); return `${st.icon}:${st.label}`; })),
+    `and Redo opens the first again, listed on History: ${JSON.stringify(s)}`);
   check((await page.locator('#clean-parts li.off').count()) === 0, 'its parts as they were (none left out)');
   // and to the second, nothing asked (nothing changed)
   await page.click('#variants li[data-variant] .variant-open >> nth=1');

@@ -175,8 +175,10 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   await page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'idle', null, { timeout: 5000 }).catch(() => {});
   check((await page.evaluate(() => document.getElementById('apply-bar').dataset.state)) === 'idle', 'Enter applies the preview');
   const refined = await page.evaluate(() => window.modelPainter.loaded.model.mesh.positions.length / 3);
-  check(/Refined mesh \(adaptive subdivision/.test(await page.textContent('#relief-history')) && /about Refine mesh's count: it is displaced as it is/.test(await page.textContent('#relief-displace-refine')),
-    `listed under Model steps; Displace now takes the mesh as it is: ${await page.textContent('#relief-displace-refine')}`);
+  // the done steps on History that change the shape, by their full names
+  const listed = () => page.evaluate(() => { const h = window.modelPainter.history; return h.steps.slice(0, h.done).filter((st) => st.kind === 'shape').map((st) => st.title ?? st.label); });
+  check(/^Refined mesh \(adaptive subdivision/.test((await listed()).at(-1)) && /about Refine mesh's count: it is displaced as it is/.test(await page.textContent('#relief-displace-refine')),
+    `listed on History; Displace now takes the mesh as it is: ${await page.textContent('#relief-displace-refine')}`);
 
   // Displace offers Refine's mesh settings too, the same settings
   await page.uncheck('#relief-disp-round');
@@ -271,10 +273,13 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   await page.screenshot({ path: join(out, 'remesh-displace-preview.png') });
   await page.click('#apply-bar-apply');
   await goRight(page, 'history');
-  const hist = await page.$$eval('#relief-history li', (li) => li.map((x) => x.textContent));
-  check(hist.length === 2 && /^Refined mesh \(adaptive subdivision/.test(hist[0]) && /^Displaced by its maps \([\d,]+ vertices, up to 0\.50 mm\)/.test(hist[1]), `History lists Refined mesh and Displaced: ${hist.join(' | ')}`);
-  await page.click('#relief-undo');
-  check(await page.evaluate(() => window.modelPainter.loaded.model.mesh.positions.length / 3) === refined && (await page.locator('#relief-history li').count()) === 1, 'Undo puts the refined plate back');
+  await page.waitForTimeout(200);
+  const hist = await listed();
+  const rowNames = await page.$$eval('#history li.done .history-label, #history li.current .history-label', (ls) => ls.map((l) => l.textContent));
+  check(hist.length === 2 && /^Refined mesh \(adaptive subdivision/.test(hist[0]) && /^Displaced by its maps \([\d,]+ vertices, up to 0\.50 mm\)/.test(hist[1]) && rowNames.at(-1) === 'Displaced by its maps' && rowNames.at(-2) === 'Refined mesh',
+    `History lists Refined mesh and Displaced: ${hist.join(' | ')}; ${rowNames.join(' | ')}`);
+  await page.click('#undo');
+  check(await page.evaluate(() => window.modelPainter.loaded.model.mesh.positions.length / 3) === refined && (await listed()).length === 1, 'Undo puts the refined plate back');
   await goRight(page, 'export');
   await page.fill('#relief-d-max', '0');
   await page.fill('#relief-d-simplify', '0');
@@ -316,7 +321,7 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   check(/^Refined mesh \(isotropic, 6,000 vertices\)/.test(text) && r && r.maps === 0 && r.settings.source === 'none' && r.most === 0 && r.vertices === 6000 && r.vertices < refined,
     `and Displace refines only, isotropic going below the model's count: ${text}`);
   await page.click('#apply-bar-apply');
-  check(/Refined mesh \(isotropic, 6,000 vertices\)/.test(await page.textContent('#relief-history')), 'listed under Model steps');
+  check(/Refined mesh \(isotropic, 6,000 vertices\)/.test((await listed()).at(-1)), 'listed on History');
   await choose('#relief-d-source', 'auto');
   await choose('#relief-d-method', 'subdivide');
   await page.fill('#relief-d-vertices', '300');

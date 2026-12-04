@@ -24,8 +24,9 @@ const box = (page, g) => page.evaluate((g) => {
 }, g);
 const size = (b) => [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
 const mid = (b) => [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2];
-const steps = (page) => page.$$eval('#clean-steps li', (ls) => ls.map((l) => l.querySelector('.step-label').firstChild.textContent.replace(/^\d+\. /, '')));
-const waitSteps = (page, n) => page.waitForFunction((n) => document.querySelectorAll('#clean-steps li').length === n, n, { timeout: 30000 });
+// the steps on History whose repairs are on the model now (each has its ×)
+const steps = async (page) => (await page.waitForTimeout(200), page.$$eval('#history li.removable .history-label', (ls) => ls.map((l) => l.textContent)));
+const waitSteps = (page, n) => page.waitForFunction((n) => document.querySelectorAll('#history li.removable').length === n, n, { timeout: 30000 });
 
 /** Where on the page an axis handle of the handles is (scanning out from their middle along it), or null. */
 const handleAt = (page, axis) => page.evaluate((axis) => {
@@ -155,11 +156,11 @@ export async function smokeHandles({ page, check, open, out, shot = null }) {
   head = await box(page, HEAD);
   check((await steps(page))[4] === 'Part dropped to the bed: Head' && Math.abs(head[2]) < 1e-3 && near(size(head), size(head3)) && near(await box(page, BODY), body0, 1e-3),
     `Drop to the bed puts the head's lowest point on the bed: ${JSON.stringify(head)}`);
-  await page.locator('#clean-steps li button').nth(4).click();
+  await page.locator('#history li.removable .history-x').nth(4).click();
   await waitSteps(page, 4);
   check(near(await box(page, HEAD), head3, 1e-3), 'taken away on History, the head is where it was before the drop');
   await page.keyboard.press('Control+z');
-  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 5, null, { timeout: 30000 });
+  await waitSteps(page, 5);
   check(Math.abs((await box(page, HEAD))[2]) < 1e-3, 'Undo brings the drop back (taking it away was a step too)');
   await page.keyboard.press('Control+z');
   await waitSteps(page, 4);
@@ -198,7 +199,7 @@ export async function smokeHandles({ page, check, open, out, shot = null }) {
     `a project reopened has the moves, the parts where they were: ${(await steps(page)).join(' | ')}`);
   // and taking the first move away there: the head elsewhere (the turn and size after it are about where its middle was), its size kept, the body still
   const was = await box(page, HEAD);
-  await page.locator('#clean-steps li button').nth(0).click();
+  await page.locator('#history li.removable .history-x').nth(0).click();
   await waitSteps(page, 3);
   const now = await box(page, HEAD);
   check(!near(now, was) && near(size(now), size(was), 1e-3) && near(await box(page, BODY), keep.body, 1e-3), `reopened, the first move taken away: the head moved back, its size kept, the body still: ${JSON.stringify(now)}`);

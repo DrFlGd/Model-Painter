@@ -65,9 +65,9 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
   });
   check(agree.hits > 20 && agree.same >= agree.total - 4, `picking by ray finds the triangle the GPU shows: ${agree.same} of ${agree.total} pixels agree (${agree.hits} on the model)`);
 
-  // ---------- the paint history, on the right panel's History ----------
+  // ---------- the steps, on the right panel's History ----------
   await goRight(page, 'history');
-  check(await page.isVisible('#history-step') && await page.isHidden('#export-3mf'), 'History shows the paint history in place of Export');
+  check(await page.isVisible('#history-step') && await page.isHidden('#export-3mf'), 'History shows the list of steps in place of Export');
   const steps = () => page.locator('#history li').count();
   await page.click('#paint-tools button[data-tool="bucket"]');
   await page.check('#fill-modes input[value="flat"]');
@@ -91,15 +91,21 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
   await page.click('#history li:nth-child(2) button');
   await page.waitForTimeout(200);
   check((await paintState()) === afterFill && (await page.locator('#history li.undone').count()) === 1, 'clicking a step goes back to it, the steps after it shown undone');
-  // painting now makes a branch; the brush step stays in the list and comes back with a click
+  // painting now lets the undone brush step go, as in any editor; Ctrl+Z goes back to after the fill
   await page.click('#paint-tools button[data-tool="bucket"]');
   await page.keyboard.press('4');
   await page.mouse.click(...mid);
   await page.waitForTimeout(400);
-  check((await steps()) === 4 && (await page.locator('#history li.branch').count()) === 1, `painting after going back keeps the old step on a branch: ${await steps()} steps, ${await page.locator('#history li.branch').count()} on a branch`);
-  await page.click('#history li.branch button');
+  const relabelled = await page.$$eval('#history .history-label', (els) => els.map((e) => e.textContent));
+  check((await steps()) === 3 && (await page.locator('#history li.undone').count()) === 0 && /Fill · colour 4/.test(relabelled[2]) && (await paintState()) !== afterBrush,
+    `painting after going back lets the undone step go: ${relabelled.join(' / ')}`);
+  await page.keyboard.press('Control+z');
   await page.waitForTimeout(200);
-  check((await paintState()) === afterBrush, 'and the branch left behind can be gone back to');
+  check((await paintState()) === afterFill && (await page.locator('#history li.undone').count()) === 1, 'and Ctrl+Z goes back to after the fill');
+  await page.keyboard.press('Control+y');
+  await page.waitForTimeout(200);
+  const afterRefill = await paintState();
+  check(afterRefill !== afterFill && (await page.locator('#history li.undone').count()) === 0, 'and Ctrl+Y does the fill in colour 4 again');
   check(/step/.test(await page.textContent('#history-info')), `the panel says how much it keeps: ${await page.textContent('#history-info')}`);
   await page.screenshot({ path: join(out, 'history.png') });
   // a look chosen while a step's picture is still being read stays chosen (the picture used to put Painted back after)
@@ -120,7 +126,7 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
   await page.click('#look button[data-look="painted"]');
   await page.keyboard.press('Control+z');
   await page.waitForTimeout(200);
-  check((await paintState()) === afterBrush, 'and that step undone');
+  check((await paintState()) === afterRefill, 'and that step undone');
   await goRight(page, 'export');
 
   // ---------- Save › Coloured GLB, with vertex colours and with a baked texture ----------

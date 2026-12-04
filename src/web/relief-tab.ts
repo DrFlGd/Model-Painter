@@ -18,7 +18,7 @@ import * as THREE from 'three';
 import type { Stage } from './stage.ts';
 import type { TextureJobs, MapBytes, MapOverride } from './texture-jobs.ts';
 import { h, hex } from './prepare-image.ts';
-import { icon, type IconName } from './icons.ts';
+import type { IconName } from './icons.ts';
 import type { ImportedModel, ListedTexture } from '../core/model.ts';
 import type { DisplaceSettings } from '../core/relief/displace.ts';
 import type { FinishSource, FinishedModel } from '../core/finish-map.ts';
@@ -46,15 +46,8 @@ export interface ReliefHost {
   goFinish(): void;
   palette(): RGB[];
   nameOf(i: number): string;
-  /** puts a made model in place of the one shown (one step of the tab's undo); returns the new model's id */
+  /** puts a made model in place of the one shown (one step of History); returns the new model's id */
   replace(m: FinishedModel, what: string): number;
-  /** the steps applied to the model shown, oldest first */
-  history(): string[];
-  /** an icon for each of `history`'s steps that has one of its own (a cut), else null */
-  historyIcons?(): (IconName | null)[];
-  undo(): boolean;
-  /** back to the model shown as it was before any relief */
-  restart(): boolean;
   /**
    * lists a picture chosen from a file with the model shown (and the other
    * one, edited or original), so a project keeps it as it keeps the model's
@@ -248,8 +241,6 @@ export class ReliefTab {
       });
     }
     $('relief-thickness-run').onclick = () => void this.showThickness();
-    $('relief-undo').onclick = () => { this.discard(); if (host.undo()) host.status('The last step is undone.'); this.render(); };
-    $('relief-restart').onclick = () => { this.discard(); const t = host.target(); if (host.restart()) host.status(`Back to the ${t?.watertight ? 'edited model' : 'model as opened'} as it was before the steps listed.`); this.render(); };
   }
 
   /** The tab is shown (`on`), or Print Review with the wall thickness (`thickness`). */
@@ -311,7 +302,6 @@ export class ReliefTab {
   }
 
   render(): void {
-    this.renderApplied();
     const t = this.host.target(), w = t?.watertight ? t : null;
     $<HTMLButtonElement>('relief-thickness-run').disabled = !t;
     if (!this.active) return;
@@ -367,17 +357,6 @@ export class ReliefTab {
       if (copy instanceof HTMLInputElement && copy.type === 'checkbox') copy.checked = (main as HTMLInputElement).checked;
       else if (document.activeElement !== copy) copy.value = main.value;
     }
-  }
-
-  /** The steps applied to the model shown, with Undo last and Back (under Model steps on History). */
-  renderApplied(): void {
-    const t = this.host.target();
-    const hist = this.host.history();
-    const icons = this.host.historyIcons?.() ?? [];
-    $('relief-history').replaceChildren(...hist.map((x, i) => (icons[i] ? h('li', { class: 'with-icon' }, icon(icons[i]!, 14), x) : h('li', null, x))));
-    $<HTMLButtonElement>('relief-undo').disabled = !hist.length;
-    $<HTMLButtonElement>('relief-restart').disabled = !hist.length;
-    $('relief-restart').textContent = t && !t.watertight ? 'Back to the model as opened' : 'Back to the edited model';
   }
 
   /** `button`: the one pressed, beside which a failure is shown. */
@@ -527,7 +506,7 @@ export class ReliefTab {
     this.render();
   }
 
-  private discard(): void {
+  discard(): void {
     if (!this.pending && !this.preview.shown && !this.previewTextured) return;
     this.preview.clear();
     this.dropTextured();

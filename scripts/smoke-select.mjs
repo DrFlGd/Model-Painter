@@ -275,12 +275,14 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await page.click('#select-keep');
   await page.waitForFunction(() => window.modelPainter.loaded.model.mesh.triangles.length / 3 === 8, null, { timeout: 30000 });
   await goRight(page, 'history');
-  const steps = await page.$$eval('#clean-steps li', (ls) => ls.map((l) => l.firstChild.firstChild.textContent));
-  check(roofless === 48 && JSON.stringify(steps) === JSON.stringify(['1. Part made: Front', '2. Faces selected on the model', '3. Only the selected faces kept']),
+  await page.waitForFunction(() => document.querySelectorAll('#history li.removable').length === 3, null, { timeout: 5000 }).catch(() => {});
+  const steps = await page.$$eval('#history li.removable .history-label', (ls) => ls.map((l) => l.textContent));
+  check(roofless === 48 && JSON.stringify(steps) === JSON.stringify(['Part made: Front', 'Faces selected on the model', 'Only the selected faces kept']),
     `Remove takes the shed off, Keep only this all but the roof, each a step: ${steps.join(' | ')}`);
-  await page.locator('#clean-steps li button').last().click();
+  await page.locator('#history li.removable .history-x').last().click();
   await page.waitForFunction(() => window.modelPainter.loaded.model.mesh.triangles.length / 3 === 48, null, { timeout: 30000 });
-  check((await page.locator('#clean-steps li').count()) === 2, 'taking the last step away on History brings the house back');
+  await page.waitForFunction(() => document.querySelectorAll('#history li.removable').length === 2, null, { timeout: 5000 }).catch(() => {});
+  check((await page.locator('#history li.removable').count()) === 2, 'taking the last step away on History brings the house back');
 
   // a project keeps the part and the steps
   const bytes = await page.evaluate(async () => Array.from(await window.modelPainter.projectFile()));
@@ -288,12 +290,14 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   await goTab(page, 'model');
   const reopened = await partRows(page);
-  check(reopened.length === 3 && /^Front\|8\|/.test(reopened[2]) && (await model()).front === 8 && (await page.locator('#clean-steps li').count()) === 2, `a project reopened has the part and the steps: ${reopened.join(' | ')}`);
+  await goRight(page, 'history');
+  await page.waitForFunction(() => document.querySelectorAll('#history li.removable').length === 2, null, { timeout: 5000 }).catch(() => {});
+  check(reopened.length === 3 && /^Front\|8\|/.test(reopened[2]) && (await model()).front === 8 && (await page.locator('#history li.removable').count()) === 2, `a project reopened has the part and the steps: ${reopened.join(' | ')}`);
 
   // taking the part's step away: its faces are back in the house
   await goRight(page, 'history');
-  await page.locator('#clean-steps li button').first().click();
-  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 1, null, { timeout: 30000 });
+  await page.locator('#history li.removable .history-x').first().click();
+  await page.waitForFunction(() => document.querySelectorAll('#history li.removable').length === 1, null, { timeout: 30000 });
   check(!/Front/.test(await page.textContent('#clean-parts')) && (await page.locator('#clean-parts li').count()) === 2 && (await model()).front === 0, `the part's step taken away: its faces are the house's again (${await page.textContent('#clean-parts')})`);
 
   // made again, then Make watertight carries it to the edited model; Select then says to start from the original
@@ -305,7 +309,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await page.click('#select-make-part');
   await page.fill('#select-part-name', 'Front');
   await page.click('#select-part-yes');
-  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 2, null, { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelectorAll('#history li.removable').length === 2, null, { timeout: 30000 });
   await goTab(page, 'finish');
   await page.click('#finish-run');
   await page.waitForFunction(() => !document.getElementById('finish-result').classList.contains('hidden') || /couldn't|failed/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
@@ -334,7 +338,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
     await page.click('#relief-displace-run');
     await page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
     await page.click('#apply-bar-apply');
-    await page.waitForFunction(() => /Displaced/.test(document.getElementById('relief-history').textContent), null, { timeout: 30000 });
+    await page.waitForFunction(() => window.modelPainter.history.steps.some((s) => s.icon === 'displace' && /Displaced/.test(s.title)), null, { timeout: 30000 });
     return page.evaluate(() => {
       // the top's height in the disc and well off it (the plate is laid flat, Z up)
       const m = window.modelPainter.loaded.model, P = m.mesh.positions, T = m.mesh.triangles;
@@ -353,7 +357,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
     });
   };
   const plain = await displace();
-  await page.click('#relief-undo');
+  await page.click('#undo');
   await page.waitForFunction(() => window.modelPainter.loaded.model.mesh.triangles.length / 3 === 32, null, { timeout: 30000 });
   // the left half made a part, a corner square away from the disc removed (set by face: a click can't tell these flat faces apart)
   await goTab(page, 'model');
@@ -376,7 +380,7 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await page.click('#select-make-part');
   await page.fill('#select-part-name', 'Left half');
   await page.click('#select-part-yes');
-  await page.waitForFunction(() => document.querySelectorAll('#clean-steps li').length === 1, null, { timeout: 30000 });
+  await page.waitForFunction(() => window.modelPainter.sources.host.session()?.state.clean.steps.length === 1, null, { timeout: 30000 });
   await setSelection('corner');
   check((await selected()) === 2, `a corner square selected: ${await selected()} faces`);
   await page.click('#clean-remove-picked');
@@ -394,9 +398,9 @@ export async function smokeSelect({ page, check, open, out, png }) {
   await setSelection('other corner');
   await page.click('#clean-remove-picked');
   await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 < n, displacedFaces, { timeout: 60000 });
-  const after = await page.evaluate(() => ({ relief: document.querySelectorAll('#relief-history li').length, steps: window.modelPainter.sources.host.session().state.clean.steps.length, names: window.modelPainter.loaded.model.groupNames }));
+  const after = await page.evaluate(() => ({ relief: window.modelPainter.remeshSteps, steps: window.modelPainter.sources.host.session().state.clean.steps.length, names: window.modelPainter.loaded.model.groupNames }));
   check(after.relief === 0 && after.steps === 1 && JSON.stringify(after.names) === '["","Left half"]', `a Repair step after Displace on the original works on the displaced model, the Remesh step off its list: ${JSON.stringify(after)}`);
   await page.click('#undo');
   await page.waitForFunction((n) => window.modelPainter.loaded.model.mesh.triangles.length / 3 === n, displacedFaces, { timeout: 30000 });
-  check((await page.locator('#relief-history li').count()) === 1, 'Undo takes the step back and the Remesh step is listed again');
+  check((await page.evaluate(() => window.modelPainter.remeshSteps)) === 1, 'Undo takes the step back and the Remesh step is listed again');
 }

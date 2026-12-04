@@ -167,6 +167,8 @@ const colourOf = (s: number) => Math.max(0, s - 1);
 export class PaintModel {
   /** told of each change made to any model's paint (by an undoable step), when set */
   static observe: ((model: PaintModel, op: PaintOp) => void) | null = null;
+  /** told of each step of undo started on any model's paint (its id), when set: the page's History lists them in order */
+  static stepped: ((model: PaintModel, id: number) => void) | null = null;
   private tell(op: PaintOp) { PaintModel.observe?.(this, op); }
   /** each mesh triangle's colour; for a triangle with a code, the colour covering most of it */
   readonly faceMaterial: Uint8Array;
@@ -311,6 +313,7 @@ export class PaintModel {
     this.head = node;
     this.stepOpen = true;
     this.historyNodes++;
+    PaintModel.stepped?.(this, node.id);
     return node.change!;
   }
 
@@ -532,6 +535,35 @@ export class PaintModel {
 
   /** The step the paint is at now. */
   get historyHead(): number { return this.head.id; }
+
+  /**
+   * Step `id` as kept: its name, when it was made and its picture, and
+   * whether it can be undone (`undoable`: the oldest state kept can't).
+   * Null when it is not kept (a step that changed nothing, or one let go).
+   */
+  stepInfo(id: number): { label: string; at: number; thumb?: string; undoable: boolean } | null {
+    if (this.stepOpen && this.head.id === id && this.head.change && !this.head.change.faces.size && !this.head.change.full && !this.head.change.palette && !this.head.change.extra) return null;
+    const s = this.find(id);
+    return s ? { label: s.label || 'Paint', at: s.at, thumb: s.thumb, undoable: s !== this.root && !!s.change } : null;
+  }
+
+  /** The step before `id` (where undoing it goes), or null. */
+  parentOf(id: number): number | null { return this.find(id)?.parent?.id ?? null; }
+
+  /** Lets go of every step not on the way from the oldest state kept to now: those undone and the branches left behind. */
+  forgetAhead(): void {
+    // (the step under way stays open: this is called as a step starts, before its first change)
+    const keep = new Set<Step>();
+    for (let s: Step | null = this.head; s; s = s.parent) keep.add(s);
+    for (const s of keep) {
+      for (const c of s.children.slice()) if (!keep.has(c)) {
+        const stack = [c];
+        while (stack.length) { const x = stack.pop()!; this.historyNodes--; this.historyBytes -= x.bytes; stack.push(...x.children); }
+        s.children.splice(s.children.indexOf(c), 1);
+      }
+      s.next = s.children[0];
+    }
+  }
 
   /** Roughly how much memory the history holds, bytes. */
   get historySize(): number { return this.historyBytes; }

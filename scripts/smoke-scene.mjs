@@ -148,9 +148,12 @@ export async function smokeScene({ page, check, open }) {
     `clicked, it refuses with the note: ${await page.textContent('#elements-note')}`);
   await page.keyboard.press('Escape');
 
-  // ---------- History: the timeline ----------
-  const steps = await page.$$eval('#model-steps > li:not(.hidden)', (ls) => ls.map((l) => `${l.querySelector('.ms-icon .ic')?.dataset.ic}:${l.querySelector('.ms-head b').textContent}${l.classList.contains('current') ? '*' : ''}`));
-  check(steps.join(' → ') === 'opened:Opened → repair:Repairs → watertight:Made watertight*', `the model's steps on a timeline, each its icon, the current marked: ${steps.join(' → ')}`);
+  // ---------- History: one list of every step ----------
+  const rows = () => page.$$eval('#history li', (ls) => ls.map((l) => `${l.querySelector('.history-icon .ic')?.dataset.ic}:${l.querySelector('.history-label').textContent}${l.classList.contains('current') ? '*' : ''}`));
+  await page.waitForTimeout(200);
+  const steps = await rows();
+  check(steps.join(' → ') === 'opened:Opened → eyeOff:Left a part out → eye:Put a part back → resize:Resized to 400 mm tall → resize:Resized to 50 mm tall → resize:Resized to 51 mm tall → watertight:Made watertight*',
+    `every step on one list in the order taken, each its icon, the current marked: ${steps.join(' → ')}`);
   await goTab(page, 'paint');
   await page.click('#paint-tools button[data-tool="bucket"]');
   await page.check('#fill-modes input[value="flat"]');
@@ -161,12 +164,13 @@ export async function smokeScene({ page, check, open }) {
   await page.waitForTimeout(200);
   await page.keyboard.press('3');
   await page.mouse.click(...mid);
-  await page.waitForFunction(() => document.querySelectorAll('#history li .history-icon').length === 3, null, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction((n) => document.querySelectorAll('#history li .history-icon').length === n + 2, steps.length, { timeout: 5000 }).catch(() => {});
   const icons = await page.$$eval('#history li .history-icon .ic', (is) => is.map((i) => i.dataset.ic));
-  check(icons.length === 3 && icons[0] === 'opened' && icons[1] === 'fill' && icons[2] === 'fill' && (await page.locator('#history li.current .history-label').textContent()) === 'Fill · colour 3', `the paint's steps, each its icon: ${icons.join(', ')}`);
-  await page.click('#history li:nth-child(2) button');
+  check(icons.length === steps.length + 2 && icons.at(-3) === 'watertight' && icons.at(-2) === 'fill' && icons.at(-1) === 'fill' && (await page.locator('#history li.current .history-label').textContent()) === 'Fill · colour 3',
+    `the paint's steps follow, each its icon: ${icons.join(', ')}`);
+  await page.locator('#history li .history-step').nth(steps.length).click();
   await page.waitForTimeout(200);
-  check((await page.locator('#history li.undone').count()) === 1 && (await page.locator('#history li.current .history-label').textContent()) === 'Fill · colour 2', 'clicking a step on the timeline goes back to it');
+  check((await page.locator('#history li.undone').count()) === 1 && (await page.locator('#history li.current .history-label').textContent()) === 'Fill · colour 2', 'clicking a step on the list goes back to it');
 
   // ---------- Export ----------
   await page.click('#export-tab-button');

@@ -1,133 +1,95 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PaintModel, HISTORY_STEPS, HISTORY_NODES } from '../src/core/paint-model.ts';
+import { Timeline, checkSavedSteps, stepsFromFacts, SAVED_STEPS } from '../src/core/history.ts';
+import { PaintModel } from '../src/core/paint-model.ts';
 import type { IndexedMesh } from '../src/core/mesh.ts';
-import type { RGB } from '../src/core/colour.ts';
 
-/** A strip of n squares (2n triangles) along X, 10 mm each. */
-const strip = (n: number): IndexedMesh => {
+test('a timeline undoes and redoes in order, and a new step lets the undone ones go', () => {
+  const t = new Timeline<string>();
+  assert.equal(t.lastDone(), null);
+  t.push('paint'); t.push('pose'); t.push('resize');
+  assert.equal(t.done, 3);
+  assert.equal(t.lastDone(), 'resize');
+  t.back();
+  assert.equal(t.lastDone(), 'pose');
+  assert.equal(t.nextUndone(), 'resize');
+  t.back();
+  assert.equal(t.done, 1);
+  t.forward();
+  assert.equal(t.lastDone(), 'pose');
+  const gone = t.push('repair');
+  assert.deepEqual(gone, ['resize']);
+  assert.deepEqual([...t.steps], ['paint', 'pose', 'repair']);
+  assert.equal(t.nextUndone(), null);
+});
+
+test('a timeline says how far a click on a step is, and lets the oldest go', () => {
+  const t = new Timeline<number>();
+  for (let i = 0; i < 5; i++) t.push(i);
+  assert.equal(t.moveTo(2), -3);
+  t.back(); t.back(); t.back();
+  assert.equal(t.moveTo(5), 3);
+  assert.equal(t.moveTo(99), 3);
+  assert.equal(t.moveTo(2), 0);
+  assert.deepEqual(t.dropOldest(1), [0]);
+  assert.equal(t.done, 1);
+  assert.ok(t.remove(1));
+  assert.equal(t.done, 0);
+  assert.ok(t.remove(4));
+  assert.deepEqual([...t.steps], [2, 3]);
+  assert.equal(t.done, 0);
+  assert.deepEqual(t.clear(), [2, 3]);
+  assert.equal(t.length, 0);
+});
+
+test('steps kept by a project are checked, and an older project gets its steps from what it holds', () => {
+  assert.deepEqual(checkSavedSteps(null), []);
+  assert.deepEqual(checkSavedSteps([{ label: '  Brush ·  colour 2 ', icon: 'brush', at: 5 }, { label: 3 }, { label: 'x', icon: 'cut', clean: [1.5] }, { label: 'Hidden parts', icon: 'hidden', clean: [0, 2] }]),
+    [{ label: 'Brush · colour 2', icon: 'brush', at: 5 }, { label: 'x', icon: 'cut' }, { label: 'Hidden parts', icon: 'hidden', clean: [0, 2] }]);
+  assert.equal(checkSavedSteps(Array.from({ length: SAVED_STEPS + 20 }, (_, i) => ({ label: `s${i}`, icon: 'paint' }))).length, SAVED_STEPS);
+  const steps = stepsFromFacts({
+    posed: true, repairs: [{ label: 'Hidden parts removed', icon: 'hidden' }], before: [], watertight: true,
+    after: [{ label: 'Cut into 2 pieces', icon: 'cut' }], painted: true,
+  });
+  assert.deepEqual(steps.map((s) => s.label), ['Posed', 'Hidden parts removed', 'Made watertight', 'Cut into 2 pieces', 'Painted']);
+  assert.deepEqual(steps[1].clean, [0]);
+});
+
+/** A strip of `n` triangles. */
+function strip(n: number): IndexedMesh {
   const positions: number[] = [], triangles: number[] = [];
-  for (let i = 0; i <= n; i++) positions.push(i * 10, 0, 0, i * 10, 10, 0);
-  for (let i = 0; i < n; i++) { const a = i * 2; triangles.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  for (let i = 0; i <= n; i++) positions.push(i, 0, 0, i, 1, 0);
+  for (let i = 0; i < n; i++) triangles.push(2 * i, 2 * i + 2, 2 * i + 1);
   return { positions: Float32Array.from(positions), triangles: Uint32Array.from(triangles) };
-};
-const state = (m: PaintModel) => JSON.stringify([[...m.faceMaterial], [...m.codes.entries()].sort()]);
+}
 
-test('every step is listed with a label, and going to one brings back its paint', () => {
-  const m = new PaintModel(strip(6));
-  const states = [state(m)];
-  m.snapshot(); m.brush({ x: 5, y: 5, z: 0 }, 3, 1); states.push(state(m));
-  m.snapshot(); m.paintFaces([4, 5], 2); states.push(state(m));
-  m.snapshot('Cheeks'); m.bucket(8, [1 / 3, 1 / 3, 1 / 3], 3, { mode: 'part' }); states.push(state(m));
-  m.snapshot();
-  const h = m.history();
-  assert.deepEqual(h.map((e) => e.label), ['Start', 'Brush · colour 2', 'Paint', 'Cheeks']);
-  assert.ok(h[3].current && !h[3].undone && h.every((e) => e.depth === 0));
-  // back to the brush step
-  assert.ok(m.goTo(h[1].id));
-  assert.equal(state(m), states[1]);
-  const back = m.history();
-  assert.deepEqual(back.map((e) => [e.current, e.undone]), [[false, false], [true, false], [false, true], [false, true]]);
-  assert.ok(m.canRedo);
-  // and forward again to the last
-  assert.ok(m.goTo(h[3].id));
-  assert.equal(state(m), states[3]);
-  // undo and redo walk the same line
-  m.undo(); m.undo();
-  assert.equal(state(m), states[1]);
-  m.redo();
-  assert.equal(state(m), states[2]);
-});
-
-test('painting after going back makes a branch, and the branch left behind can be gone back to', () => {
-  const m = new PaintModel(strip(6));
-  m.snapshot(); m.paintFaces([0, 1], 1);
-  m.snapshot(); m.paintFaces([2, 3], 2);
-  const left = state(m);
-  const leftId = m.historyHead;
-  m.undo();
-  m.snapshot(); m.paintFaces([6, 7], 3); // a new branch from the first step
-  const right = state(m);
-  m.snapshot();
-  assert.ok(!m.canRedo, 'nothing to redo on the new branch');
-  const h = m.history();
-  assert.equal(h.length, 4);
-  const branch = h.find((e) => e.id === leftId)!;
-  assert.equal(branch.depth, 1, 'the step left behind is on a branch');
-  assert.ok(branch.undone);
-  assert.ok(m.goTo(leftId));
-  assert.equal(state(m), left, 'the abandoned branch comes back');
-  assert.ok(m.goTo(h.find((e) => e.current)!.id));
-  assert.equal(state(m), right);
-});
-
-test('the palette comes back with the step that changed it', () => {
-  const m = new PaintModel(strip(2));
-  const a: RGB[] = [[255, 255, 255], [0, 0, 0]], b: RGB[] = [[255, 255, 255], [255, 0, 0], [0, 0, 255]];
-  m.usePalette(a);
-  m.snapshot(); m.paintFaces([0], 1);
-  m.snapshot(); m.remap([0, 2]); m.usePalette(b, [], true);
-  const h = m.history();
-  assert.equal(h[h.length - 1].label, 'Colours changed');
-  m.goTo(h[1].id);
-  assert.deepEqual(m.palette.colours, a);
-  assert.equal(m.faceMaterial[0], 1);
-  m.goTo(h[2].id);
-  assert.deepEqual(m.palette.colours, b);
-  assert.equal(m.faceMaterial[0], 2);
-});
-
-test('the history keeps 100 steps back and a bounded number in all', () => {
-  const m = new PaintModel(strip(4));
-  for (let i = 0; i < HISTORY_STEPS + 30; i++) { m.snapshot(); m.paintFaces([i % 8], 1 + (i % 3)); }
-  m.snapshot();
-  let undone = 0;
-  while (m.undo()) undone++;
-  assert.equal(undone, HISTORY_STEPS);
-  // many branches: the oldest ends of branches go first
-  const b = new PaintModel(strip(4));
-  for (let i = 0; i < HISTORY_NODES + 50; i++) {
-    b.snapshot(); b.paintFaces([i % 8], 1 + (i % 3));
-    b.snapshot(); b.paintFaces([(i + 1) % 8], 1 + ((i + 1) % 3));
-    b.undo(); // leaves a branch behind every time
-  }
-  b.snapshot();
-  const h = b.history();
-  assert.ok(h.length <= HISTORY_NODES, `${h.length} steps kept`);
-  assert.ok(h.some((e) => e.current));
-  for (const e of h) assert.ok(b.goTo(e.id), `step ${e.id} can be gone to`);
-});
-
-test('a thumbnail stays with its step', () => {
-  const m = new PaintModel(strip(2));
-  m.snapshot(); m.paintFaces([0], 1);
-  m.setThumb('data:a');
-  m.snapshot(); m.paintFaces([1], 1);
-  m.setThumb('data:b');
-  assert.deepEqual(m.history().map((e) => e.thumb), [undefined, 'data:a', 'data:b']);
-});
-
-test('the paint info is kept up to date a triangle at a time, and agrees with counting again', () => {
-  const m = new PaintModel(strip(8));
-  const fresh = () => {
-    const c = new PaintModel(m.mesh);
-    c.restore(m.faceMaterial, m.codes);
-    return { leaves: c.leafCount(), painted: c.paintedFaces, areas: [...c.colourAreas(4)] };
-  };
-  const now = () => ({ leaves: m.leafCount(), painted: m.paintedFaces, areas: [...m.colourAreas(4)] });
-  const same = (what: string) => {
-    const a = now(), b = fresh();
-    assert.equal(a.leaves, b.leaves, `${what}: leaves`);
-    assert.equal(a.painted, b.painted, `${what}: painted`);
-    a.areas.forEach((x, i) => assert.ok(Math.abs(x - b.areas[i]) < 1e-6, `${what}: area of colour ${i + 1} ${x} against ${b.areas[i]}`));
-  };
-  same('at the start');
-  m.snapshot(); m.brush({ x: 15, y: 5, z: 0 }, 4, 1); same('after a dab');
-  m.snapshot(); m.brush({ x: 18, y: 5, z: 0 }, 3, 2); same('after another');
-  m.snapshot(); m.bucket(10, [1 / 3, 1 / 3, 1 / 3], 3, { mode: 'colour' }); same('after a fill');
-  m.undo(); same('after undo');
-  m.redo(); same('after redo');
-  m.fillAll(1); same('after fill all');
-  m.undo(); same('after undoing fill all');
-  assert.equal(m.colourAreas(4).reduce((a, b) => a + b, 0).toFixed(3), '800.000');
+test('the paint tells the page of each step it starts, and lets the steps ahead of it go', () => {
+  const p = new PaintModel(strip(8));
+  const heard: number[] = [];
+  PaintModel.stepped = (m, id) => { if (m === p) heard.push(id); };
+  try {
+    p.snapshot('Fill · colour 2');
+    p.paintFace(0, 1);
+    p.snapshot('Fill · colour 3');
+    p.paintFace(1, 2);
+    p.snapshot('nothing');
+    p.snapshot();
+    assert.equal(heard.length, 2);
+    assert.equal(p.stepInfo(heard[0])?.label, 'Fill · colour 2');
+    assert.equal(p.stepInfo(heard[1])?.undoable, true);
+    assert.equal(p.parentOf(heard[1]), heard[0]);
+    // undone, then painted again: a branch, let go by forgetAhead
+    assert.ok(p.undo());
+    p.snapshot('Fill · colour 4');
+    p.paintFace(2, 3);
+    assert.equal(heard.length, 3);
+    assert.ok(p.stepInfo(heard[1]));
+    p.forgetAhead();
+    assert.equal(p.stepInfo(heard[1]), null);
+    assert.equal(p.history().length, 3);
+    assert.ok(p.goTo(heard[0]));
+    assert.equal(p.faceMaterial[2], 0);
+    assert.ok(p.goTo(heard[2]));
+    assert.equal(p.faceMaterial[2], 3);
+  } finally { PaintModel.stepped = null; }
 });

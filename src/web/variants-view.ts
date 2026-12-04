@@ -12,9 +12,9 @@
 // something. A variant is kept as its files, never as a model: the one
 // compared is built from them when compare starts and let go when it ends.
 //
-// Opening a variant is opening a project: Undo and Redo start again from it
-// (they can't reach back into the work left, which is kept as a variant or
-// was let go when asked), and History shows its own steps.
+// Opening a variant is opening a project, as a step of History: Undo puts
+// the work left back (kept as a variant too, or let go when asked), and
+// History lists the variant opened after the steps before it.
 
 import * as THREE from 'three';
 import type { Stage } from './stage.ts';
@@ -49,8 +49,8 @@ export interface VariantsHost {
   busy(): string;
   /** the work as it is now, as a project's files (with a small picture) */
   files(): Promise<Map<string, Uint8Array>>;
-  /** puts a variant's files in place of the work, as opening a project does (the view kept); whether it did */
-  open(files: Map<string, Uint8Array>, name: string): Promise<boolean>;
+  /** puts a variant's files (`id`) in place of the work, as opening a project does (the view kept), as a step of History; whether it did */
+  open(files: Map<string, Uint8Array>, name: string, id: string): Promise<boolean>;
   /** builds the model a variant shows, to draw beside the work */
   build(files: Map<string, Uint8Array>): Promise<VariantModel | null>;
   /** how many changes the work has had */
@@ -224,10 +224,10 @@ export class VariantsPanel {
     this.endCompare();
     this.working = true;
     try {
-      if (!(await this.host.open(v.files, v.name))) return false;
+      if (!(await this.host.open(v.files, v.name, v.id))) return false;
     } finally { this.working = false; }
     this.opened(id);
-    this.host.status(`${v.name} is open. Undo starts again from here${kept ? '; the work you left is kept under Variants' : ''}.`);
+    this.host.status(`${v.name} is open. Undo goes back to the work you left${kept ? ', which is kept under Variants too' : ''}.`);
     return true;
   }
 
@@ -502,6 +502,18 @@ export class VariantsPanel {
       this.working = false;
       this.host.progress(null);
     }
+  }
+
+  /**
+   * The variant open is `id` (null: none) again, as it was before (or after)
+   * opening it, which History undid or did again; `changed`: the work had
+   * changed since it was kept.
+   */
+  markOpen(id: string | null, changed: boolean): void {
+    this.current = id && this.list.some((x) => x.id === id) ? id : null;
+    this.keptAt = changed ? -1 : this.host.edits();
+    this.render();
+    if (this.cmp) { this.renderPicks(); this.refreshPair(); this.renderTable(); }
   }
 
   /** `id` is the variant open now, as the work is (after keeping or opening it). */

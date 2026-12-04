@@ -2,7 +2,8 @@
 // opened; the rail's Lay flat takes the tool up (and Select on the model down); pointing at one of its sides tints
 // that side (its triangles, not the sides round the corner); Escape puts it down without turning; a click on the side
 // turns the model so the side faces straight down and the model stands on the bed (lowest Z = 0), and the tool puts
-// itself down; Undo takes the turn back and Redo puts it back.
+// itself down; Undo takes the turn back and Redo puts it back; a quarter turn after it is undone on its own, then the
+// lay flat.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -126,4 +127,20 @@ export async function smokeFlat({ page, check, open, out }) {
   await page.click('#redo');
   const redone = await facts(target.f);
   check(redone.n[2] < -0.99999 && Math.abs(redone.lo) < 1e-4, `Redo lays it flat again: ${redone.n.map((x) => x.toFixed(5))}`);
+
+  // a turn after it (Rotate's quarter turn round X): Undo takes back the turn alone, then the lay flat, each a step of its own
+  await page.$eval('#turn-x', (b) => b.click());
+  await page.waitForTimeout(100);
+  const flipped = await facts(target.f);
+  check(Math.abs(flipped.n[2]) < 1e-4 && (await page.evaluate(() => window.modelPainter.shapeSteps)) === steps0 + 2, `a quarter turn round X after it: ${flipped.n.map((x) => x.toFixed(5))}`);
+  await page.click('#undo');
+  const unflipped = await facts(target.f);
+  check(unflipped.n[2] < -0.99999 && Math.abs(unflipped.lo) < 1e-4, `Undo takes the turn back, the side still flat on the bed: ${unflipped.n.map((x) => x.toFixed(5))}`);
+  await page.click('#undo');
+  const unlaid = await facts(target.f);
+  check(before.n.every((x, i) => Math.abs(x - unlaid.n[i]) < 1e-5), `and Undo again the lay flat: ${unlaid.n.map((x) => x.toFixed(5))}`);
+  await page.click('#redo');
+  await page.click('#redo');
+  const both = await facts(target.f);
+  check(Math.abs(both.n[2] - flipped.n[2]) < 1e-5 && Math.abs(both.n[1] - flipped.n[1]) < 1e-5, `and Redo twice does both again, in order: ${both.n.map((x) => x.toFixed(5))}`);
 }

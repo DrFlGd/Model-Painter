@@ -5,9 +5,9 @@
 // holes filled, duplicate faces dropped, vertices welded, flipped faces
 // turned. Faces selected on the model are removed or made a part under Select
 // on Model (select-tool.ts). Each is a step in a list done in order on the
-// model as imported and posed, so any step can be taken away; its row says
-// what it did (the list is under Model steps on History). The paint stays on
-// the faces that remain.
+// model as imported and posed, so any step can be taken away: each is a step
+// in History (on the right), whose × takes it away. The paint stays on the
+// faces that remain.
 
 import { h } from './prepare-image.ts';
 import { icon, type IconName } from './icons.ts';
@@ -95,7 +95,8 @@ export class CleanTab {
     }
   }
 
-  private async setClean(clean: CleanState, what: string) {
+  /** The repairs and the parts left out set to `clean`, and the model made again (`what`: what is done, in words). */
+  async setClean(clean: CleanState, what: string) {
     const s = this.state();
     if (s) await this.control.commit({ ...s, clean }, what);
   }
@@ -176,10 +177,9 @@ export class CleanTab {
     this.showFaces();
   }
 
-  /** The parts (Scene, on the right) and the steps (Model steps, under History there), which show elsewhere than this tab. */
+  /** The parts (Scene, on the right), which show elsewhere than this tab. */
   renderLists(): void {
     this.parts.render();
-    this.renderSteps();
   }
 
   private summary(): string {
@@ -205,29 +205,6 @@ export class CleanTab {
       li.onmouseleave = () => this.hover(null);
       return li;
     }), ...(r.more ? [h('li', { class: 'muted small' }, `and ${plural(r.more, 'smaller one')}`)] : []));
-  }
-
-  private renderSteps() {
-    const list = $('clean-steps');
-    // while the edited model is shown, the original's steps are listed, not to be taken away
-    const blocked = this.control.host.blocked();
-    const s = blocked ? this.control.host.original?.()?.state ?? null : this.state();
-    const steps = s?.clean.steps ?? [];
-    const rows = this.control.rows;
-    list.replaceChildren(...steps.map((op, i) => {
-      const x = h('button', { type: 'button', title: blocked ?? 'Take this step away', 'aria-label': 'Take this step away', disabled: blocked ? true : undefined }, icon('close', 14));
-      x.onclick = () => {
-        const kept = steps.filter((_, k) => k !== i);
-        // a part made by the step goes with it, left out or not
-        const gone = op.op === 'part' && !kept.some((k) => k.op === 'part' && k.group === op.group);
-        void this.setClean({ partsOff: gone ? s!.clean.partsOff.filter((g) => g !== op.group) : s!.clean.partsOff, steps: kept }, 'Taking a step away');
-      };
-      const what = rows?.[i]?.text;
-      return h('li', { 'data-op': op.op },
-        h('span', { class: 'step-label' }, `${i + 1}. ${stepLabel(op)}`, h('small', null, what ?? 'done when the model was made')),
-        x, h('span', { class: 'step-icon', 'aria-hidden': 'true' }, icon(stepIcon(op), 16)));
-    }));
-    $('clean-none').classList.toggle('hidden', steps.length > 0);
   }
 
   dispose(): void { this.overlay.dispose(); this.hoverOverlay.dispose(); this.parts.dispose(); }

@@ -31,7 +31,7 @@ import { importModel, modelExtensions } from '../core/import/index.ts';
 import { decodePicture, setBrowserDecoder } from '../core/images/index.ts';
 import { baseName, carried, isPicture, PICTURE_EXTENSIONS, stem, type FileSource, type ImportedModel, type TextureRef } from '../core/model.ts';
 import { DEFAULT_SETTINGS, MANY_LEAVES, type ColourSource, type PaintInput, type PaintResult, type Picture, type TextureSettings } from '../core/texpaint.ts';
-import { MAX_COLOURS, MAX_PAINT, type FaceState } from '../core/paint-model.ts';
+import { MAX_COLOURS, MAX_PAINT, PaintModel, type FaceState } from '../core/paint-model.ts';
 import { untouched } from '../core/working.ts';
 import { isPosed } from '../core/pose/rig.ts';
 import { isMixPalette, mixing3mf, painted3mf, parts3mf, stl, type MixLayer } from '../core/export.ts';
@@ -40,7 +40,7 @@ import { filamentName } from '../core/colour-name.ts';
 import { join } from '../core/zip-write.ts';
 import { insidePolygon, type FillMode, type FillRule } from '../core/paint-fill.ts';
 import { FINISH_DEFAULTS, type FinishSettings, type RepairOp } from '../core/finish.ts';
-import { repairDone, repairsInFinish } from '../core/repairs.ts';
+import { repairDone } from '../core/repairs.ts';
 import { openEdges, type IndexedMesh } from '../core/mesh.ts';
 import type { StampView } from '../core/paint-model.ts';
 import { oklab, type RGB } from '../core/colour.ts';
@@ -51,7 +51,9 @@ import { downscale, type Raster } from '../vendor/trace.ts';
 import { isProjectName, readProject, writeProject, PROJECT_EXTENSION, PROJECT_VERSION, type Project, type ProjectModel } from '../core/project.ts';
 import { projectFiles, projectFromFiles } from '../core/project.ts';
 import { VariantsPanel } from './variants-view.ts';
-import { stepLabel } from '../core/clean/steps.ts';
+import { stepLabel, type CleanOp } from '../core/clean/steps.ts';
+import { Timeline, checkSavedSteps, stepsFromFacts, SAVED_STEPS, type SavedStep } from '../core/history.ts';
+import type { SourceState } from '../core/working.ts';
 import type { ProjectMeta, ProjectVersion } from '../core/library.ts';
 import { Library } from './library-view.ts';
 import { StampTool, type StampDraft } from './stamp-tool.ts';
@@ -65,7 +67,7 @@ import { carryStamps, mirrorStamps, readStamp, type StampKind, type StampLayer a
 import { PartHandles, HANDLE_HINTS } from './part-handles.ts';
 import { freshSession, homePositions, projectOf, sessionFromProject, SourceControl, type SourceSession } from './source.ts';
 import { PoseTab } from './pose-tab.ts';
-import { CleanTab } from './clean-tab.ts';
+import { CleanTab, stepIcon } from './clean-tab.ts';
 import { SelectTool } from './select-tool.ts';
 import { ReliefTab, type ReliefState } from './relief-tab.ts';
 import type { FinishedModel } from '../core/finish-map.ts';
@@ -73,7 +75,7 @@ import type { FacePaint } from '../core/clean/paint.ts';
 import { readInputs, writeInputs, type InputValues } from './inputs.ts';
 import { PaintTools } from './tools/paint-tools.ts';
 import { DabQueue } from './stroke.ts';
-import { HistoryPanel } from './history-view.ts';
+import { HistoryPanel, paintStepIcon, type HistoryRow } from './history-view.ts';
 import { installGlbExport } from './glb-export.ts';
 import { RecipePanel } from './recipes.ts';
 import { LookPanel } from './look.ts';
@@ -86,7 +88,7 @@ import { openGenerate } from './ai-generate.ts';
 import { changedFaces } from '../core/photo/paint.ts';
 import type { PictureKind } from '../core/ai/images.ts';
 import { foldSections, openSection, setupPanels, setupViewTools, tabList, arrowKeys, VIEW_TOOLS_TABS } from './shell.ts';
-import { icon } from './icons.ts';
+import { icon, isIcon, type IconName } from './icons.ts';
 import { DisplaceView } from './displace-view.ts';
 import { applyBar } from './apply-bar.ts';
 import { setupWorkbench } from './workbench.ts';
@@ -119,8 +121,8 @@ $('theme').onclick = () => toggleDarkTheme();
 const stage = new Stage($('stage'));
 const jobs = new TextureJobs();
 const view = stage.renderer.domElement;
-// Original pressed under the view shows the original to compare, and nothing changes it: a click that would
-// paint or pick on the model goes back to the edited model first (and does nothing else)
+// Original pressed under the view shows the model as opened to compare, and nothing changes it: a click that would
+// paint or pick on the model goes back to Edited first (and does nothing else)
 view.addEventListener('pointerdown', (e) => {
   if (!latched || e.button !== 0 || moving()) return;
   if (tab !== 'paint' && !view.classList.contains('picking-faces')) return;
@@ -189,9 +191,10 @@ function openGenerateDialog(kind: PictureKind) {
 // the paint's drawn triangles catch up once a frame, however many dabs came in it
 PaintView.deferSync = true;
 stage.beforeDraw = () => PaintView.flushAll();
-// every undo step with a picture, on the Paint tab (history-view.ts)
+// History on the right: every step done, in order, each with its icon (history-view.ts; the steps: historyRows)
 const historyPanel = new HistoryPanel($('history'), $('history-info'), {
-  paint: () => paint,
+  rows: () => historyRows(),
+  info: () => historyInfo(),
   // the paint shown only for the picture, which is drawn before the first wait in it: `look` is never changed, so a
   // look chosen (or a Remesh preview discarded) while the picture is read is not undone when it comes back
   picture: () => {
@@ -201,7 +204,14 @@ const historyPanel = new HistoryPanel($('history'), $('history-info'), {
     if (flip) { paint!.object.visible = false; loaded!.textured.object.visible = true; stage.render(); }
     return pending;
   },
-  went: () => { takePalette(); updatePaintInfo(); updateHistory(); },
+  thumbTarget: () => {
+    const s = timeline.lastDone();
+    if (s?.kind !== 'paint' || s.paint !== paint || !paint || paint.historyHead !== s.id) return null;
+    const info = paint.stepInfo(s.id!);
+    if (!info || info.thumb) return null;
+    const p = paint, id = s.id!;
+    return { key: `${s.n}`, set: (url) => p.setThumb(url, id) };
+  },
   busy: () => !!stroke,
 });
 // the realistic preview and the too-thin view mode (look.ts)
@@ -256,6 +266,13 @@ const DEFAULT_PALETTE: RGB[] = [[236, 236, 232], [32, 32, 34], [200, 44, 44], [4
 const SPARE: RGB[] = [[236, 236, 232], [32, 32, 34], [200, 44, 44], [40, 92, 196], [246, 190, 40], [56, 150, 72], [240, 120, 30], [130, 70, 160], [120, 200, 220], [230, 140, 180], [120, 80, 50], [150, 150, 150], [250, 230, 160], [20, 60, 40], [90, 20, 30], [60, 60, 120]];
 
 let loaded: Loaded | null = null;
+/** History: every step done to the work, in order (see HistoryStep, below) */
+const timeline = new Timeline<HistoryStep>();
+/** the steps a project kept from before it was opened, or too far back to undo: listed by name */
+let savedSteps: (SavedStep & { ops?: CleanOp[] })[] = [];
+let stepSerial = 0;
+/** whether Edited was lit when the bar under the view was last drawn */
+let litShown = false;
 let paint: PaintView | null = null;
 let picker: Picker | null = null;
 let palette: RGB[] = DEFAULT_PALETTE.slice(0, 4);
@@ -381,11 +398,10 @@ function modelChanged() {
 const anyPaintSource = () => !!loaded && loaded.use.some((u, i) => u !== 'none' && (u !== 'texture' || !!loaded!.pictures[i]));
 
 /** Puts away the model open and the one made watertight from it, before another opens. */
-function closeModel() {
+function closeModel(keepHistory = false) {
   compare(false);
-  // its steps of undo go with it
-  shapeUndo = [];
-  shapeRedo = [];
+  // its History goes with it (a variant opened keeps it: opening it is a step itself), and the model as opened
+  if (!keepHistory) { timeline.clear(); heldWork.clear(); savedSteps = []; dropOpened(); openedModel = null; }
   dropOther();
   if (loaded) dropSlot({ loaded, paint, picker, look, palette, names });
   paint = null; picker = null;
@@ -442,6 +458,8 @@ async function openSource(src: FileSource) {
 async function mayClose(what: string): Promise<boolean> {
   if (!loaded || edits === savedEdits) return true;
   if (autosaveOn) {
+    // an autosave under way finishes first (else this one would be skipped, and it would ask for nothing)
+    for (let i = 0; saving && i < 600; i++) await new Promise((r) => setTimeout(r, 50));
     await autosave(true);
     if (edits === savedEdits) return true;
   }
@@ -463,6 +481,8 @@ async function openModel(model: ImportedModel, fileName: string) {
   model.materials.forEach((m, i) => {
     use[i] = pictures[i] ? 'texture' : vertexColoured && !tinted(m.colour) ? 'vertex' : m.colour ? 'colour' : vertexColoured ? 'vertex' : 'none';
   });
+  // kept aside as it came, for Original under the view
+  keepOpened(model, l.original, pictures, use);
   // the size it prints at
   const sized = defaultScale(model);
   l.scale = sized.scale;
@@ -645,10 +665,12 @@ function resize(axis: 'height' | 'width') {
   const d = axis === 'height' ? 2 : 0;
   for (let i = d; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); }
   if (!(want > 0) || !(hi > lo)) return;
-  loaded.scale *= want / (hi - lo);
-  applyTransform();
+  // (the size it is already, as near as the numbers go: no step)
+  if (Math.abs(want - (hi - lo)) <= want * 1e-5) return;
+  const words = `${+typed.toFixed(lengthUnit() === 'in' ? 3 : 1)} ${lengthUnit()} ${axis === 'height' ? 'tall' : 'wide'}`;
+  placeStep({ label: `Resized to ${words}`, icon: 'resize' }, (l) => { l.scale *= want / (hi - lo); });
   stage.frame(new THREE.Box3().setFromObject(stage.content), true);
-  status(`Sized to ${+typed.toFixed(lengthUnit() === 'in' ? 3 : 1)} ${lengthUnit()} ${axis === 'height' ? 'tall' : 'wide'}.`);
+  status(`Sized to ${words}.`);
 }
 $('size-height').addEventListener('change', () => resize('height'));
 $('size-width').addEventListener('change', () => resize('width'));
@@ -662,14 +684,13 @@ function turn(axis: 'x' | 'y' | 'z') {
   if (!loaded) return;
   const A = QUARTER[axis], B = loaded.turn, C = new Array(9).fill(0);
   for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) C[r * 3 + c] += A[r * 3 + k] * B[k * 3 + c];
-  loaded.turn = C;
-  applyTransform();
+  placeStep({ label: `Flipped round ${axis.toUpperCase()}`, icon: 'flip' }, (l) => { l.turn = C; });
   stage.frame(new THREE.Box3().setFromObject(stage.content), true);
 }
 $('turn-x').onclick = () => turn('x');
 $('turn-y').onclick = () => turn('y');
 $('turn-z').onclick = () => turn('z');
-$('turn-reset').onclick = () => { if (loaded) { loaded.turn = IDENTITY.slice(); applyTransform(); stage.frame(new THREE.Box3().setFromObject(stage.content), true); } };
+$('turn-reset').onclick = () => { if (loaded) { placeStep({ label: 'Turned back the way it came', icon: 'reset' }, (l) => { l.turn = IDENTITY.slice(); }); stage.frame(new THREE.Box3().setFromObject(stage.content), true); } };
 
 $('view-fit').onclick = () => stage.frame(cut.frameBox() ?? new THREE.Box3().setFromObject(stage.content), true);
 
@@ -1368,12 +1389,17 @@ function dropSlot(s: Slot | null) {
   sweep();
 }
 
-// ---------- one Undo: shape steps among the paint's own ----------
-// A shape step (Pose, Clean, Mirror, Make watertight, Work from the
-// original, relief) puts new models in place of the ones shown; the ones
-// before are kept, with their paint and its history, so Undo puts them back
-// and goes on undoing the paint made before the step. Only the last few
-// steps are kept.
+// ---------- History: one list, one Undo ----------
+// Every change to the work is a step in History, in the order it was done
+// (core/history.ts): a step of the paint (core/paint-model.ts keeps what it
+// changed), a change to the model's size or turn, or a shape step (Pose,
+// Repair, Mirror, Make watertight, a remesh, a cut, a variant opened) that put
+// new models in place of the ones shown. The ones before a shape step are
+// kept, with their paint and its own steps, so Undo puts them back and goes on
+// undoing what was done before. Ctrl+Z and Ctrl+Y walk the list, whatever the
+// step; a click on a step in History goes back (or forward) to it. Only the
+// last shape steps keep their models (SHAPE_MOST, and fewer for big models);
+// older steps stay listed by name.
 interface WorkState {
   shown: 'original' | 'finished';
   cur: Slot;
@@ -1386,14 +1412,50 @@ interface WorkState {
   source: { session: SourceSession; state: SourceSession['state']; faces: SourceSession['faces']; vsrc: Int32Array; stash: SourceSession['stash'] } | null;
   /** where the paint was in its own history */
   head: object | null;
+  /** the last step of History when it was taken */
+  serial: number;
 }
-/** `turn`: a step that only turned the model (Lay flat), its turn before and after */
-interface ShapeStep { what: string; before: WorkState; after: WorkState; turn?: { model: Loaded; from: M3; to: M3 }; planes?: { before: CutPlanesState; after: CutPlanesState } }
+/** A shape step: the work before and after it, and the Cut tab's planes or the variant open with it. */
+interface ShapeStep {
+  what: string; before: WorkState; after: WorkState;
+  planes?: { before: CutPlanesState; after: CutPlanesState };
+  variant?: { before: { id: string | null; changed: boolean }; after: string | null };
+}
 /** A step made on the model as opened or the edited one that put a new model in its place: a remesh step, or (`repair`) a repair on Repair; `before`: the model it replaced, while kept. */
 interface ModelStep { what: string; on: 'original' | 'finished'; before: Slot | null; repair?: boolean; cut?: boolean }
-const SHAPE_KEEP = 5;
-let shapeUndo: ShapeStep[] = [];
-let shapeRedo: ShapeStep[] = [];
+/** a model's size and turn */
+interface Placing { turn: number[]; scale: number }
+/** A step of History. */
+interface HistoryStep {
+  /** its place in the order steps were made (never reused) */
+  n: number;
+  /** when it was made, ms since 1970 */
+  at: number;
+  kind: 'paint' | 'shape' | 'place';
+  /** its name and icon in History (a paint step's come from the paint, as it may be named after it starts) */
+  label: string;
+  icon: IconName;
+  /** the full words, when the label is short */
+  title?: string;
+  /** the words for Undone: … and Redone: … */
+  what?: string;
+  /** a paint step: the paint and its step */
+  paint?: PaintView;
+  id?: number;
+  shape?: ShapeStep;
+  /** a change of size or turn: the model and its size and turn before and after */
+  place?: { model: Loaded; from: Placing; to: Placing };
+  /** the repairs (clean-up steps) it added, which its × takes away */
+  ops?: CleanOp[];
+  /** the remesh or repair step it made, while History can still take it back */
+  relief?: ModelStep;
+}
+/** shape steps whose models are kept, at most */
+const SHAPE_MOST = 20;
+/** and at least, however big the models */
+const SHAPE_LEAST = 5;
+/** past SHAPE_LEAST, the triangles their models may hold in all */
+const SHAPE_TRIANGLES = 6_000_000;
 /** slots that left the view or the work: disposed once nothing keeps them */
 const retired = new Set<Slot>();
 const disposed = new WeakSet<object>();
@@ -1406,30 +1468,97 @@ function workNow(): WorkState | null {
     relief: reliefSteps.map((x) => ({ ...x })),
     source: s ? { session: s, state: s.state, faces: s.faces, vsrc: s.vsrc, stash: new Map(s.stash) } : null,
     head: paint?.position ?? null,
+    serial: stepSerial,
   };
 }
 
-/** Keeps a shape step that changed the work since `before`, for Undo. */
-function recordStep(what: string, before: WorkState | null) {
-  const after = workNow();
-  if (!before || !after) return;
-  if (before.cur.loaded === after.cur.loaded && before.other?.loaded === after.other?.loaded && before.shown === after.shown && before.relief.length === after.relief.length) return;
-  for (const w of [before, after]) { retired.add(w.cur); if (w.other) retired.add(w.other); }
-  shapeUndo.push({ what, before, after });
-  shapeRedo = [];
-  if (shapeUndo.length > SHAPE_KEEP) shapeUndo.splice(0, shapeUndo.length - SHAPE_KEEP);
-  sweep();
-  updateHistory();
+/**
+ * The work as it is before a shape step, held (its models not disposed when
+ * the step puts them away) until recordStep keeps it in History. Only the
+ * last few are held, for a step that ends up changing nothing.
+ */
+const heldWork = new Set<WorkState>();
+function holdWork(): WorkState | null {
+  const w = workNow();
+  if (!w) return null;
+  heldWork.add(w);
+  if (heldWork.size > 4) heldWork.delete(heldWork.values().next().value!);
+  return w;
 }
 
-/** Disposes the retired slots nothing holds now: not the work, its relief steps, nor a step of undo or redo. */
+/** A step just done, put at the end of History (the steps undone before it let go). */
+function pushStep(step: Omit<HistoryStep, 'n' | 'at'>): HistoryStep {
+  const s: HistoryStep = { ...step, n: ++stepSerial, at: Date.now() };
+  letGo(timeline.push(s));
+  trimHistory();
+  sweep();
+  updateHistory();
+  return s;
+}
+/** Steps undone and let go: their paint steps too, so the paint keeps no more than History lists. */
+function letGo(gone: HistoryStep[]) {
+  const paints = new Set<PaintView>();
+  for (const g of gone) if (g.paint) paints.add(g.paint);
+  for (const p of paints) if (!disposed.has(p)) p.forgetAhead();
+}
+/** Past the shape steps History keeps models for, the oldest (and every step before it) is listed by name only. */
+function trimHistory() {
+  for (;;) {
+    const shapes = timeline.steps.filter((s) => s.kind === 'shape');
+    if (shapes.length <= SHAPE_LEAST) return;
+    const held = new Set<Loaded>();
+    for (const s of shapes) for (const w of [s.shape!.before, s.shape!.after]) { held.add(w.cur.loaded); if (w.other) held.add(w.other.loaded); }
+    let triangles = 0;
+    for (const l of held) triangles += l.model.mesh.triangles.length / 3;
+    if (shapes.length <= SHAPE_MOST && triangles <= SHAPE_TRIANGLES) return;
+    const first = timeline.steps.indexOf(shapes[0]);
+    savedSteps.push(...timeline.dropOldest(first + 1).map(savedOf));
+    if (savedSteps.length > 400) savedSteps.splice(0, savedSteps.length - 400);
+  }
+}
+/** A step as History lists it by name. */
+function savedOf(s: HistoryStep): SavedStep & { ops?: CleanOp[] } {
+  const look = stepLook(s);
+  return { label: look.label, icon: look.icon, at: s.at, ...(s.ops?.length ? { ops: s.ops } : {}) };
+}
+/** A step's name and icon as History shows them now. */
+function stepLook(s: HistoryStep): { label: string; icon: IconName; title?: string } {
+  if (s.kind !== 'paint') return { label: s.label, icon: s.icon, title: s.title };
+  const info = s.paint?.stepInfo(s.id!);
+  const label = info?.label ?? s.label ?? 'Paint';
+  return { label, icon: paintStepIcon(label) };
+}
+
+/**
+ * Keeps a shape step that changed the work since `before`, for Undo, named
+ * `look` in History. Paint steps started meanwhile on the models it made
+ * (the stamps laid on them afresh) are part of it.
+ */
+function recordStep(what: string, before: WorkState | null, look?: { label: string; icon: IconName; title?: string; ops?: CleanOp[]; relief?: ModelStep }): HistoryStep | null {
+  if (before) heldWork.delete(before);
+  const after = workNow();
+  if (!before || !after) return null;
+  if (before.cur.loaded === after.cur.loaded && before.other?.loaded === after.other?.loaded && before.shown === after.shown && before.relief.length === after.relief.length) return null;
+  for (const st of timeline.steps.slice()) if (st.n > before.serial && st.kind === 'paint' && st.paint !== before.cur.paint) timeline.remove(st);
+  for (const w of [before, after]) { retired.add(w.cur); if (w.other) retired.add(w.other); }
+  const label = look?.label ?? upperFirst(what);
+  return pushStep({ kind: 'shape', label, icon: look?.icon ?? 'repair', title: look?.title, what, shape: { what, before, after }, ops: look?.ops, relief: look?.relief });
+}
+const upperFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** Disposes the retired slots nothing holds now: not the work, its relief steps, nor a step of History. */
 function sweep() {
   const used = new Set<object>();
   const use = (s: Slot | null) => { if (s) { used.add(s.loaded); if (s.paint) used.add(s.paint); } };
   if (loaded) { used.add(loaded); if (paint) used.add(paint); }
   use(other);
   for (const r of reliefSteps) use(r.before);
-  for (const st of [...shapeUndo, ...shapeRedo]) for (const w of [st.before, st.after]) { use(w.cur); use(w.other); for (const r of w.relief) use(r.before); }
+  for (const w of heldWork) { use(w.cur); use(w.other); for (const r of w.relief) use(r.before); }
+  for (const st of timeline.steps) {
+    if (st.paint) used.add(st.paint);
+    const sh = st.shape;
+    if (sh) for (const w of [sh.before, sh.after]) { use(w.cur); use(w.other); for (const r of w.relief) use(r.before); }
+  }
   for (const s of [...retired]) {
     const l = s.loaded, p = s.paint;
     if (!used.has(l) && !disposed.has(l)) { disposed.add(l); stage.content.remove(l.textured.object); l.textured.dispose(); }
@@ -1442,15 +1571,12 @@ function sweep() {
 function restoreWork(w: WorkState) {
   compare(false);
   endPreview();
-  const was = loaded, wasShown = shown;
   if (loaded) { stage.content.remove(loaded.textured.object); retired.add({ loaded, paint, picker, look, palette, names }); }
   if (paint) stage.content.remove(paint.object);
   if (other) retired.add(other);
   other = w.other; shown = w.shown; finishInfo = w.finishInfo; finishedWork = w.finishedWork; changes = w.changes;
   reliefSteps = w.relief.map((x) => ({ ...x }));
   if (w.source) Object.assign(w.source.session, { state: w.source.state, faces: w.source.faces, vsrc: w.source.vsrc, stash: new Map(w.source.stash) });
-  // the turn and size made since stay: they are the Open step's
-  if (was && w.shown === wasShown && w.cur.loaded !== was) { w.cur.loaded.turn = was.turn.slice(); w.cur.loaded.scale = was.scale; }
   loaded = w.cur.loaded; paint = w.cur.paint; picker = w.cur.picker; palette = w.cur.palette; names = w.cur.names;
   active = Math.min(active, palette.length - 1);
   stage.content.add(loaded.textured.object);
@@ -1474,38 +1600,99 @@ function restoreWork(w: WorkState) {
   sweep();
 }
 
-/** Whether the work is where `w` left it: the same paint, at the same place in its history. */
-const atWork = (w: WorkState) => (paint ?? null) === w.cur.paint && (paint?.position ?? null) === w.head;
-
-function undoAny() {
-  backToEdited();
-  const top = shapeUndo.at(-1);
-  if (top && (atWork(top.after) || !paint?.canUndo)) {
-    shapeUndo.pop();
-    if (top.turn) setTurnOf(top.turn.model, top.turn.from); else restoreWork(top.before);
-    // a Cut step undone: its planes back where they were
-    if (top.planes) cut.setPlanes(top.planes.before);
-    shapeRedo.push(top);
-    // (restoreWork set the buttons before the step was kept for Redo)
-    updateHistory();
-    status(`Undone: ${top.what}. Redo puts it back.`);
-    return;
-  }
-  if (paint?.undo()) { takePalette(); updatePaintInfo(); } else status('Nothing to undo.');
+/** A model's size and turn put back (a step of History undone or done again). */
+function setPlace(l: Loaded, p: Placing) {
+  l.turn = p.turn.slice();
+  l.scale = p.scale;
+  if (l !== loaded) return;
+  applyTransform();
+  stage.frame(new THREE.Box3().setFromObject(stage.content), true);
 }
-function redoAny() {
-  backToEdited();
-  const top = shapeRedo.at(-1);
-  if (top && (atWork(top.before) || !paint?.canRedo)) {
-    shapeRedo.pop();
-    if (top.turn) setTurnOf(top.turn.model, top.turn.to); else restoreWork(top.after);
-    if (top.planes) cut.setPlanes(top.planes.after);
-    shapeUndo.push(top);
-    updateHistory();
-    status(`Redone: ${top.what}.`);
-    return;
+
+/** Whether a step was undone (`done`), can't be (`stuck`: too far back), or is no longer there to undo (`gone`: let it go). */
+type StepResult = 'done' | 'stuck' | 'gone';
+function undoStep(s: HistoryStep): StepResult {
+  if (s.kind === 'paint') {
+    const p = s.paint!;
+    if (p !== paint || disposed.has(p)) return 'gone';
+    if (!p.goTo(s.id!)) return 'gone';
+    if (!p.stepInfo(s.id!)?.undoable) return 'stuck';
+    p.undo();
+    takePalette();
+    updatePaintInfo();
+    return 'done';
   }
-  if (paint?.redo()) { takePalette(); updatePaintInfo(); } else status('Nothing to redo.');
+  if (s.kind === 'place') { setPlace(s.place!.model, s.place!.from); return 'done'; }
+  const sh = s.shape!;
+  restoreWork(sh.before);
+  if (sh.planes) cut.setPlanes(sh.planes.before);
+  if (sh.variant) variants?.markOpen(sh.variant.before.id, sh.variant.before.changed);
+  return 'done';
+}
+function redoStep(s: HistoryStep): StepResult {
+  if (s.kind === 'paint') {
+    const p = s.paint!;
+    if (p !== paint || disposed.has(p)) return 'gone';
+    if (!p.goTo(s.id!)) return 'gone';
+    takePalette();
+    updatePaintInfo();
+    return 'done';
+  }
+  if (s.kind === 'place') { setPlace(s.place!.model, s.place!.to); return 'done'; }
+  const sh = s.shape!;
+  restoreWork(sh.after);
+  if (sh.planes) cut.setPlanes(sh.planes.after);
+  if (sh.variant) variants?.markOpen(sh.variant.after, false);
+  return 'done';
+}
+/** The words for a step in Undone: … and Redone: … */
+const stepWhat = (s: HistoryStep) => s.what ?? lowerFirst(stepLook(s).label);
+
+/** Undoes the last step done, whatever it was; `quiet`: says nothing (a click in History says where it went). */
+function undoAny(quiet = false): boolean {
+  backToEdited();
+  for (;;) {
+    const s = timeline.lastDone();
+    if (!s) {
+      if (!quiet) status(savedSteps.length ? 'Nothing more to undo: the steps above were done before the project was opened, or are too far back.' : 'Nothing to undo.');
+      return false;
+    }
+    const r = undoStep(s);
+    if (r === 'gone') { timeline.remove(s); continue; }
+    if (r === 'stuck') { if (!quiet) status('That step is too far back to undo: the paint keeps its last 100 steps.'); updateHistory(); return false; }
+    timeline.back();
+    updateHistory();
+    if (!quiet && s.kind !== 'paint') status(`Undone: ${stepWhat(s)}. Redo puts it back.`);
+    return true;
+  }
+}
+function redoAny(quiet = false): boolean {
+  backToEdited();
+  for (;;) {
+    const s = timeline.nextUndone();
+    if (!s) { if (!quiet) status('Nothing to redo.'); return false; }
+    const r = redoStep(s);
+    if (r === 'gone') { timeline.remove(s); continue; }
+    timeline.forward();
+    updateHistory();
+    if (!quiet && s.kind !== 'paint') status(`Redone: ${stepWhat(s)}.`);
+    return true;
+  }
+}
+/** Goes back or forward to just after `target` (null: the model as opened, or as the project was opened), a click in History. */
+function historyGo(target: HistoryStep | null) {
+  if (applyBar.open || jobs.busy || stroke) { status('Finish what is under way first (Apply or Cancel over the view).'); return; }
+  let guard = timeline.length + 2;
+  const at = () => (target ? timeline.steps.indexOf(target) + 1 : 0);
+  while (guard-- > 0) {
+    const want = at();
+    if (target && want === 0) break;
+    const k = timeline.moveTo(want);
+    if (k === 0) break;
+    if (!(k < 0 ? undoAny(true) : redoAny(true))) break;
+  }
+  const now = timeline.lastDone();
+  status(now ? `Back to: ${stepLook(now).label}. Redo, or a click on a later step, goes forward again.` : timeline.length ? 'Back to the model as it was opened. Redo, or a click on a later step, goes forward again.' : 'Nothing to go back to.');
 }
 function dropOther() { dropSlot(other); other = null; }
 
@@ -1614,50 +1801,95 @@ for (const b of $('finish-base').querySelectorAll<HTMLButtonElement>('button')) 
 for (const b of $('tab-finish').querySelectorAll<HTMLButtonElement>('button[data-repair]')) b.onclick = () => { const op = repairOf(b.dataset.repair); if (op) void applyRepair(op); };
 holdToCompare($('finish-compare'));
 $('finish-back').onclick = () => void workFromOriginal();
-// Original | Edited under the view: Original shows the original to compare (until Edited, or any change)
+// Original | Edited under the view: Original shows the model as opened, to compare (until Edited, or any change)
 $('show-original').onclick = () => {
   if (applyBar.state === 'preview') { applyBar.compare(true); return; }
-  if (finishedSlot() && !latched) { compare(true, true); status('Showing the original, as opened.'); }
+  if (hasSteps() && !latched) { compare(true, true); if (comparing) status('Showing the model as you opened it, to compare.'); }
 };
 $('show-edited').onclick = () => {
   if (applyBar.state === 'preview') { applyBar.compare(false); return; }
-  if (comparing) { compare(false); status('Showing the edited model, the one painted and saved.'); }
+  if (comparing) { compare(false); status('Showing the model after every step so far.'); }
 };
 
+// ---------- the model as opened, for Original ----------
+// Original under the view shows the model as it was opened: its shape and
+// textures before any step in History (no pose, paint, repair, remesh or
+// cut). It is kept aside when the model opens (from a project: the model as
+// imported, which the project keeps once it was posed or repaired, or the
+// model before its first remesh step) and drawn only while it shows, at the
+// size and turn of the model now, so the two line up. Nothing is ever done
+// on it: the work stays on the models History holds.
+/** the model as opened: its vertices as they came, and what each material shows */
+let openedModel: { model: ImportedModel; original: Float32Array; pictures: (Picture | null)[]; use: Use[] } | null = null;
+/** it drawn, while kept (`key`: the size, turn and look it was drawn with) */
+let openedView: { loaded: Loaded; key: string } | null = null;
+/** Keeps the model as opened aside, for Original: copies of what the work may change in place. */
+function keepOpened(model: ImportedModel, original: Float32Array, pictures: (Picture | null)[], use: Use[]) {
+  dropOpened();
+  const { paint: _paint, ...rest } = model;
+  openedModel = {
+    model: { ...rest, materials: model.materials.map((m) => ({ ...m })), mesh: { positions: new Float32Array(0), triangles: model.mesh.triangles } },
+    original: original.slice(), pictures: pictures.slice(), use: use.slice(),
+  };
+}
+function dropOpened() {
+  if (!openedView) return;
+  stage.content.remove(openedView.loaded.textured.object);
+  openedView.loaded.textured.dispose();
+  openedView = null;
+}
+/** The model as opened, placed at the size and turn of the model shown (the watertight one's own on top of the original's), drawn as the bar under the view says. */
+function openedNow(): Loaded | null {
+  const m = openedModel, o = originalSlot();
+  if (!m || !o) return null;
+  const f = shown === 'finished' ? loaded : null;
+  const turn = f ? multiply(f.turn, o.turn) : o.turn.slice(), scale = (f ? f.scale : 1) * o.scale;
+  const key = `${turn.join()}:${scale}:${surface}`;
+  if (openedView?.key === key) return openedView.loaded;
+  if (!openedView) {
+    const model: ImportedModel = { ...m.model, mesh: { positions: new Float32Array(m.original.length), triangles: m.model.mesh.triangles } };
+    const l: Loaded = { id: 0, version: 0, model, original: m.original, turn, scale, pictures: m.pictures, use: m.use, textured: null as unknown as TexturedView };
+    place(l);
+    l.textured = new TexturedView(model, looks(l));
+    openedView = { loaded: l, key };
+  } else {
+    const l = openedView.loaded;
+    l.turn = turn; l.scale = scale;
+    place(l);
+    l.textured.moved();
+    l.textured.setLooks(looks(l));
+    openedView.key = key;
+  }
+  return openedView.loaded;
+}
+
 /**
- * Comparing: the model as opened is shown in place of the edited one, which
- * stays the one painted and saved (nothing else changes, so nothing can be
- * painted on the original by mistake). Held (Hold to compare), it lasts
- * while the button is down; latched (Original under the view), until Edited
- * is pressed or something would change the model.
+ * Comparing: the model as opened is shown in place of the work, which stays
+ * as it is (nothing else changes, so nothing can be painted on the model as
+ * opened by mistake). Held (Hold to compare), it lasts while the button is
+ * down; latched (Original under the view), until Edited is pressed or
+ * something would change the model.
  */
 let comparing = false;
 /** Original is pressed under the view: the compare stays until Edited or a change */
 let latched = false;
 function compare(on: boolean, latch = false) {
   if (!on) latched = false;
-  if (on && (!loaded || !other || shown !== 'finished')) return;
+  if (on && (!loaded || !hasSteps())) return;
+  if (on === comparing) { if (on && latch) latched = true; renderShowBar(); return; }
+  const o = on ? openedNow() : openedView?.loaded ?? null;
+  if (on && !o) { status('The model as opened is not kept for this project, so there is nothing to compare with.'); return; }
   if (on && latch) latched = true;
-  if (on === comparing) { renderShowBar(); return; }
   comparing = on;
-  const o = other;
   if (o) {
-    const painted = !!o.paint && o.look === 'painted';
-    if (on) {
-      stage.content.add(o.loaded.textured.object);
-      o.loaded.textured.object.visible = !painted;
-      if (o.paint) { stage.content.add(o.paint.object); o.paint.object.visible = painted; }
-    } else {
-      stage.content.remove(o.loaded.textured.object);
-      if (o.paint) stage.content.remove(o.paint.object);
-    }
+    if (on) { stage.content.add(o.textured.object); o.textured.object.visible = true; } else stage.content.remove(o.textured.object);
   }
   if (on) { loaded!.textured.object.visible = false; if (paint) { paint.object.visible = false; paint.showBrush(null, 0); } }
   view.classList.toggle('comparing', on);
   $('compare-note').classList.toggle('hidden', !on);
   $('compare-note').textContent = latched
-    ? 'The original, as opened, to compare: nothing can be changed on it. Edited goes back to the edited model.'
-    : 'The original, as opened. Let go to see the edited model again.';
+    ? 'The model as you opened it, to compare: nothing can be changed on it. Edited shows it after every step again.'
+    : 'The model as you opened it. Let go to see it after every step again.';
   renderShowBar();
   if (on) stage.render(); else setLook(look);
 }
@@ -1667,7 +1899,7 @@ function releaseHold() { if (!latched) compare(false); }
 function backToEdited(): boolean {
   if (!comparing) return false;
   compare(false);
-  status('Back to the edited model: the original is only for comparing, so changes go on the edited model.');
+  status('Back to Edited: Original is only for comparing, so changes go on the model as it is now.');
   return true;
 }
 /** A button that shows the original while it is held down (by the mouse, a finger, or Space or Enter). */
@@ -1694,7 +1926,7 @@ async function workFromOriginal() {
   const text = `The edited model is put away${lost ? `, and with it what you did on it: ${lost}` : ''}. You can then pose, repair or change the original, and Make watertight makes it again. Undo brings the edited model back.`;
   if (!(await ask('Start from original?', text, 'Start from original', 'work-original'))) return;
   if (!loaded || !other || shown !== 'finished') return;
-  const before = workNow();
+  const before = holdWork();
   compare(false);
   show('original');
   dropOther();
@@ -1705,8 +1937,8 @@ async function workFromOriginal() {
   edited();
   renderFinish();
   updateButtons();
-  recordStep('starting from the original', before);
-  status('Working on the original again: the edited model is put away. Make watertight on Repair makes it again, or Undo brings it back.');
+  recordStep('starting from the original', before, { label: 'Started from original', icon: 'reset' });
+  status('Working on the original again: the watertight model is put away. Make watertight on Repair makes it again, or Undo brings it back.');
 }
 
 /** The original: the one shown, or the one put aside while the edited one is. */
@@ -1795,16 +2027,16 @@ async function runFinish() {
   const lost = finishedWorkLost();
   if (lost && !(await ask('Make it watertight again?', `The edited model is made again from the original, so what you did on the edited model is replaced: ${lost}. Undo brings it back.`, 'Make it again', 'finish-again'))) return;
   if (!loaded || jobs.busy) return;
-  const before = workNow();
+  const before = holdWork();
   const t0 = performance.now();
   progress('Making it watertight…', 0.01, () => jobs.cancel());
   status(`Making ${(originalSlot() ?? loaded).model.name} watertight…`);
   $<HTMLButtonElement>('finish-run').disabled = true;
   try {
     const out = await watertightNow((f, m) => progress(m, f));
-    recordStep('making it watertight', before);
+    recordStep('making it watertight', before, { label: 'Made watertight', icon: 'watertight' });
     const secs = (performance.now() - t0) / 1000;
-    status(`Watertight in ${secs.toFixed(1)} s: ${plural(loaded!.model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. This edited model is the one you paint and save now; Original under the view shows the original to compare.`);
+    status(`Watertight in ${secs.toFixed(1)} s: ${plural(loaded!.model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. Original under the view shows the model as you opened it, to compare.`);
   } catch (e) {
     status(e instanceof Cancelled ? 'Making it watertight stopped.' : `It couldn't be made watertight: ${errorText(e)}`);
   } finally {
@@ -1863,6 +2095,13 @@ async function watertightNow(at: (fraction: number, text: string) => void): Prom
 /** what each repair does once the model is made watertight, for its section's text */
 const REPAIR_THEN: Record<string, string> = { closeGaps: 'closes the gaps', removeLoose: 'removes the loose bits', hollow: 'hollows it out', flatten: 'cuts the bottom flat', base: 'adds the base' };
 /** each repair while it is made, for the progress line */
+/** each repair's icon in History */
+const REPAIR_ICON: Partial<Record<RepairOp['kind'], IconName>> = { closeGaps: 'gap', removeLoose: 'loose', hollow: 'hollow', flatten: 'flatten', base: 'base', fillHollows: 'hollow', closeUnderside: 'flatten' };
+/** a remesh step's icon in History, from its words */
+function remeshIcon(what: string): IconName {
+  const w = what.toLowerCase();
+  return w.startsWith('refine') ? 'refine' : w.startsWith('displace') ? 'displace' : w.startsWith('simplif') ? 'simplify' : w.startsWith('bump') ? 'bump' : /relief|raised|sunk|colour/.test(w) ? 'relief' : 'remesh';
+}
 const REPAIR_DOING: Record<RepairOp['kind'], string> = { closeGaps: 'Closing narrow gaps', removeLoose: 'Removing loose bits', hollow: 'Hollowing it out', flatten: 'Cutting the bottom flat', base: 'Adding a base', fillHollows: 'Filling hollows', closeUnderside: 'Closing the underside' };
 const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
@@ -1888,7 +2127,7 @@ async function applyRepair(op: RepairOp): Promise<boolean> {
   // the worker repairs the model shown: the edited one, not the original shown to compare
   backToEdited();
   if (shown === 'original' && other) show('finished');
-  const before = workNow();
+  const before = holdWork();
   const what = repairDone(op);
   const first = !finishedSlot();
   const t0 = performance.now();
@@ -1939,7 +2178,12 @@ async function applyRepair(op: RepairOp): Promise<boolean> {
   } finally {
     // the edited model stays the one worked on
     if (shown === 'original' && other) show('finished');
-    if (made || applied) recordStep(applied ? (made ? `making it watertight, then ${lowerFirst(what)}` : lowerFirst(what)) : 'making it watertight', before);
+    if (made || applied) {
+      const r = reliefSteps.at(-1);
+      recordStep(applied ? (made ? `making it watertight, then ${lowerFirst(what)}` : lowerFirst(what)) : 'making it watertight', before,
+        applied ? { label: made ? `Made watertight, ${lowerFirst(what.split(',')[0])}` : what.split(',')[0], title: made ? `Made watertight, then ${lowerFirst(what)}` : what, icon: REPAIR_ICON[op.kind] ?? 'repair', relief: r }
+          : { label: 'Made watertight', icon: 'watertight' });
+    }
     progress(null);
     updateButtons();
   }
@@ -1975,7 +2219,7 @@ async function applyCut(settings: CutSettings, cuts: CutAsMade[]): Promise<strin
   if (!loaded || jobs.busy || !cuts.length) return null;
   backToEdited();
   if (shown === 'original' && other) show('finished');
-  const before = workNow();
+  const before = holdWork();
   const planesBefore = cut.planesState();
   const first = !finishedSlot();
   const t0 = performance.now();
@@ -2031,9 +2275,9 @@ async function applyCut(settings: CutSettings, cuts: CutAsMade[]): Promise<strin
   } finally {
     if (shown === 'original' && other) show('finished');
     if (made || applied) {
-      recordStep(applied ? (made ? `making it watertight, then ${lastWords(what)}` : lastWords(what)) : 'making it watertight', before);
-      const top = shapeUndo.at(-1);
-      if (applied && top && top.before === before) top.planes = { before: planesBefore, after: cut.planesState() };
+      const step = recordStep(applied ? (made ? `making it watertight, then ${lastWords(what)}` : lastWords(what)) : 'making it watertight', before,
+        applied ? { label: made ? `Made watertight, ${lastWords(what.split(',')[0])}` : what.split(',')[0], title: what, icon: 'cut', relief: reliefSteps.at(-1) } : { label: 'Made watertight', icon: 'watertight' });
+      if (applied && step?.shape) step.shape.planes = { before: planesBefore, after: cut.planesState() };
     }
     progress(null);
     updateButtons();
@@ -2062,9 +2306,10 @@ function makeSlot(m: FinishedModel, o: { name: string; format: string; materials
 // ---------- the Relief tab (relief-tab.ts) ----------
 // Each relief applied puts a new model in place of the one shown: the
 // watertight model, or the model as opened (Refine mesh, Displace, Simplify);
-// the ones before are kept (the first always, the last few after it) so the
-// tab's Undo puts them back. Each step belongs to the one it was made on.
-const RELIEF_KEEP = 3;
+// History keeps the models before them for Undo, and the one before the
+// first is kept here too (and by a project), so the model can go back before
+// them when History can't. Each step belongs to the one it was made on.
+const RELIEF_KEEP = 0;
 type ReliefOn = 'original' | 'finished';
 /** the remesh steps, and the repairs made on the edited model (Repair tab), in the order made */
 let reliefSteps: ModelStep[] = [];
@@ -2123,7 +2368,7 @@ const reliefTab: ReliefTab = new ReliefTab({
   nameOf,
   replace: (m, what) => {
     const on: ReliefOn = shown;
-    const work = workNow();
+    const work = holdWork();
     const cur: Slot = on === 'finished' ? finishedSlot()! : { loaded: loaded!, paint, picker, look, palette, names };
     const l = cur.loaded;
     const next = makeSlot(m, { name: l.model.name, format: l.model.format.includes('relief') ? l.model.format : `${l.model.format}, with relief`, materials: l.model.materials, pictures: l.pictures, use: l.use, palette: cur.palette, names: cur.names, look: cur.paint ? 'painted' : cur.look, from: l.model });
@@ -2138,38 +2383,8 @@ const reliefTab: ReliefTab = new ReliefTab({
     for (let i = 1; i < mine.length - RELIEF_KEEP; i++) if (mine[i].before) { dropSlot(mine[i].before); mine[i].before = null; }
     edited();
     updateButtons();
-    recordStep(what, work);
+    recordStep(what, work, { label: what.replace(/ \(.*$/, ''), title: what, icon: remeshIcon(what), relief: reliefSteps.at(-1) });
     return next.loaded.id;
-  },
-  history: () => stepsOn(shown).map((s) => s.what),
-  historyIcons: () => stepsOn(shown).map((s) => (s.cut ? 'cut' : null)),
-  undo: () => {
-    const on: ReliefOn = shown;
-    const last = stepsOn(on).pop();
-    if (!last) return false;
-    if (!last.before) { status(`That step is too far back to undo; Back to the ${on === 'finished' ? 'edited model' : 'model as opened'} still works.`); return false; }
-    const work = workNow();
-    reliefSteps.splice(reliefSteps.indexOf(last), 1);
-    hideModel(false);
-    dropSlot(on === 'finished' ? putFinished(last.before) : putOriginal(last.before));
-    edited();
-    updateButtons();
-    recordStep(`undoing ${last.what}`, work);
-    return true;
-  },
-  restart: () => {
-    const on: ReliefOn = shown;
-    const first = stepsOn(on)[0];
-    if (!first?.before) return false;
-    const work = workNow();
-    hideModel(false);
-    dropSlot(on === 'finished' ? putFinished(first.before) : putOriginal(first.before));
-    first.before = null;
-    dropRelief(on);
-    edited();
-    updateButtons();
-    recordStep('going back before the relief', work);
-    return true;
   },
   addTexture: (t) => {
     // the models it may be displaced on: the one shown, the other, and those before their relief steps
@@ -2190,6 +2405,35 @@ const reliefTab: ReliefTab = new ReliefTab({
   // on Remesh a job's progress shows in the Apply bar over the view, with Stop
   progress: (t, f, stop) => (tab === 'relief' || applyBar.state === 'busy' ? applyBar.busy(t, f, stop) : progress(t, f, stop)),
 });
+/**
+ * The model shown put back as it was before its first remesh or repair step
+ * (kept with it, and by a project), as a step of History: for when History
+ * can't reach back that far (a project opened, or the step too far back).
+ */
+function reliefRestart(): boolean {
+  const on: ReliefOn = shown;
+  const first = stepsOn(on)[0];
+  if (!first?.before || applyBar.open || jobs.busy) return false;
+  const work = holdWork();
+  reliefTab.discard();
+  hideModel(false);
+  dropSlot(on === 'finished' ? putFinished(first.before) : putOriginal(first.before));
+  first.before = null;
+  dropRelief(on);
+  edited();
+  updateButtons();
+  const what = `back to before ${lowerFirst(first.what.replace(/ \(.*$/, ''))}`;
+  recordStep(what, work, { label: upperFirst(what), icon: 'reset' });
+  status(`${upperFirst(what)}. Undo takes you forward again.`);
+  return true;
+}
+$('history-restart').onclick = () => void reliefRestart();
+/** The first remesh or repair step of the model shown, when History can't take it back but its model before is kept. */
+function restartable(): ModelStep | null {
+  const first = stepsOn(shown)[0];
+  if (!first?.before) return null;
+  return timeline.steps.slice(0, timeline.done).some((s) => s.relief?.before === first.before) ? null : first;
+}
 // Displace's Show on the model: the maps, or the relief they make, drawn on the model shown (displace-view.ts)
 const displaceView = new DisplaceView({
   stage,
@@ -2244,7 +2488,7 @@ const sources = new SourceControl({
   paint: () => (paint ? { faceMaterial: paint.faceMaterial, codes: paint.codes } : null),
   apply: (model, p, faceMap) => replaceModel(model, p, faceMap),
   preview: (positions) => previewModel(positions),
-  before: (what) => { poseCleanBefore = { what, work: workNow() }; },
+  before: (what) => { poseCleanBefore = { what, work: holdWork() }; },
 });
 const poseTab = new PoseTab(sources);
 const cleanTab = new CleanTab(sources);
@@ -2306,6 +2550,30 @@ handles = new PartHandles({
     // the rings of Rotate in the view go down by themselves (see checkRings)
   },
 });
+
+/** Words in the doing (Turning Hips) as done (Turned Hips), for History. */
+function done(what: string): string {
+  const past: [RegExp, string][] = [
+    [/^Posing it /, 'Posed '], [/^Turning /, 'Turned '], [/^Mirroring /, 'Mirrored '], [/^Putting (.*) back$/, 'Put $1 back'], [/^Attaching /, 'Attached '],
+    [/^Taking (.*) off$/, 'Took $1 off'], [/^Taking a step away$/, 'Step taken away'], [/^Moving /, 'Moved '], [/^Placing /, 'Placed '], [/^Leaving /, 'Left '],
+    [/^Putting /, 'Put '], [/^Removing /, 'Removed '], [/^Finding /, 'Found '], [/^Renaming /, 'Renamed '], [/^Merging /, 'Merged '], [/^Keeping /, 'Kept '], [/^Showing /, 'Showed '],
+  ];
+  for (const [re, to] of past) if (re.test(what)) return what.replace(re, to);
+  return what;
+}
+
+/** A Pose or Repair step's name and icon in History, from what it changed: the repair it added (with its × there), the pose, a part shown or left out. */
+function sourceStepLook(what: string, was: SourceState | undefined, now: SourceState | undefined): { label: string; icon: IconName; ops?: CleanOp[] } {
+  const a = was?.clean.steps ?? [], b = now?.clean.steps ?? [];
+  const added = b.filter((op) => !a.includes(op)), removed = a.filter((op) => !b.includes(op));
+  if (added.length === 1 && !removed.length) return { label: stepLabel(added[0]), icon: stepIcon(added[0]), ops: added };
+  if (added.length > 1 && !removed.length) return { label: done(what), icon: 'quick', ops: added };
+  if (removed.length && !added.length) return { label: `Taken away: ${removed.length === 1 ? stepLabel(removed[0]) : plural(removed.length, 'repair')}`, icon: 'close' };
+  if (was && now && JSON.stringify(was.pose) !== JSON.stringify(now.pose)) return { label: done(what), icon: 'pose' };
+  if (was && now && was.attachments !== now.attachments) return { label: done(what), icon: 'attach' };
+  if (was && now && was.clean.partsOff.join() !== now.clean.partsOff.join()) return { label: done(what), icon: now.clean.partsOff.length > was.clean.partsOff.length ? 'eyeOff' : 'eye' };
+  return { label: done(what), icon: 'repair' };
+}
 
 /** the work before the Pose or Clean tab makes the model again, for Undo */
 let poseCleanBefore: { what: string; work: WorkState | null } | null = null;
@@ -2371,7 +2639,10 @@ async function replaceModel(model: ImportedModel, p: FacePaint | null, faceMap?:
   renderFinish();
   cut.render();
   updateButtons();
-  if (step) recordStep(step.what.replace(/…$/, ''), step.work);
+  if (step) {
+    const what = step.what.replace(/…$/, '');
+    recordStep(what, step.work, sourceStepLook(what, step.work?.source?.state, nl.source?.state));
+  }
 }
 
 /**
@@ -2403,6 +2674,11 @@ function previewModel(positions: Float32Array) {
 }
 
 // ---------- the paint ----------
+// each step of the paint shown is a step of History, in order with the others (the paint names it as it ends)
+PaintModel.stepped = (m, id) => {
+  if (m !== paint || !loaded) return;
+  pushStep({ kind: 'paint', label: '', icon: 'paint', paint, id });
+};
 function ensurePaint() {
   if (paint || !loaded) return;
   paint = new PaintView(loaded.model.mesh, palette, names);
@@ -2437,62 +2713,111 @@ function setLook(l: 'original' | 'painted') {
   stage.render();
   lookPanel.schedule();
 }
+/** Whether History holds a step past Opened: the work is not the model as opened (Edited lights up under the view). */
+const hasSteps = () => !!loaded && (timeline.done > 0 || savedSteps.length > 0 || !!finishedSlot());
+
+/** History's list: Opened, the steps a project kept, then every step in the order it was done (history-view.ts). */
+function historyRows(): HistoryRow[] {
+  if (!loaded) return [];
+  const done = timeline.done;
+  const o = openedModel?.model ?? originalSlot()?.model ?? loaded.model;
+  const rows: HistoryRow[] = [];
+  const atStart = done === 0;
+  rows.push({
+    key: 'opened', icon: 'opened', label: 'Opened', title: `${o.name}, ${o.format}`,
+    state: savedSteps.length ? 'saved' : atStart ? 'current' : 'done',
+    go: savedSteps.length ? undefined : () => historyGo(null),
+  });
+  savedSteps.forEach((st, i) => {
+    const last = i === savedSteps.length - 1;
+    rows.push({
+      key: `saved-${i}`, icon: isIcon(st.icon) ? st.icon : 'history', label: st.label, at: st.at, note: didOf(st.ops),
+      state: last ? (atStart ? 'current' : 'done') : 'saved',
+      go: last ? () => historyGo(null) : undefined,
+      remove: removal(st.ops),
+    });
+  });
+  timeline.steps.forEach((st, i) => {
+    let thumb: string | undefined;
+    if (st.kind === 'paint') {
+      const info = st.paint?.stepInfo(st.id!);
+      if (!info) return;
+      thumb = info.thumb;
+    }
+    const look = stepLook(st);
+    rows.push({
+      key: `step-${st.n}`, icon: look.icon, label: look.label, title: look.title, at: st.at, thumb, note: i < done ? didOf(st.ops) : undefined,
+      state: i < done - 1 ? 'done' : i === done - 1 ? 'current' : 'undone',
+      go: () => historyGo(st),
+      remove: i < done ? removal(st.ops) : undefined,
+    });
+  });
+  return rows;
+}
+/** What the repairs a step added did when the model was last made (a part removed, holes filled), while they are on it. */
+function didOf(ops: CleanOp[] | undefined): string | undefined {
+  const state = originalSlot()?.source?.state, rows = sources.rows;
+  if (!ops?.length || !state || !rows) return undefined;
+  const words = ops.map((op) => rows[state.clean.steps.indexOf(op)]?.text).filter((t): t is string => !!t);
+  return words.length ? words.join('; ') : undefined;
+}
+/** The × of a step that added repairs, while they are all still on the model: it takes them away, keeping what came after. */
+function removal(ops: CleanOp[] | undefined): HistoryRow['remove'] {
+  const state = originalSlot()?.source?.state;
+  if (!ops?.length || !state || !ops.every((op) => state.clean.steps.includes(op))) return undefined;
+  return {
+    blocked: sources.host.blocked(),
+    run: () => {
+      const s = sources.host.session()?.state;
+      if (!s || !ops.every((op) => s.clean.steps.includes(op))) return;
+      const kept = s.clean.steps.filter((op) => !ops.includes(op));
+      // a part made by the step goes with it, left out or not
+      const gone = ops.filter((op) => op.op === 'part' && !kept.some((k) => k.op === 'part' && k.group === op.group)).map((op) => op.group);
+      void cleanTab.setClean({ partsOff: s.clean.partsOff.filter((g) => !gone.includes(g)), steps: kept }, 'Taking a step away');
+    },
+  };
+}
+/** The line under History's list. */
+function historyInfo(): string {
+  const listed = timeline.steps.filter((s) => s.kind !== 'paint' || !!s.paint?.stepInfo(s.id!)).length;
+  const undone = timeline.length - timeline.done;
+  const paints = new Set<PaintView>();
+  for (const s of timeline.steps) if (s.paint && !disposed.has(s.paint)) paints.add(s.paint);
+  let bytes = 0;
+  for (const p of paints) bytes += p.historySize;
+  const mb = bytes / (1024 * 1024);
+  return `${plural(listed, 'step')} to undo${undone ? `, ${undone} undone (Redo brings ${undone === 1 ? 'it' : 'them'} back)` : ''}; the paint's take ${mb < 1 ? '< 1' : mb.toFixed(0)} MB. Undo reaches back 100 paint steps and the last ${SHAPE_LEAST} to ${SHAPE_MOST} changes to the shape.`;
+}
+
 /**
- * Model steps on History: what was done to the model, in order (opened,
- * posed, repaired, remeshed, made watertight, remeshed again), the steps of
- * the model worked on marked. The Repair steps (each with its ×) and the
- * Remesh steps (with Undo last) are lists of their own tabs, kept here.
+ * History's buttons and words: Hold to compare and Start from original, and
+ * Back to before the first remesh or repair step when History can't reach it.
+ * The list itself is drawn by the History panel.
  */
 function renderChain() {
-  const orig = originalSlot();
   const fin = finishedSlot();
-  const src = orig?.source?.state;
-  const onOrig = shown === 'original';
-  const mark = (id: string, show: boolean, current: boolean, info?: string) => {
-    const li = $(id);
-    li.classList.toggle('hidden', !show);
-    li.classList.toggle('current', show && current && !!loaded);
-    if (info !== undefined) $(`${id}-info`).textContent = info;
-  };
-  mark('ms-opened', true, onOrig, loaded ? (orig ? `${orig.model.name}, ${orig.model.format}` : '') : 'Nothing open yet.');
-  mark('ms-posed', !!src && isPosed(src.pose), onOrig);
-  const steps = src?.clean.steps.length ?? 0, off = src?.clean.partsOff.length ?? 0;
-  mark('ms-clean', !!loaded, onOrig, steps || off ? [steps ? plural(steps, 'step') : '', off ? `${plural(off, 'part')} left out` : ''].filter(Boolean).join(', ') : '');
-  const ro = stepsOn('original').length, rf = stepsOn('finished').length;
-  mark('ms-relief-original', ro > 0, onOrig, onOrig ? '' : plural(ro, 'step'));
-  const stale = !!finishInfo && (finishInfo.from !== changes || madeWithOthers(finishInfo));
-  // a project of 0.16.0 or before: Make watertight made the repairs ticked then itself
-  let also: RepairOp[] = [];
-  try { also = finishInfo ? repairsInFinish(JSON.parse(finishInfo.request)) : []; } catch { /* none */ }
-  mark('ms-watertight', !!fin, !onOrig, fin ? `the edited model${also.length ? `, made with: ${also.map((x) => lowerFirst(repairDone(x))).join('; ')}` : ''}${stale ? ', out of date: make it again on Repair' : ''}` : '');
-  $('ms-watertight').classList.toggle('stale', !!fin && stale);
-  mark('ms-relief-finished', !!fin && rf > 0, !onOrig, onOrig ? plural(rf, 'step') : '');
-  // the repairs made on the edited model are listed there too, in order with its remesh steps
-  const onFin = stepsOn('finished');
-  const repairs = onFin.filter((x) => x.repair && !x.cut).length, cuts = onFin.filter((x) => x.cut).length;
-  const kinds = [repairs ? 'repairs' : '', cuts ? 'cut' : '', rf - repairs - cuts ? 'remesh' : ''].filter(Boolean);
-  const title = kinds.length ? kinds.length === 1 ? kinds[0] : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}` : 'remesh';
-  $('ms-relief-finished-title').textContent = title.charAt(0).toUpperCase() + title.slice(1);
-  // (its icon follows the title: scene-panel.ts)
-  // the Remesh steps of the model shown, under its own Remesh line
-  const applied = $('relief-applied');
-  const at = $(onOrig ? 'ms-relief-original' : 'ms-relief-finished');
-  if (applied.parentElement !== at) at.append(applied);
-  applied.classList.toggle('hidden', !(onOrig ? ro : rf));
   cleanTab.renderLists();
   selectTool.render();
-  reliefTab.renderApplied();
-  // comparing with the original, and starting from it again, once there is an edited model
-  for (const id of ['finish-compare', 'finish-back']) $<HTMLButtonElement>(id).disabled = !fin || !loaded;
+  // comparing with the model as opened once there is a step; starting from the original again once there is an edited model
+  $<HTMLButtonElement>('finish-compare').disabled = !hasSteps();
+  $<HTMLButtonElement>('finish-back').disabled = !fin || !loaded;
   $('compare-info').textContent = !loaded ? 'Open a model first.'
-    : fin ? 'The original is kept to compare with. Start from original puts the edited model away, to pose, repair or change the original; Make watertight makes it again.'
-    : 'Make watertight on Repair makes the edited model; the original is kept to compare with.';
+    : `Original under the view shows the model as you opened it; Edited shows it after every step below.${fin ? ' Start from original puts the watertight model away, to pose or repair the model it was made from; Make watertight makes it again.' : ''}`;
+  const back = restartable(), b = $<HTMLButtonElement>('history-restart');
+  b.classList.toggle('hidden', !back);
+  if (back) {
+    const name = back.what.replace(/ \(.*$/, '');
+    b.querySelector('.history-restart-name')!.textContent = `Back to before ${lowerFirst(name)}`;
+    b.title = `Puts the ${shown === 'finished' ? 'watertight' : ''} model back as it was before ${lowerFirst(name)} and the steps after it, which Undo can no longer reach. Undo takes you forward again.`.replace('the  model', 'the model');
+  }
+  historyPanel.changed();
   scenePanel?.render();
 }
 
 /** Original | Edited under the view: which is shown. */
 function renderShowBar() {
-  const fin = !!loaded && !!finishedSlot();
+  const lit = hasSteps();
+  litShown = lit;
   $('show-which').classList.toggle('hidden', !loaded);
   // while a tool's preview is up: Original | Preview, the model before it and the preview, to compare
   const previewing = !!loaded && applyBar.state === 'preview';
@@ -2509,15 +2834,15 @@ function renderShowBar() {
     e.title = `The preview of ${applyBar.name}: Apply over the view keeps it`;
     return;
   }
-  $('show-edited').title = 'The edited model (made by Make watertight on Repair): the one you paint and save';
-  const orig = !fin || comparing;
+  $('show-edited').title = lit ? 'Edited: the model after every step in History so far' : 'Edited lights up after the first step in History';
+  const orig = !lit || comparing;
   const o = $<HTMLButtonElement>('show-original'), e = $<HTMLButtonElement>('show-edited');
   o.classList.toggle('active', orig);
   o.setAttribute('aria-pressed', String(orig));
   e.classList.toggle('active', !orig);
   e.setAttribute('aria-pressed', String(!orig));
-  e.disabled = !fin;
-  o.title = fin ? 'Show the model as opened, to compare: nothing can be changed on it while it shows' : 'The model as opened, the one you work on until Make watertight makes the edited model';
+  e.disabled = !lit;
+  o.title = lit ? 'Original: the model as you opened it, to compare. Nothing can be changed on it while it shows' : 'Original: the model as you opened it. Nothing has been done to it yet';
 }
 
 /** The bar under the view: Textured, Untextured, Vertex colours (when the model has them) and Painted (when painted). */
@@ -2546,6 +2871,8 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#look button')) b.
     surface = next;
     if (loaded) loaded.textured.setLooks(looks(loaded));
     if (other) other.loaded.textured.setLooks(looks(other.loaded));
+    // the model as opened, while Original shows it, takes the look too
+    if (comparing) { openedNow(); stage.render(); }
   }
   setLook('original');
   reliefTab.restyle();
@@ -2587,8 +2914,12 @@ function updatePaintInfo() {
 }
 
 function updateHistory() {
-  $<HTMLButtonElement>('undo').disabled = !paint?.canUndo && !shapeUndo.length;
-  $<HTMLButtonElement>('redo').disabled = !paint?.canRedo && !shapeRedo.length;
+  $<HTMLButtonElement>('undo').disabled = !timeline.lastDone();
+  $<HTMLButtonElement>('redo').disabled = !timeline.nextUndone();
+  historyPanel.changed();
+  // Edited under the view (and Hold to compare) light up with the first step
+  const lit = hasSteps();
+  if (lit !== litShown) { litShown = lit; renderShowBar(); $<HTMLButtonElement>('finish-compare').disabled = !lit; }
 }
 
 function updateButtons() {
@@ -3924,6 +4255,8 @@ interface PageState {
   materialPlans?: [number, TexturePlan][];
   /** the colour mixes painted last, whose spools the mixing 3MF has */
   mixUsed?: MixPlan | null;
+  /** History's steps done, by name, oldest first (absent in older files: made from what the project holds) */
+  history?: SavedStep[];
 }
 
 /** The panels whose inputs a project keeps (the Cut tab's own are kept with each cut). */
@@ -3950,7 +4283,24 @@ function pageState(): PageState {
     relief: reliefTab.getState(),
     materialPlans: [...materialPlans],
     mixUsed,
+    history: historyToKeep(),
   };
+}
+
+/** History's steps done, by name, for a project: those it kept and those done since; a repair still on the model by its place in the list. */
+function historyToKeep(): SavedStep[] {
+  const ops = originalSlot()?.source?.state.clean.steps ?? [];
+  const clean = (list: CleanOp[] | undefined) => {
+    const at = (list ?? []).map((op) => ops.indexOf(op));
+    return at.length && at.every((i) => i >= 0) ? { clean: at } : {};
+  };
+  const done: SavedStep[] = timeline.steps.slice(0, timeline.done).flatMap((st) => {
+    if (st.kind === 'paint' && !st.paint?.stepInfo(st.id!)) return [];
+    const look = stepLook(st);
+    return [{ label: look.label, icon: look.icon, at: st.at, ...clean(st.ops) }];
+  });
+  const kept: SavedStep[] = savedSteps.map((st) => ({ label: st.label, icon: st.icon, ...(st.at ? { at: st.at } : {}), ...clean(st.ops) }));
+  return [...kept, ...done].slice(-SAVED_STEPS);
 }
 
 /** A model and its paint as a project keeps them: copies of what changes, so painting on while it is written changes nothing in it. */
@@ -4190,10 +4540,15 @@ async function openProjectBytes(bytes: Uint8Array, name: string, from?: { meta: 
   status(`${what} is open as it was saved${p.finished?.model.pieces?.length ? ', cut into its pieces' : p.cut?.result ? '. Its pieces were cut by an older Model Workshop: Cut it on Cut makes them again, as a step in History' : ''}.`);
 }
 
-/** Puts a project's work back: its models, paint, palettes, the tab and tool, settings, cuts and pieces, the stamp and the view. */
-async function openProject(p: Project) {
+/**
+ * Puts a project's work back: its models, paint, palettes, the tab and tool,
+ * settings, cuts and pieces, the stamp and the view. `variant`: a variant of
+ * the work open, opened as a step of History (which stays, with the model as
+ * opened); else History starts again with the steps the project kept.
+ */
+async function openProject(p: Project, variant = false) {
   const page = p.page as Partial<PageState>;
-  closeModel();
+  closeModel(variant);
   const o = await slotOf(p.original, 0.1, 0.5);
   const f = p.finished ? await slotOf(p.finished, 0.6, 0.3) : null;
   // the models before their relief, for Remesh's Back
@@ -4214,6 +4569,11 @@ async function openProject(p: Project) {
   }
   // what was done on its edited model before it was saved isn't known: making it again asks first
   finishedWork = f ? 1 : 0;
+  // the model as opened, for Original, and the steps the project kept, for History
+  if (!variant) {
+    keepOpenedOf(p, o, ob);
+    savedSteps = projectSteps(p, page, o, f);
+  }
   faceMapCache = null;
   setLook(o.look);
   applyTransform(false);
@@ -4271,6 +4631,43 @@ async function openProject(p: Project) {
   setMouse();
   stage.render();
   progress(null);
+}
+
+/** The model as opened, from a project: the model as imported (kept once it was posed or repaired), else the model before its first remesh step, else its model. */
+function keepOpenedOf(p: Project, o: Slot, ob: Slot | null) {
+  const base = p.original.source?.base;
+  if (!base) {
+    const s = ob ?? o;
+    keepOpened(s.loaded.model, s.loaded.original, s.loaded.pictures, s.loaded.use);
+    return;
+  }
+  // its textures as the original's, by the same picture (or the same material)
+  const l = o.loaded, byBytes = new Map<Uint8Array, Picture | null>(), byName = new Map(l.model.materials.map((m, i) => [m.name, i]));
+  l.model.materials.forEach((m, i) => { if (m.texture?.bytes) byBytes.set(m.texture.bytes, l.pictures[i]); });
+  const pictures = base.materials.map((m) => (m.texture?.bytes && byBytes.get(m.texture.bytes)) || (byName.has(m.name) ? l.pictures[byName.get(m.name)!] : null) || null);
+  const use = base.materials.map((m, i): Use => (byName.has(m.name) ? l.use[byName.get(m.name)!] : pictures[i] ? 'texture' : m.colour ? 'colour' : 'none'));
+  keepOpened(base, base.mesh.positions, pictures, use);
+}
+
+/** The steps a project kept, for History: as it listed them, or (a project from before it kept them) made from what it holds. */
+function projectSteps(p: Project, page: Partial<PageState>, o: Slot, f: Slot | null): (SavedStep & { ops?: CleanOp[] })[] {
+  const ops = o.loaded.source?.state.clean.steps ?? [];
+  const withOps = (st: SavedStep) => {
+    const mine = st.clean?.map((i) => ops[i]).filter((op): op is CleanOp => !!op);
+    return mine?.length ? { ...st, ops: mine } : st;
+  };
+  if (page.history) return checkSavedSteps(page.history).map(withOps);
+  const relief = (pm: ProjectModel | null) => (pm?.relief?.steps ?? []).map((what, i) => ({
+    label: what.replace(/ \(.*$/, ''), icon: pm!.relief!.cuts?.includes(i) ? 'cut' : pm!.relief!.repairs?.includes(i) ? 'repair' : remeshIcon(what),
+  }));
+  const state = o.loaded.source?.state;
+  const shownSlot = f ?? o;
+  return stepsFromFacts({
+    posed: !!state && isPosed(state.pose),
+    repairs: ops.map((op) => ({ label: stepLabel(op), icon: stepIcon(op) })),
+    before: relief(p.original), watertight: !!p.finished, after: relief(p.finished),
+    painted: !!shownSlot.paint && (shownSlot.paint.codes.size > 0 || shownSlot.paint.faceMaterial.some((m) => m !== 0)),
+  }).map(withOps);
 }
 
 const library = new Library({
@@ -4343,35 +4740,32 @@ recipePanel = new RecipePanel($<HTMLButtonElement>('recipe-record'), $<HTMLButto
 });
 
 // ---------- printing: turning, mirrors, the printer, the Print tab, filaments, plates, the slicer ----------
-/** Turns the model by R after its own turn. */
-function turnBy(R: M3, what: string) {
+/** Turns the model by R after its own turn, a step of History (`step`: its name there; `icon`: its icon). */
+function turnBy(R: M3, what: string, step?: { label: string; icon: IconName; what?: string }) {
   if (!loaded) return;
-  loaded.turn = multiply(R, loaded.turn);
-  applyTransform();
+  placeStep(step ?? { label: what ? what.replace(/\.$/, '') : 'Stood the way up that needs least support', icon: what ? 'rotate' : 'autoOrient' }, (l) => { l.turn = multiply(R, l.turn); });
   stage.frame(new THREE.Box3().setFromObject(stage.content), true);
   if (what) status(what);
 }
 
 /** Turns the model by R as a step Undo takes back (Lay flat). */
 function turnStep(R: M3, what: string, step: string) {
-  if (!loaded) return;
-  const model = loaded, from = loaded.turn.slice(), before = workNow();
-  turnBy(R, what);
-  const after = workNow();
-  if (!before || !after) return;
-  for (const w of [before, after]) { retired.add(w.cur); if (w.other) retired.add(w.other); }
-  shapeUndo.push({ what: step, before, after, turn: { model, from, to: model.turn.slice() } });
-  shapeRedo = [];
-  if (shapeUndo.length > SHAPE_KEEP) shapeUndo.splice(0, shapeUndo.length - SHAPE_KEEP);
-  sweep();
-  updateHistory();
+  turnBy(R, what, { label: 'Laid flat', icon: 'layFlat', what: step });
 }
-/** A turn step undone or redone: that model's turn as it was. */
-function setTurnOf(l: Loaded, turn: M3) {
-  l.turn = turn.slice();
-  if (l !== loaded) return;
+
+/**
+ * Changes the model's size or turn (`change`) as a step of History: Undo puts
+ * back its size and turn as they were, and only those, so a Rotate after Lay
+ * flat is undone on its own.
+ */
+function placeStep(look: { label: string; icon: IconName; what?: string }, change: (l: Loaded) => void) {
+  if (!loaded) return;
+  const model = loaded, from: Placing = { turn: model.turn.slice(), scale: model.scale };
+  change(model);
   applyTransform();
-  stage.frame(new THREE.Box3().setFromObject(stage.content), true);
+  const to: Placing = { turn: model.turn.slice(), scale: model.scale };
+  if (to.scale === from.scale && to.turn.every((v, i) => v === from.turn[i])) return;
+  pushStep({ kind: 'place', label: look.label, icon: look.icon, what: look.what, place: { model, from, to } });
 }
 
 /** Mirrors the model shown across a plane of the view (its paint, UVs and colours mirrored with it). */
@@ -4384,7 +4778,7 @@ async function mirrorShown(axis: Axis) {
     if (!loaded || jobs.busy) return;
   }
   const l = loaded, R = l.turn;
-  const before = workNow();
+  const before = holdWork();
   // the stamps, to lay on the mirrored model where they were
   const st = stamps.stackOf(paint);
   const keptStamps = st?.records.length ? { records: st.records.slice(), mesh: { positions: l.model.mesh.positions, triangles: l.model.mesh.triangles } } : null;
@@ -4418,7 +4812,7 @@ async function mirrorShown(axis: Axis) {
   updateHistory();
   sources.reset();
   poseTab.reset();
-  recordStep('the mirror', before);
+  recordStep('the mirror', before, { label: `Mirrored ${axis === 'x' ? 'left to right' : axis === 'y' ? 'front to back' : 'top to bottom'}`, icon: 'mirror' });
   status(`Mirrored ${axis === 'x' ? 'left to right' : axis === 'y' ? 'front to back' : 'top to bottom'}, its paint${keptStamps ? ' and stamps (still reading the right way round)' : ''} with it. Undo takes it back.`);
 }
 
@@ -4641,7 +5035,7 @@ variants = new VariantsPanel({
   key: () => (loaded ? `${loaded.id}:${loaded.version}:${placed}:${wallsAt}:${shown}:${cut.pieces?.length ?? 0}` : ''),
   busy: () => (jobs.busy ? 'a job is running' : stroke ? 'a stroke is being painted' : ''),
   files: async () => projectFiles(projectNow(await unCompared(() => projectPicture(128)))),
-  open: async (files, name) => {
+  open: async (files, name, id) => {
     if (jobs.busy) jobs.cancel();
     let p: Project;
     try { p = projectFromFiles(files); } catch (e) { status(`${name} couldn't be opened: ${errorText(e)}`); return false; }
@@ -4649,7 +5043,12 @@ variants = new VariantsPanel({
     const eye = stage.camera.position.clone(), target = stage.controls.target.clone();
     progress(`Opening ${name}…`, 0.05);
     await frame();
-    try { await openProject(p); } catch (e) { progress(null); status(`${name} couldn't be opened: ${errorText(e)}`); return false; }
+    // a step of History: Undo puts back the work left, the variant open before and the Cut tab's planes
+    const before = holdWork(), planes = cut.planesState();
+    const was = { id: variants?.open ?? null, changed: !!variants?.changed };
+    try { await openProject(p, true); } catch (e) { progress(null); status(`${name} couldn't be opened: ${errorText(e)}`); return false; }
+    const step = recordStep(`opening ${name}`, before, { label: `Opened ${name}`, icon: 'variants' });
+    if (step?.shape) { step.shape.planes = { before: planes, after: cut.planesState() }; step.shape.variant = { before: was, after: id ?? null }; }
     stage.camera.position.copy(eye);
     stage.controls.target.copy(target);
     stage.controls.update();
@@ -4706,7 +5105,21 @@ renderProject();
   /** the model put aside (the original, while the watertight one is worked on), and whether it is shown to compare */
   get other() { return other; }, get comparing() { return comparing; }, get latched() { return latched; },
   /** how many shape steps (Make watertight, a repair, a remesh step…) Undo can take back */
-  get shapeSteps() { return shapeUndo.length; },
+  get shapeSteps() { return timeline.steps.slice(0, timeline.done).filter((s) => s.kind !== 'paint').length; },
+  /** the model as opened, while Original shows it: whether it is in the view, and its size (mm) */
+  get opened() {
+    const v = openedView?.loaded;
+    if (!v) return null;
+    const P = v.model.mesh.positions, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < P.length; i += 3) for (let d = 0; d < 3; d++) { lo[d] = Math.min(lo[d], P[i + d]); hi[d] = Math.max(hi[d], P[i + d]); }
+    return { shown: v.textured.object.visible && stage.content.children.includes(v.textured.object), size: hi.map((x, d) => x - lo[d]), triangles: v.model.mesh.triangles.length / 3 };
+  },
+  /** the remesh and repair steps made on the model shown (those a project keeps by name) */
+  get remeshSteps() { return stepsOn(shown).length; },
+  /** the remesh, repair and cut steps on the model shown, in words */
+  get modelSteps() { return stepsOn(shown).map((s) => s.what); },
+  /** History: every step listed, as named there, and how many are done */
+  get history() { return { steps: timeline.steps.map((s) => ({ kind: s.kind, key: `step-${s.n}`, ...stepLook(s) })), done: timeline.done, saved: savedSteps.map((s) => s.label) }; },
   /** the History or Export tab of the right panel */
   showRight,
   /** Paint from photos */

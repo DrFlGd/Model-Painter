@@ -223,25 +223,29 @@ export async function smokeCut({ page, check, open, out, shot = null }) {
   check(cut.shown === 'finished' && cut.groups === '0,1' && cut.pieces === 'Piece 1:piece,Piece 2:piece' && cut.edited && cut.planes === 0,
     `the cut model is the edited model, lit as Edited, each piece a part of it: ${JSON.stringify(cut)}`);
   await goRight(page, 'history');
-  const hist = await page.evaluate(() => ({
-    title: document.getElementById('ms-relief-finished-title').textContent, icon: document.querySelector('#ms-relief-finished .ms-icon')?.dataset.icon,
-    listed: [...document.querySelectorAll('#relief-history li')].map((li) => ({ t: li.textContent, icon: !!li.querySelector('svg, .ic') })),
-    scene: [...document.querySelectorAll('#clean-parts li[data-piece]')].map((li) => li.querySelector('.part-label').textContent),
-  }));
-  check(hist.title === 'Cut' && hist.icon === 'cut' && hist.listed.length === 1 && /^Cut into 2 pieces, 1 plane, pegs$/.test(hist.listed[0].t) && hist.listed[0].icon,
-    `History lists the cut as a step of the edited model, with its icon: ${JSON.stringify(hist)}`);
+  await page.waitForTimeout(200);
+  const hist = await page.evaluate(() => {
+    const li = document.querySelector('#history li.current');
+    return {
+      current: li && `${li.querySelector('.history-icon .ic')?.dataset.ic}:${li.querySelector('.history-label').textContent}`, tip: li?.querySelector('.history-step').title,
+      listed: window.modelPainter.modelSteps,
+      scene: [...document.querySelectorAll('#clean-parts li[data-piece]')].map((li) => li.querySelector('.part-label').textContent),
+    };
+  });
+  check(/^cut:(Made watertight, c|C)ut into 2 pieces$/.test(hist.current) && /^Cut into 2 pieces, 1 plane, pegs\./.test(hist.tip) && hist.listed.length === 1 && /^Cut into 2 pieces, 1 plane, pegs$/.test(hist.listed[0]),
+    `History lists the cut as a step, with its icon: ${JSON.stringify(hist)}`);
   check(JSON.stringify(hist.scene) === '["Piece 1","Piece 2"]', `Scene lists the pieces as parts: ${JSON.stringify(hist.scene)}`);
   shot && await page.screenshot({ path: join(shot, 'cut-step.png') });
   // Original | Edited: the box as opened, and the cut model again
   await page.click('#show-original');
   await page.mouse.move(10, 10);
   const orig = await page.evaluate(() => {
-    const mp = window.modelPainter, o = mp.other;
-    return { comparing: mp.comparing, original: !!o && mp.stage.content.children.includes(o.loaded.textured.object), groups: o ? new Set(o.loaded.model.faceGroup).size : -1 };
+    const mp = window.modelPainter, o = mp.opened;
+    return { comparing: mp.comparing, original: !!o?.shown, uncut: !!o && o.triangles < mp.loaded.model.mesh.triangles.length / 3 };
   });
   await page.click('#show-edited');
   const ed = await page.evaluate(() => ({ comparing: window.modelPainter.comparing, shown: window.modelPainter.shown }));
-  check(orig.comparing && orig.original && orig.groups === 1 && !ed.comparing && ed.shown === 'finished', `Original shows the box uncut to compare, Edited the cut one: ${JSON.stringify({ orig, ed })}`);
+  check(orig.comparing && orig.original && orig.uncut && !ed.comparing && ed.shown === 'finished', `Original shows the box uncut to compare, Edited the cut one: ${JSON.stringify({ orig, ed })}`);
   // painted: the cut model and its pieces with it
   await goTab(page, 'paint');
   if (await page.locator('#palette .swatch:nth-child(2) .swatch-pick').count()) await page.click('#palette .swatch:nth-child(2) .swatch-pick');
@@ -270,7 +274,7 @@ export async function smokeCut({ page, check, open, out, shot = null }) {
   const repaired = await after();
   check(/^Bottom cut flat/.test(await say()) && repaired.groups === '0,1' && repaired.pieces === 'Piece 1:piece,Piece 2:piece', `a repair on the cut model keeps its pieces: ${await say()} ${JSON.stringify(repaired)}`);
   await page.click('#undo');
-  check((await after()).pieces === 'Piece 1:piece,Piece 2:piece' && (await page.$$eval('#relief-history li', (l) => l.length)) === 1, 'and Undo takes the repair back');
+  check((await after()).pieces === 'Piece 1:piece,Piece 2:piece' && (await page.evaluate(() => window.modelPainter.modelSteps.length)) === 1, 'and Undo takes the repair back');
   // Each piece under Export saves them one by one
   await goRight(page, 'export');
   await page.click('#export-what button[data-what="pieces"]');
@@ -295,10 +299,12 @@ export async function smokeCut({ page, check, open, out, shot = null }) {
   await page.waitForFunction(() => /as it was saved|couldn't|:/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   await goRight(page, 'history');
   const back = await after();
-  const backList = await page.$$eval('#relief-history li', (l) => l.map((x) => x.textContent));
+  await page.waitForTimeout(200);
+  const backList = await page.evaluate(() => window.modelPainter.modelSteps);
+  const backRow = await page.$eval('#history li:last-child', (li) => `${li.querySelector('.history-icon .ic')?.dataset.ic}:${li.querySelector('.history-label').textContent}`);
   check(/is open as it was saved, cut into its pieces/.test(await say()) && back.pieces === 'Piece 1:piece,Piece 2:piece' && back.shown === 'finished'
-    && (await page.$$eval('#clean-parts li[data-piece]', (l) => l.length)) === 2 && (await page.textContent('#ms-relief-finished-title')) === 'Cut' && backList.length === 1,
-    `the project opens cut into its pieces, the step in History: ${await say()} ${JSON.stringify(back)} ${backList}`);
+    && (await page.$$eval('#clean-parts li[data-piece]', (l) => l.length)) === 2 && /^cut:(Made watertight, c|C)ut into 2 pieces$/.test(backRow) && backList.length === 1,
+    `the project opens cut into its pieces, the step in History: ${await say()} ${JSON.stringify(back)} ${backList} ${backRow}`);
   await goRight(page, 'export');
   // the recipe cuts a fresh box the same way
   await open(['cut-box2.stl']);
