@@ -38,16 +38,19 @@ const digits = (u: LengthUnit) => (u === 'in' ? 3 : 4);
 /** A length in mm (as text) as the box shows it in `u`. */
 function shownOf(mm: string, u: LengthUnit): string {
   if (u === 'mm' || mm.trim() === '' || !Number.isFinite(Number(mm))) return mm;
-  return String(+toUnit(Number(mm), u).toFixed(digits(u)));
+  const x = toUnit(Number(mm), u);
+  // a very small length (Select's 0.01 mm join) keeps two figures rather than showing 0
+  if (x !== 0 && Math.abs(x) < 0.01) return String(+x.toPrecision(2));
+  return String(+x.toFixed(digits(u)));
 }
 /** What a box shows in `u`, in mm (as text). */
 function mmOf(shown: string, u: LengthUnit): string {
   if (u === 'mm' || shown.trim() === '' || !Number.isFinite(Number(shown))) return shown;
   return String(+fromUnit(Number(shown), u).toFixed(4));
 }
-/** A step in inches that reads well: 0.001, 0.005, 0.01, 0.05, 0.1, 0.5 or 1. */
+/** A step in inches that reads well: 0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5 or 1. */
 function niceStep(inches: number): string {
-  const steps = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1];
+  const steps = [0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1];
   return String(steps.find((s) => s >= inches * 0.6) ?? 1);
 }
 

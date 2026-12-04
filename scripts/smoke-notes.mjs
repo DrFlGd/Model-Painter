@@ -167,12 +167,15 @@ export async function smokeNotes({ page, check, open, out }) {
   await page.click('#rail-map .rail-btn[data-section="printer-step"]').catch(() => {});
   const fit = await page.textContent('#bed-fit');
   const nozzle = await shown('nozzle');
+  // Select's join distance is tiny: it keeps two figures in inches rather than showing 0
+  const joinBox = await shown('select-join');
   await goTab(page, 'model');
-  const inches = { depth, typed, gap, brush, cutPos, clearance, listed, fit, nozzle };
+  const inches = { depth, typed, gap, brush, cutPos, clearance, listed, fit, nozzle, joinBox };
   check(depth.unit === 'in' && depth.shown === '0.02' && depth.value === '0.5' && typed.value === '2.54' && typed.shown === '0.1'
     && gap.unit === 'in' && gap.value === '1' && gap.shown === '0.039' && brush.unit === 'in' && cutPos.unit === 'in' && clearance.unit === 'in'
-    && /Z at -?[\d.]+ in\b/.test(listed) && /\d+(\.\d+)? × \d+(\.\d+)? × \d+(\.\d+)? in\)/.test(fit) && nozzle.unit === 'mm' && nozzle.shown === nozzle.value,
-  `inches where millimetres were: Remesh, Repair, the brush, the cut's card and the Cut list, the bed (a box typed in inches is read in mm; the nozzle stays in mm, as printers give it): ${JSON.stringify(inches)}`);
+    && /Z at -?[\d.]+ in\b/.test(listed) && /\d+(\.\d+)? × \d+(\.\d+)? × \d+(\.\d+)? in\)/.test(fit) && nozzle.unit === 'mm' && nozzle.shown === nozzle.value
+    && joinBox.unit === 'in' && joinBox.value === '0.01' && joinBox.shown === '0.00039',
+  `inches where millimetres were: Remesh, Repair, the brush, the cut's card and the Cut list, the bed, Select's join (a box typed in inches is read in mm; the nozzle stays in mm, as printers give it): ${JSON.stringify(inches)}`);
   await page.keyboard.press('Control+,');
   await choose(page, 'units', 'mm');
   await page.keyboard.press('Escape');
