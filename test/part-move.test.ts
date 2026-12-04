@@ -78,6 +78,8 @@ test('a move is checked, kept as it was made, and said in words', () => {
   assert.equal(stepLabel(move([2], m, 'drop')), 'Part dropped to the bed: P2');
   assert.equal(moveWords('move', [10, 0, 0]), '10 mm along X');
   assert.equal(moveWords('move', [10, -5.25, 0]), 'X 10, Y -5.25 mm');
+  // typed in inches (Preferences): said in inches
+  assert.equal(moveWords('move', [0.5, 0, 0], 'in'), '0.5 in along X');
   assert.equal(moveWords('turn', [0, 0, 90]), '90° round Z');
   assert.equal(moveWords('size', [150, 150, 150]), 'to 150%');
   assert.equal(moveWords('size', [120, 100, 80]), 'to X 120, Y 100, Z 80%');

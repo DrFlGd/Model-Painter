@@ -104,18 +104,18 @@ const g = (x: number, digits = 2) => String(Number(x.toFixed(digits)));
 const AXES = ['X', 'Y', 'Z'];
 
 /** What numbers did, in words for the step: "10 mm along X", "X 10, Y −5 mm", "90° round Z", "to 150%". */
-export function moveWords(how: MoveHow, values: ArrayLike<number>): string {
+export function moveWords(how: MoveHow, values: ArrayLike<number>, unit: 'mm' | 'in' = 'mm'): string {
   const v = Array.from(values);
   if (how === 'drop') return '';
   if (how === 'size') {
     if (v[0] === v[1] && v[1] === v[2]) return `to ${g(v[0], 1)}%`;
     return `to ${AXES.map((a, i) => `${a} ${g(v[i], 1)}`).join(', ')}%`;
   }
-  const unit = how === 'turn' ? '°' : ' mm';
+  const unitWord = how === 'turn' ? '°' : ` ${unit}`;
   const set = AXES.map((a, i) => [a, v[i]] as const).filter(([, x]) => Math.abs(x) > 1e-9);
   if (!set.length) return '';
-  if (set.length === 1) return `${g(set[0][1])}${unit} ${how === 'turn' ? 'round' : 'along'} ${set[0][0]}`;
-  return `${set.map(([a, x]) => `${a} ${g(x)}`).join(', ')}${unit}`;
+  if (set.length === 1) return `${g(set[0][1])}${unitWord} ${how === 'turn' ? 'round' : 'along'} ${set[0][0]}`;
+  return `${set.map(([a, x]) => `${a} ${g(x)}`).join(', ')}${unitWord}`;
 }
 
 /** What a drag did in words: how far the middle went, the turn's angle, the size's change. */

@@ -41,6 +41,7 @@ import type { IndexedMesh } from '../core/mesh.ts';
 import type { ImportedModel } from '../core/model.ts';
 import type { RGB } from '../core/colour.ts';
 import type { ProjectCut } from '../core/project.ts';
+import { lengthUnit, lengthWords, sizeLengths } from './units.ts';
 
 /** The model shown, as the Cut tab cuts it. */
 export interface CutSource {
@@ -116,7 +117,7 @@ function sizeOf(P: ArrayLike<number>): [number, number, number] {
   for (let i = 0; i < P.length; i += 3) for (let d = 0; d < 3; d++) { lo[d] = Math.min(lo[d], P[i + d]); hi[d] = Math.max(hi[d], P[i + d]); }
   return [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
 }
-const sizeText = (s: number[]) => s.map((v) => v.toFixed(v < 10 ? 1 : 0)).join(' × ') + ' mm';
+const sizeText = (s: number[]) => (lengthUnit() === 'in' ? sizeLengths(s, 1) : s.map((v) => v.toFixed(v < 10 ? 1 : 0)).join(' × ') + ' mm');
 
 /** A closed mesh's volume, mm³. */
 function volumeOf(m: IndexedMesh): number {
@@ -483,12 +484,12 @@ export class CutTab {
     if (c.dir === 'free') return 'Free cut';
     const b = this.bounds();
     const at = c.point[K[c.dir]];
-    return `${c.dir.toUpperCase()} at ${mm(b ? at : 0)} mm`;
+    return `${c.dir.toUpperCase()} at ${lengthWords(b ? at : 0, mm(b ? at : 0))}`;
   }
 
   private rowText(c: Cut): string {
     const j = c.joint;
-    return `${this.where(c)} · ${JOINT_NAME[j.kind]}${j.kind !== 'flat' ? `, ${j.clearance.toFixed(2)} mm clearance` : ''}`;
+    return `${this.where(c)} · ${JOINT_NAME[j.kind]}${j.kind !== 'flat' ? `, ${lengthWords(j.clearance, j.clearance.toFixed(2), 2)} clearance` : ''}`;
   }
 
   private renderListText() {
@@ -830,7 +831,7 @@ export class CutTab {
       else download(file, bytes);
       if (!place) return null;
       this.host.status(`Saved ${place}.`);
-      return `${plural(pieces.length, 'piece')} in ${file}, each its own object, side by side 5 mm apart, ${how}.` + (warnings.length ? ` ${warnings.join('; ')}.` : '');
+      return `${plural(pieces.length, 'piece')} in ${file}, each its own object, side by side ${lengthWords(5, 5, 0)} apart, ${how}.` + (warnings.length ? ` ${warnings.join('; ')}.` : '');
     }
     const folder = `${name}_pieces`;
     let where: { folder: string } | null = null;

@@ -35,6 +35,10 @@ export async function smokeDisplaceView({ page, check, open, out }) {
   const modelShown = () => page.evaluate(() => { const mp = window.modelPainter; return mp.loaded.textured.object.visible || !!mp.paint?.object.visible; });
   const shot = () => page.locator('#stage > canvas').first().screenshot();
 
+  // the view's notes name each material as the screen does ("Right"), not by a number ("material 2")
+  const names = await page.evaluate(() => window.modelPainter.displaceView.wanted()?.settings.materialNames ?? null);
+  check(JSON.stringify(names) === '["Left","Right"]', `Show on the model is told the materials' names, for its notes: ${JSON.stringify(names)}`);
+
   // the switch, with its eye, first in Displace, Maps and Relief beside it, an eye on each material's row
   const place = await page.evaluate(() => {
     const block = document.getElementById('displace-view'), fold = block.closest('details');

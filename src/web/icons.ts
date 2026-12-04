@@ -34,6 +34,8 @@ const CUBE_EDGES = 'M4 7.5l8 4.5 8-4.5M12 12v9';
 const RING = C(12, 12, 9);
 const ARC_CW = 'M18 18A8.5 8.5 0 1 1 18 6l2 2M20 3.5V8h-4.5';
 const ARC_CCW = 'M6 18A8.5 8.5 0 1 0 6 6L4 8M4 3.5V8h4.5';
+// a small box low on the left: the model, in Flip's buttons
+const CUBE_LOW = P('M4 13l4-2 4 2v4.5l-4 2-4-2z') + P('M4 13l4 2 4-2M8 15v4.5');
 const GLASS = C(10.5, 10.5, 6.5) + P('M15.5 15.5L20 20');
 
 const ICONS = {
@@ -68,6 +70,19 @@ const ICONS = {
   mirror: P('M9.5 5L3 19h6.5z') + P('M14.5 5L21 19h-6.5z', SOFT) + P('M12 3v18', DASH),
   layFlat: P('M3 20h18') + P('M8 19.5l6-3.5-3.5-6-6 3.5z') + P('M13 4.5a7 7 0 0 1 6 7.5M16.5 10.5l2.5 2 2-2.5'),
   reset: P(ARC_CCW),
+  // Rotate's buttons: an arrow round each axis (X across, Y away from you: a dot, Z up), drawn in the axis's colour
+  turnX: P('M3 12h4.5M16.5 12H21') + P('M12 3.5a3.5 8.5 0 1 1 0 17 3.5 8.5 0 0 1-3.5-8.5') + P('M6.5 9.5l2 2.5 2-2.5'),
+  turnY: P(ARC_CW) + DOT(12, 12, 1.5),
+  turnZ: P('M12 3v4.5M12 16.5V21') + P('M3.5 12a8.5 3.5 0 1 1 8.5 3.5 8.5 3.5 0 0 1-8.5-3.5') + P('M9.5 13.5l2.5 2-2.5 2'),
+  // Flip's buttons: the model (a box) tipped a quarter turn round each axis
+  flipX: CUBE_LOW + P('M10 4.5a8 4 0 0 1 8 3 4 8 0 0 1 0 9') + P('M15.5 15l2.5 2 1.5-2.5'),
+  flipY: CUBE_LOW + P('M8 7.5a9 9 0 0 1 9 9') + P('M14.5 14l2.5 2.5 2.5-2.5'),
+  flipZ: P('M8 5l4-2 4 2v4.5l-4 2-4-2z') + P('M8 5l4 2 4-2M12 7v4.5') + P('M7 13.5a8 3.5 0 1 0 10 0') + P('M18.5 16L17 13.5l-3 .5'),
+  // Mirror's buttons: a shape and its mirror image across a line, side to side (`mirror` itself), front to back (the line going away), top to bottom
+  mirrorY: P('M4 6v8l7-8z') + P('M18 20h-8l8-7z', SOFT) + P('M3 21L21 3', DASH),
+  mirrorZ: P('M5 9.5L19 3v6.5z') + P('M5 14.5L19 21v-6.5z', SOFT) + P('M3 12h18', DASH),
+  // Rotate in the view: the rings that show round the model
+  rings: '<ellipse cx="12" cy="12" rx="9" ry="3.5"/><ellipse cx="12" cy="12" rx="9" ry="3.5" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.5" transform="rotate(-60 12 12)"/>',
 
   // select
   face: P('M12 4.5l8.5 15h-17z', SOFT),

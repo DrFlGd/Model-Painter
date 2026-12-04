@@ -51,3 +51,18 @@ export function measureLength(mm: number, u: LengthUnit = unit): string {
 export function sizeLengths(s: readonly number[], digits = 1, u: LengthUnit = unit): string {
   return `${s.map((v) => lengthNumber(v, digits, u)).join(' × ')} ${u}`;
 }
+
+/**
+ * A length as words: in millimetres as `mmText` writes it (each place keeps
+ * its own number of decimals), in inches as `formatLength` gives it.
+ */
+export function lengthWords(mm: number, mmText: string | number = mm, digits = 1, u: LengthUnit = unit): string {
+  return u === 'mm' ? `${mmText} mm` : formatLength(mm, digits, u);
+}
+
+/** Square millimetres in the unit: "800 mm²" (as `mmText` writes it) or "1.24 in²". */
+export function areaWords(mm2: number, mmText: string | number = mm2, u: LengthUnit = unit): string {
+  if (u === 'mm') return `${mmText} mm²`;
+  const in2 = mm2 / (MM_PER_INCH * MM_PER_INCH);
+  return `${in2.toFixed(in2 < 1 ? 3 : 2)} in²`;
+}

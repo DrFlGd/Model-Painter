@@ -23,6 +23,8 @@ import { mul3, quatOf3, transpose3 } from '../core/pose/mat4.ts';
 import { checkPlace, emptyPlace, fitOf, MAX_ATTACHMENTS, type Attachment, type Place } from '../core/pose/attach.ts';
 import { checkSavedList, deletePose, mergeSaved, poseOf, posesFor, savePose, type SavedPose } from '../core/pose/saved.ts';
 import type { SourceState } from '../core/working.ts';
+import { lengthUnit } from './units.ts';
+import { lengthBox } from './length-boxes.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -390,7 +392,9 @@ export class PoseTab {
         input.onchange = () => this.setPlace(a.id, set(Number(input.value) || 0), `Moving ${a.label}`);
         return input;
       };
-      const offsets = [0, 1, 2].map((d) => number(a.place.offset[d] * k, 1, `Along the bone's ${'XYZ'[d]} axis, mm`, (v) => { const o = [...a.place.offset] as Place['offset']; o[d] = v / k; return { ...a.place, offset: o }; }));
+      const offsets = [0, 1, 2].map((d) => number(a.place.offset[d] * k, 1, `Along the bone's ${'XYZ'[d]} axis, in ${lengthUnit() === 'in' ? 'inches' : 'mm'}`, (v) => { const o = [...a.place.offset] as Place['offset']; o[d] = v / k; return { ...a.place, offset: o }; }));
+      // the offsets shown and typed in the unit chosen in Preferences, kept in mm (length-boxes.ts)
+      for (const o of offsets) lengthBox(o as HTMLInputElement);
       const turns = [0, 1, 2].map((d) => number(a.place.rotate[d], 5, `About the bone's ${'XYZ'[d]} axis, degrees`, (v) => { const r = [...a.place.rotate] as Place['rotate']; r[d] = v; return { ...a.place, rotate: r }; }));
       const scale = number(a.place.scale, 0.1, 'Its size, times', (v) => ({ ...a.place, scale: v > 0 ? v : 1 }));
       const remove = h('button', { type: 'button', title: 'Take it off', 'aria-label': 'Take it off' }, '×');
@@ -398,7 +402,7 @@ export class PoseTab {
       return h('li', { class: 'attach' },
         h('div', { class: 'attach-head' }, h('b', null, a.label), h('small', { class: 'muted' }, plural(a.model.mesh.triangles.length / 3, 'face')), remove),
         bone,
-        h('div', { class: 'attach-nums' }, h('span', null, 'Offset mm'), ...offsets),
+        h('div', { class: 'attach-nums' }, h('span', null, `Offset ${lengthUnit()}`), ...offsets),
         h('div', { class: 'attach-nums' }, h('span', null, 'Turn °'), ...turns),
         h('div', { class: 'attach-nums' }, h('span', null, 'Scale'), scale));
     }));

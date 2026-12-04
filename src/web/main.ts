@@ -102,13 +102,17 @@ import { ScenePanel } from './scene-panel.ts';
 import type { BadgeGo, SceneFacts } from './scene-badges.ts';
 import { bed, onPrinter } from './printer.ts';
 import { installPreferences, showPreferences, startPreferences, toggleDarkTheme, toggleOrthographic } from './preferences.ts';
-import { fromUnit, lengthNumber, lengthUnit, sizeLengths } from './units.ts';
+import { formatLength, lengthNumber, lengthUnit, sizeLengths } from './units.ts';
 import { mouseHint } from './mouse-presets.ts';
+import { notify, notifyFailure, setNoticeHost } from './notices.ts';
+import { setupLengthBoxes } from './length-boxes.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
 
 registerThreeImporters();
+// number boxes of lengths show and take the unit chosen in Preferences (length-boxes.ts)
+setupLengthBoxes();
 setBrowserDecoder(browserDecoder);
 // every section of the tabs a fold (shell.ts), before anything keeps hold of the sections
 foldSections($('panel'));
@@ -237,6 +241,27 @@ $('progress-stop').onclick = () => stopping?.();
 const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+// notices over the view (notices.ts) write the status bar too, and their "Go to" changes workspace
+setNoticeHost({ status, go: (t) => setTab(t) });
+/**
+ * Undo for a result's notice: takes back the step the job just kept (once
+ * the job is done, whichever way it was kept), if it is still the last one.
+ */
+function undoPaintNext(): () => void {
+  const at = paint?.position;
+  return () => {
+    if (paint && paint.position === at && paint.canUndo) undoAny();
+    else status('That is not the last step any more: undo it from History.');
+  };
+}
+function undoNext(): () => void {
+  let step: unknown;
+  queueMicrotask(() => { step = timeline.lastDone(); });
+  return () => {
+    if (step && timeline.lastDone() === step) undoAny();
+    else status('That is not the last step any more: undo it from History.');
+  };
+}
 
 // ---------- the open model ----------
 type Use = 'texture' | 'colour' | 'vertex' | 'none';
@@ -445,7 +470,7 @@ async function openSource(src: FileSource) {
     model = await importModel(src);
   } catch (e) {
     progress(null);
-    status(`${src.name}: ${errorText(e)}`);
+    notifyFailure(`${src.name} couldn't be opened.`, e, { text: 'This file could not be read as a model.' });
     return;
   }
   await openModel(model, src.name);
@@ -558,8 +583,9 @@ function defaultScale(model: ImportedModel): { scale: number; note?: string } {
   if (mmFile ? size >= 1 && size <= 1000 : height >= 20 && height <= 300) return { scale: unit };
   const target = 150;
   const k = target / Math.max(1e-9, z1 - z0 > big * 0.05 ? z1 - z0 : big);
-  const real = height >= 1000 ? `${(height / 1000).toFixed(2)} m` : `${height.toFixed(height < 10 ? 2 : 0)} mm`;
-  return { scale: k, note: `It is ${real} tall in its file${mmFile && model.units !== 'mm' ? ' (taking its numbers as millimetres)' : ''}, so it was sized to ${target} mm tall. Set the size with Resize, at the top left of the view.` };
+  // in the unit chosen in Preferences (metres for a big one in millimetres)
+  const real = lengthUnit() === 'in' ? formatLength(height, height < 10 ? 2 : 0) : height >= 1000 ? `${(height / 1000).toFixed(2)} m` : `${height.toFixed(height < 10 ? 2 : 0)} mm`;
+  return { scale: k, note: `It is ${real} tall in its file${mmFile && model.units !== 'mm' ? ' (taking its numbers as millimetres)' : ''}, so it was sized to ${formatLength(target, 0)} tall. Set the size with Resize, at the top left of the view.` };
 }
 
 /** Puts the model at its print size and turn, standing on the plate, centred. `changed`: the person changed it (not only shown again). */
@@ -638,28 +664,19 @@ function place(l: Loaded): { lo: number[]; hi: number[] } {
 let sizeNow: [number, number, number] | null = null;
 /** Resize's boxes and line in the unit chosen (Preferences), and the popover over the view after them. */
 function writeSizes() {
-  const inches = lengthUnit() === 'in';
-  for (const id of ['size-height', 'size-width']) {
-    const box = document.getElementById(id) as HTMLInputElement | null;
-    if (!box) continue;
-    box.step = inches ? '0.1' : '1';
-    box.min = inches ? '0.05' : '1';
-    box.max = inches ? '80' : '2000';
-    const unit = box.parentElement?.querySelector('.unit');
-    if (unit) unit.textContent = lengthUnit();
-  }
+  // (the boxes show the unit themselves: length-boxes.ts)
   if (sizeNow) {
     const [w, d, ht] = sizeNow;
-    $<HTMLInputElement>('size-height').value = lengthNumber(ht, 1);
-    $<HTMLInputElement>('size-width').value = lengthNumber(w, 1);
+    $<HTMLInputElement>('size-height').value = ht.toFixed(1);
+    $<HTMLInputElement>('size-width').value = w.toFixed(1);
     $('size-info').textContent = `${sizeLengths([w, d, ht])} (width × depth × height).`;
   }
 }
 
 function resize(axis: 'height' | 'width') {
   if (!loaded) return;
-  // typed in the unit chosen (Preferences), kept in mm
-  const typed = num(axis === 'height' ? 'size-height' : 'size-width'), want = fromUnit(typed);
+  // typed in the unit chosen (Preferences), read in mm (length-boxes.ts)
+  const want = num(axis === 'height' ? 'size-height' : 'size-width');
   const P = loaded.model.mesh.positions;
   let lo = Infinity, hi = -Infinity;
   const d = axis === 'height' ? 2 : 0;
@@ -667,7 +684,7 @@ function resize(axis: 'height' | 'width') {
   if (!(want > 0) || !(hi > lo)) return;
   // (the size it is already, as near as the numbers go: no step)
   if (Math.abs(want - (hi - lo)) <= want * 1e-5) return;
-  const words = `${+typed.toFixed(lengthUnit() === 'in' ? 3 : 1)} ${lengthUnit()} ${axis === 'height' ? 'tall' : 'wide'}`;
+  const words = `${+lengthNumber(want, 1)} ${lengthUnit()} ${axis === 'height' ? 'tall' : 'wide'}`;
   placeStep({ label: `Resized to ${words}`, icon: 'resize' }, (l) => { l.scale *= want / (hi - lo); });
   stage.frame(new THREE.Box3().setFromObject(stage.content), true);
   status(`Sized to ${words}.`);
@@ -782,7 +799,7 @@ async function openPath(path: string) {
     await openSource(await diskSource(path));
   } catch (e) {
     progress(null);
-    status(`${baseName(path)}: ${errorText(e)}`);
+    notifyFailure(`${baseName(path)} couldn't be opened.`, e);
   }
 }
 
@@ -1255,10 +1272,14 @@ async function paintFromTextures() {
     if (r.notes.length) text += ' ' + r.notes.join(' ');
     $('paint-result').textContent = text;
     const replaced = handWork || stampsGone ? ` It replaced ${handWork ? 'the paint that was on it' : ''}${handWork && stampsGone ? ' and ' : ''}${stampsGone ? plural(stampsGone, 'stamp') : ''}: Undo brings ${handWork && !stampsGone ? 'it' : 'them'} back.` : '';
-    status((p.mixing ? 'Painted from the textures in colour mixes. Save it as a Bambu mixing 3MF (P3C), or touch it up on Paint.' : `Painted from the textures. Save it as a painted 3MF, or touch it up on Paint.`) + replaced);
+    notify(p.mixing ? 'Painted from the textures in colour mixes.' : 'Painted from the textures.', {
+      text: (p.mixing ? 'Save it as a Bambu mixing 3MF (P3C), or touch it up on Paint.' : 'Save it as a painted 3MF, or touch it up on Paint.') + replaced,
+      undo: undoPaintNext(),
+    });
     texturePaintEdits = paintEdits;
   } catch (e) {
-    status(e instanceof Cancelled ? 'Painting stopped.' : `Painting from the textures failed: ${errorText(e)}`);
+    if (e instanceof Cancelled) status('Painting stopped.');
+    else notifyFailure('Painting from the textures failed.', e, { text: 'Nothing was painted.' });
   } finally {
     progress(null);
     updateButtons();
@@ -1348,9 +1369,10 @@ async function paintMaterial(m: number, p: TexturePlan) {
     if (stampsGone) text += ` ${plural(stampsGone, 'stamp')} on it went: Undo brings ${stampsGone === 1 ? 'it' : 'them'} back.`;
     if (r.notes.length) text += ' ' + r.notes.join(' ');
     result.textContent = text;
-    status(`${what} painted from its texture. Undo takes it off.${merged.mixing ? ' Save it as a Bambu mixing 3MF (P3C).' : ''}`);
+    notify(`${what} painted from its texture.`, { text: merged.mixing ? 'Save it as a Bambu mixing 3MF (P3C).' : undefined, undo: undoPaintNext() });
   } catch (e) {
-    status(e instanceof Cancelled ? 'Painting stopped.' : `Painting ${what} failed: ${errorText(e)}`);
+    if (e instanceof Cancelled) status('Painting stopped.');
+    else notifyFailure(`Painting ${what} failed.`, e, { text: 'Nothing was painted.' });
   } finally {
     progress(null);
     updateButtons();
@@ -2036,9 +2058,14 @@ async function runFinish() {
     const out = await watertightNow((f, m) => progress(m, f));
     recordStep('making it watertight', before, { label: 'Made watertight', icon: 'watertight' });
     const secs = (performance.now() - t0) / 1000;
-    status(`Watertight in ${secs.toFixed(1)} s: ${plural(loaded!.model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. Original under the view shows the model as you opened it, to compare.`);
+    notify('Made watertight.', {
+      text: `${plural(loaded!.model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''} (${secs.toFixed(1)} s). Original under the view shows the model as opened.`,
+      log: `Watertight in ${secs.toFixed(1)} s: ${plural(loaded!.model.mesh.triangles.length / 3, 'triangle')}${out.shells > 1 ? `, ${out.shells} separate pieces` : ''}. Original under the view shows the model as you opened it, to compare.`,
+      undo: undoNext(),
+    });
   } catch (e) {
-    status(e instanceof Cancelled ? 'Making it watertight stopped.' : `It couldn't be made watertight: ${errorText(e)}`);
+    if (e instanceof Cancelled) status('Making it watertight stopped.');
+    else notifyFailure("It couldn't be made watertight.", e, { text: 'The model is as it was.' });
   } finally {
     // the edited model made before stays the one worked on
     if (shown === 'original' && other) show('finished');
@@ -2151,7 +2178,7 @@ async function applyRepair(op: RepairOp): Promise<boolean> {
     const sent = cur.paint ? (stamped?.records.length ? unstamped(cur.paint, stamped.under) : { colour: cur.paint.faceMaterial.slice(), codes: new Map(cur.paint.codes) }) : null;
     const out = await jobs.repair(l.model.faceGroup, op, sent, baseMaterial, (f, m) => progress(m, lo + f * (1 - lo)), finishSettings().sheet);
     if (!out.changed) {
-      status(`${made ? 'Made watertight. ' : ''}Nothing to change: ${out.notes.join(' ')} The edited model is as it was.`);
+      notify('Nothing to change.', { text: `${made ? 'Made watertight. ' : ''}${out.notes.join(' ')}`, log: `${made ? 'Made watertight. ' : ''}Nothing to change: ${out.notes.join(' ')} The edited model is as it was.` });
       return false;
     }
     progress('Showing it…', 0.99);
@@ -2168,12 +2195,16 @@ async function applyRepair(op: RepairOp): Promise<boolean> {
     applied = true;
     recipePanel?.repaired(op);
     const secs = (performance.now() - t0) / 1000;
-    status(`${what}${made ? ', after making it watertight' : ''} (${secs.toFixed(1)} s). ${out.notes.join(' ')} Undo, or Undo last under Model steps on History, takes it back.`);
+    notify(`${what}${made ? ', after making it watertight' : ''}.`, {
+      text: `${out.notes.join(' ')} (${secs.toFixed(1)} s)`.trim(),
+      log: `${what}${made ? ', after making it watertight' : ''} (${secs.toFixed(1)} s). ${out.notes.join(' ')} Undo, or Undo last under Model steps on History, takes it back.`,
+      undo: undoNext(),
+    });
     return true;
   } catch (e) {
     const why = errorText(e);
     if (e instanceof Cancelled) status(first && !made ? 'Making it watertight stopped.' : made ? 'Made watertight; the repair stopped.' : 'The repair stopped: the edited model is as it was.');
-    else status(first && !made ? `It couldn't be made watertight: ${why}` : made ? `Made watertight, but the repair couldn't be made: ${why}` : `The repair couldn't be made: ${why}`);
+    else notifyFailure(first && !made ? "It couldn't be made watertight." : made ? "Made watertight, but the repair couldn't be made." : "The repair couldn't be made.", e, { text: made ? undefined : 'The model is as it was.', log: first && !made ? `It couldn't be made watertight: ${why}` : made ? `Made watertight, but the repair couldn't be made: ${why}` : `The repair couldn't be made: ${why}` });
     return false;
   } finally {
     // the edited model stays the one worked on
@@ -2265,12 +2296,17 @@ async function applyCut(settings: CutSettings, cuts: CutAsMade[]): Promise<strin
     cut.cutDone(out.notes);
     const secs = (performance.now() - t0) / 1000;
     const skipped = out.joints.reduce((a, j) => a + j.skipped, 0);
-    status(`${what.split(',')[0]} in ${secs.toFixed(1)} s${made ? ', after making it watertight' : ''}${skipped ? `; ${plural(skipped, 'place')} left flat (see Cut)` : ''}. The pieces are parts of the model now, listed in Scene; Undo takes the cut back, and Each piece under Export saves them.`);
+    notify(`${what.split(',')[0]}${made ? ', after making it watertight' : ''}.`, {
+      tone: skipped ? 'warn' : 'done',
+      text: `${skipped ? `${plural(skipped, 'joint')} left flat: there was no room for ${skipped === 1 ? 'it' : 'them'}. ` : ''}The pieces are listed in Scene; Each piece under Export saves them.`,
+      log: `${what.split(',')[0]} in ${secs.toFixed(1)} s${made ? ', after making it watertight' : ''}${skipped ? `; ${plural(skipped, 'place')} left flat (see Cut)` : ''}. The pieces are parts of the model now, listed in Scene; Undo takes the cut back, and Each piece under Export saves them.`,
+      undo: undoNext(),
+    });
     return out.notes;
   } catch (e) {
     const why = errorText(e);
     if (e instanceof Cancelled) status(first && !made ? 'Making it watertight stopped.' : made ? 'Made watertight; cutting stopped.' : 'Cutting stopped: the model is as it was.');
-    else status(first && !made ? `It couldn't be made watertight: ${why}` : `It couldn't be cut: ${why}`);
+    else notifyFailure(first && !made ? "It couldn't be made watertight." : "It couldn't be cut.", e, { text: 'The model is as it was.', log: first && !made ? `It couldn't be made watertight: ${why}` : `It couldn't be cut: ${why}` });
     return null;
   } finally {
     if (shown === 'original' && other) show('finished');
@@ -2359,6 +2395,7 @@ function unstamped(p: PaintView, under: Map<number, FaceState>): { colour: Uint8
 /** Whether a stamp is raised or sunk (its layers or border), so relief made it part of the shape. */
 const hasRelief = (r: StampRecord) => !!r.relief?.some((x) => x !== 0) || !!r.border?.relief;
 const reliefTab: ReliefTab = new ReliefTab({
+  undoNext,
   stage, jobs,
   target: () => (loaded ? { id: loaded.id, model: loaded.model, paint, stamps: stamps.stackOf(paint), watertight: shown === 'finished' } : null),
   hasWatertight: () => !!finishedSlot(),
@@ -4015,7 +4052,7 @@ function exportName(): string {
 async function save(name: string, parts: Uint8Array[]): Promise<boolean> {
   if (desktop) {
     const where = await saveFile(name, join(parts));
-    if (where) status(`Saved ${where}.`);
+    if (where) notify(`Saved ${baseName(where)}.`, { log: `Saved ${where}.` });
     return !!where;
   }
   const url = URL.createObjectURL(new Blob(parts as BlobPart[]));
@@ -4024,7 +4061,7 @@ async function save(name: string, parts: Uint8Array[]): Promise<boolean> {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  status(`Saved ${name}.`);
+  notify(`Saved ${name}.`);
   return true;
 }
 
@@ -4061,10 +4098,11 @@ async function savePieces(format: PieceFormat): Promise<boolean> {
   if (exportWhat !== 'pieces' || !cut.pieces) return false;
   try {
     const done = await cut.save(format, exportName(), { thumbnail: $<HTMLInputElement>('export-thumb').checked, depth: splitDepth(), baked: !$<HTMLInputElement>('export-keep').checked, oneFile: $<HTMLInputElement>('export-one').checked });
-    if (done) $('export-info').textContent = done;
+    if (done) { $('export-info').textContent = done; notify('The pieces are saved.', { text: done }); }
   } catch (e) {
     const msg = errorText(e);
-    status(format === 'split' && /manifold|closed|NotManifold|wound/i.test(msg) ? `Split by colour failed on a piece: ${msg}` : `The pieces couldn't be saved: ${msg}`);
+    if (format === 'split' && /manifold|closed|NotManifold|wound/i.test(msg)) notifyFailure('Split by colour failed on a piece.', e, { text: 'A piece has holes or loose edges. The painted 3MF works for any piece.', log: `Split by colour failed on a piece: ${msg}` });
+    else notifyFailure("The pieces couldn't be saved.", e, { log: `The pieces couldn't be saved: ${msg}` });
   }
   updateButtons();
   return true;
@@ -4103,7 +4141,7 @@ $('export-3mf').onclick = async () => {
           : 'In the slicer give filament n the colour shown under Filaments (the file says it, but the slicers keep their own filament colours).');
     }
   } catch (e) {
-    status(`The 3MF couldn't be written: ${errorText(e)}`);
+    notifyFailure("The 3MF couldn't be saved.", e, { log: `The 3MF couldn't be written: ${errorText(e)}` });
   } finally { progress(null); }
 };
 
@@ -4150,7 +4188,7 @@ $('export-mixing').onclick = async () => {
         + 'Open it as a project, check the five spools match yours, then slice. Mix recipes from Bambu Studio.';
     }
   } catch (e) {
-    status(`The colour mixing 3MF couldn't be written: ${errorText(e)}`);
+    notifyFailure("The colour mixing 3MF couldn't be saved.", e, { log: `The colour mixing 3MF couldn't be written: ${errorText(e)}` });
   } finally { progress(null); }
 };
 
@@ -4199,11 +4237,13 @@ $('export-split').onclick = async () => {
     const bytes = await parts3mf(name, parts, palette, await thumbnail(), names);
     progress(null);
     if (await save(`${name} by colour.3mf`, bytes)) {
-      $('export-info').textContent = `${plural(parts.length, 'part')}, one per colour, each ${splitDepth()} mm deep under its paint.` + (split.warnings.length ? ` ${split.warnings.join('; ')}.` : '');
+      $('export-info').textContent = `${plural(parts.length, 'part')}, one per colour, each ${formatLength(splitDepth(), 2)} deep under its paint.` + (split.warnings.length ? ` ${split.warnings.join('; ')}.` : '');
     }
   } catch (e) {
     const msg = errorText(e);
-    status(/manifold|closed|NotManifold|wound/i.test(msg) ? 'Split by colour needs a closed model (no holes or loose edges). The painted 3MF works for any model.' : e instanceof Cancelled ? 'Split by colour stopped.' : `Split by colour failed: ${msg}`);
+    if (e instanceof Cancelled) status('Split by colour stopped.');
+    else if (/manifold|closed|NotManifold|wound/i.test(msg)) notify('Split by colour needs a watertight model.', { tone: 'warn', text: 'The model has holes or loose edges. Make watertight on Repair closes them; the painted 3MF works for any model.', go: { name: 'Repair', tab: 'repair' }, log: 'Split by colour needs a closed model (no holes or loose edges). The painted 3MF works for any model.' });
+    else notifyFailure('Split by colour failed.', e, { log: `Split by colour failed: ${msg}` });
   } finally { progress(null); }
 };
 
@@ -4410,10 +4450,10 @@ async function saveToLibrary(asNew: boolean): Promise<boolean> {
       savedEdits = at;
     }
     lastSave = performance.now();
-    status(`Saved ${meta.name} to the library (${(bytes.length / 1e6).toFixed(1)} MB).`);
+    notify(`Saved ${meta.name} to the library.`, { log: `Saved ${meta.name} to the library (${(bytes.length / 1e6).toFixed(1)} MB).` });
     return true;
   } catch (e) {
-    status(`It couldn't be saved to the library: ${errorText(e)}`);
+    notifyFailure("It couldn't be saved to the library.", e, { text: 'Save project as a file under Export keeps it instead.', log: `It couldn't be saved to the library: ${errorText(e)}` });
     return false;
   } finally {
     saving = false;
@@ -4432,7 +4472,7 @@ async function saveProjectFile() {
     progress(null);
     await save(`${exportName()}${PROJECT_EXTENSION}`, [bytes]);
   } catch (e) {
-    status(`The project couldn't be written: ${errorText(e)}`);
+    notifyFailure("The project couldn't be saved.", e, { log: `The project couldn't be written: ${errorText(e)}` });
   } finally { progress(null); }
 }
 
@@ -4447,6 +4487,8 @@ $('autosave').addEventListener('change', () => {
   renderProject();
 });
 
+/** Whether the last autosave failed (its notice is shown once until one works). */
+let autosaveFailed = false;
 /** Saves the work to the library when it changed: after a pause in the changes, or at least every two minutes while they go on (`now`: at once). */
 async function autosave(now = false) {
   if (!autosaveOn || !loaded || saving || jobs.busy || stroke || edits === savedEdits) return;
@@ -4467,10 +4509,14 @@ async function autosave(now = false) {
       savedEdits = at;
     }
     lastSave = performance.now();
+    autosaveFailed = false;
     renderProject();
   } catch (e) {
     lastSave = performance.now(); // not again at once
-    status(`Autosave failed: ${errorText(e)}`);
+    // said once, until an autosave works again
+    if (!autosaveFailed) notifyFailure('Autosave failed.', e, { text: 'Your work is not kept in the library. Save it as a project file to be safe.', buttons: [{ label: 'Save project file', icon: 'save', run: () => void saveProjectFile() }], log: `Autosave failed: ${errorText(e)}` });
+    else status(`Autosave failed: ${errorText(e)}`);
+    autosaveFailed = true;
   } finally { saving = false; }
 }
 setInterval(() => void autosave(), 4000);
@@ -4521,12 +4567,12 @@ async function openProjectBytes(bytes: Uint8Array, name: string, from?: { meta: 
   status(`Opening ${name}…`);
   await frame();
   let p: Project;
-  try { p = await readProject(bytes); } catch (e) { progress(null); status(`${name}: ${errorText(e)}`); return; }
+  try { p = await readProject(bytes); } catch (e) { progress(null); notifyFailure(`${name} couldn't be opened.`, e, { text: 'It is not a project this app can read.', log: `${name}: ${errorText(e)}` }); return; }
   try {
     await openProject(p);
   } catch (e) {
     progress(null);
-    status(`${name} couldn't be opened: ${errorText(e)}`);
+    notifyFailure(`${name} couldn't be opened.`, e, { log: `${name} couldn't be opened: ${errorText(e)}` });
     return;
   }
   project = from
@@ -4537,7 +4583,10 @@ async function openProjectBytes(bytes: Uint8Array, name: string, from?: { meta: 
   lastSave = performance.now();
   renderProject();
   const what = from?.version ? `${from.meta.name} as saved ${new Date(from.version.at).toLocaleString()}` : from ? from.meta.name : name;
-  status(`${what} is open as it was saved${p.finished?.model.pieces?.length ? ', cut into its pieces' : p.cut?.result ? '. Its pieces were cut by an older Model Workshop: Cut it on Cut makes them again, as a step in History' : ''}.`);
+  const log = `${what} is open as it was saved${p.finished?.model.pieces?.length ? ', cut into its pieces' : p.cut?.result ? '. Its pieces were cut by an older Model Workshop: Cut it on Cut makes them again, as a step in History' : ''}.`;
+  // pieces an older version cut are not kept: Cut it makes them again
+  if (!p.finished?.model.pieces?.length && p.cut?.result) notify(`${what} is open as it was saved.`, { tone: 'warn', text: 'Its pieces were cut by an older Model Workshop. Cut it on Cut makes them again.', go: { name: 'Cut', tab: 'cut' }, log });
+  else status(log);
 }
 
 /**
@@ -5038,7 +5087,7 @@ variants = new VariantsPanel({
   open: async (files, name, id) => {
     if (jobs.busy) jobs.cancel();
     let p: Project;
-    try { p = projectFromFiles(files); } catch (e) { status(`${name} couldn't be opened: ${errorText(e)}`); return false; }
+    try { p = projectFromFiles(files); } catch (e) { notifyFailure(`${name} couldn't be opened.`, e, { log: `${name} couldn't be opened: ${errorText(e)}` }); return false; }
     // the view stays where it is, to see what changed
     const eye = stage.camera.position.clone(), target = stage.controls.target.clone();
     progress(`Opening ${name}…`, 0.05);
@@ -5046,7 +5095,7 @@ variants = new VariantsPanel({
     // a step of History: Undo puts back the work left, the variant open before and the Cut tab's planes
     const before = holdWork(), planes = cut.planesState();
     const was = { id: variants?.open ?? null, changed: !!variants?.changed };
-    try { await openProject(p, true); } catch (e) { progress(null); status(`${name} couldn't be opened: ${errorText(e)}`); return false; }
+    try { await openProject(p, true); } catch (e) { progress(null); notifyFailure(`${name} couldn't be opened.`, e, { log: `${name} couldn't be opened: ${errorText(e)}` }); return false; }
     const step = recordStep(`opening ${name}`, before, { label: `Opened ${name}`, icon: 'variants' });
     if (step?.shape) { step.shape.planes = { before: planes, after: cut.planesState() }; step.shape.variant = { before: was, after: id ?? null }; }
     stage.camera.position.copy(eye);

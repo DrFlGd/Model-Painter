@@ -697,7 +697,7 @@
           </div>
           <div class="step" data-fold="remesh-colours" data-rail-group="relief">
             <h2 data-icon="relief">Colour-based texture</h2>
-            <p class="small muted">Each colour raised (+) or sunk (−) by its height in mm, its walls standing square to the surface in its own colour.</p>
+            <p class="small muted">Each colour raised (+) or sunk (−) by its height, its walls standing square to the surface in its own colour.</p>
             <div id="relief-need" class="hidden">
               <p id="relief-need-text" class="small warn">Colour-based texture and Bump mesh are made on the edited model.</p>
               <div class="actions"><button type="button" id="relief-go-finish">To Repair</button></div>
@@ -779,7 +779,7 @@
                 <div class="popover hidden" id="pop-rotate" role="dialog" aria-label="Rotate">
                   <h3 class="popover-title">Rotate</h3>
                   <div id="orient-slot"></div>
-                  <div class="row"><button id="turn-reset" disabled title="Back to the way up it came in, at its size now">As it came</button></div>
+                  <div class="row"><button id="turn-reset" data-icon="reset" data-icon-size="18" disabled title="As it came: back to the way up it was opened, at the size it is now">As it came</button></div>
                   <p class="small muted">It always stands on the plate. Paint stays where it is when the model is rotated, flipped or resized.</p>
                 </div>
               </div>
@@ -787,10 +787,10 @@
                 <button type="button" id="tool-flip" class="tool-button icon" data-icon="flip" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-flip" aria-label="Flip" title="Flip: a quarter turn round X, Y or Z" disabled></button>
                 <div class="popover hidden" id="pop-flip" role="dialog" aria-label="Flip">
                   <h3 class="popover-title">Flip</h3>
-                  <div class="row turn">
-                    <button id="turn-x" disabled title="A quarter turn round the X axis">Flip X</button>
-                    <button id="turn-y" disabled title="A quarter turn round the Y axis">Flip Y</button>
-                    <button id="turn-z" disabled title="A quarter turn round the Z axis (up)">Flip Z</button>
+                  <div class="row turn orient-tiles">
+                    <button id="turn-x" class="orient-tile" data-icon="flipX" data-icon-size="32" data-axis="x" disabled aria-label="Flip X" title="Flip round X: a quarter turn, the top tips to the front"><span class="axis-tag" aria-hidden="true">X</span></button>
+                    <button id="turn-y" class="orient-tile" data-icon="flipY" data-icon-size="32" data-axis="y" disabled aria-label="Flip Y" title="Flip round Y: a quarter turn, the top tips to the right"><span class="axis-tag" aria-hidden="true">Y</span></button>
+                    <button id="turn-z" class="orient-tile" data-icon="flipZ" data-icon-size="32" data-axis="z" disabled aria-label="Flip Z" title="Flip round Z: a quarter turn, as on a turntable"><span class="axis-tag" aria-hidden="true">Z</span></button>
                   </div>
                 </div>
               </div>
@@ -838,6 +838,8 @@
               <button type="button" class="labelled" id="select-keep" data-icon="keepOnly" data-icon-size="18" title="Keep only this: take every face off the model but those selected" disabled>Keep only</button>
             </div>
           </div>
+          <!-- the middle of the top of the view: the Apply and Cancel bar (apply-bar.ts) -->
+          <div class="view-centre" id="view-centre"></div>
           <div class="view-corner view-cube" id="views" role="group" aria-label="The view">
             <div class="cube-faces">
               <button type="button" class="cube-face" data-view="front" title="From the front (numpad 1)">Front</button>
@@ -878,7 +880,7 @@
               <button type="button" data-dir="free" title="Free cut: turn it on its rings, slide it by its yellow middle">Free cut</button>
             </div>
             <div class="field" id="cut-position-row" title="Where the cut is: drag its arrow or the plane in the view, or type it">
-              <span id="cut-position-label">Position</span><span class="val"><input type="number" id="cut-position-num" step="0.5" aria-label="Position, in mm" /><span class="unit">mm</span></span>
+              <span id="cut-position-label">Position</span><span class="val"><input type="number" id="cut-position-num" step="0.5" aria-label="Position" /><span class="unit">mm</span></span>
             </div>
             <input type="range" id="cut-position" min="-50" max="50" step="0.5" value="0" aria-label="Position" />
             <div class="cut-angles hidden" id="cut-angles" role="group" aria-label="Turn round X, Y and Z" title="Turn the cut round one axis: drag its ring in the view (5° steps), or type the angle">
@@ -931,6 +933,8 @@
           <g data-axis="z" class="axis axis-z"><line x1="0" y1="0" x2="0" y2="-30" /><circle cx="0" cy="-30" r="8" /><text x="0" y="-30">Z</text></g>
         </svg>
         <div class="stage-bottom">
+          <!-- notices (notices.ts): at the bottom right of the view, over the bars under it, out of the way of the model -->
+          <div class="notices" id="notices" role="region" aria-label="Notices"></div>
           <div class="handles-bar tool-group hidden" id="handles-bar" role="group" aria-label="Move, turn or size the parts selected">
             <div class="segmented handles-modes" id="handles-modes" role="group" aria-label="Handles">
               <button type="button" data-handles="move" data-icon="move" aria-pressed="false" aria-label="Move" title="Move: arrows along X, Y and Z (W)"></button>
@@ -958,7 +962,7 @@
               <button type="button" data-axis="z" aria-pressed="false" title="Cut across Z: from the bottom to the top">Z</button>
             </div>
             <input type="range" id="section-pos" min="0" max="100" step="0.1" value="50" aria-label="Where it cuts" title="Where it cuts, across the model" />
-            <span class="val"><input type="number" id="section-pos-num" min="0" max="100" step="0.1" value="50" aria-label="Where it cuts, in mm" /><span class="unit">mm</span></span>
+            <span class="val"><input type="number" id="section-pos-num" min="0" max="100" step="0.1" value="50" aria-label="Where it cuts" /><span class="unit">mm</span></span>
             <button type="button" id="section-flip" data-icon="flip" title="Flip: keep the other side">Flip</button>
             <label class="check section-cap" title="Fill the cut so walls read as solid: the inside of the model drawn in a hatched tint"><input type="checkbox" id="section-cap" checked /><span>Show the cut face</span></label>
           </div>
@@ -1113,11 +1117,16 @@
     <!-- ============ The status bar: what happened, the mouse and keys for the tool in use, the model's numbers ============ -->
     <footer class="statusbar" id="statusbar">
       <div class="status-left">
+        <button type="button" id="status-log-open" class="icon status-log-open" data-icon="history" data-icon-size="16" aria-haspopup="dialog" aria-expanded="false" aria-controls="status-log" aria-label="Messages" title="Messages: everything the app has said, newest first"></button>
         <p id="status" class="status" aria-live="polite">Open a model to start.</p>
         <span id="view-hint" class="view-hint" aria-hidden="true"></span>
       </div>
       <span id="select-stats" class="select-stats hidden"></span>
       <span id="model-stats" class="model-stats"></span>
+      <div class="popover status-log hidden" id="status-log" role="dialog" aria-label="Messages">
+        <h3 class="popover-title">Messages</h3>
+        <ol id="status-log-list" class="status-log-list"></ol>
+      </div>
     </footer>
   </div>
   <script type="module" src="/src/web/main.ts"></script>

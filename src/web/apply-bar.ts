@@ -63,10 +63,12 @@ export class ApplyBar {
       notes);
     this.parts = { icon, name, text, bar, fill, stop, apply, cancel, notes };
     decorateIcons(this.el);
-    // over the view, between the bar on the left and the view's own tools on the right
+    // over the view, in the middle between the bar on the left and the view's own tools on the right, over the notices
+    const centre = document.getElementById('view-centre');
     const tools = document.querySelector('.stage-tools');
     const corner = document.getElementById('views');
-    if (tools && corner && corner.parentElement === tools) tools.insertBefore(this.el, corner); else (tools ?? document.body).append(this.el);
+    if (centre) centre.prepend(this.el);
+    else if (tools && corner && corner.parentElement === tools) tools.insertBefore(this.el, corner); else (tools ?? document.body).append(this.el);
     window.addEventListener('keydown', (e) => {
       if (this.now !== 'preview' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
       if (e.key === 'Enter' && !typing(e.target) && !(e.target as HTMLElement)?.closest?.('button, a, summary, [role^="menuitem"]')) { e.preventDefault(); this.actions?.apply(); }

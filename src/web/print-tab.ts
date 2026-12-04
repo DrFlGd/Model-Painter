@@ -5,6 +5,7 @@
 // orient.ts), drawn over the model, a way to hollowing on the Finish tab, and
 // plates (plate-view.ts).
 
+import { lengthNumber, lengthUnit, lengthWords } from './units.ts';
 import * as THREE from 'three';
 import type { Stage } from './stage.ts';
 import { h, hex } from './prepare-image.ts';
@@ -231,8 +232,8 @@ export class PrintTab {
       const text = pauseText(this.bands, p.layer, (c) => this.host.nameOf(c), plan.z0);
       const pauses = bandPauses(this.bands, plan.z0);
       this.out.bands.replaceChildren(
-        h('ul', { class: 'bands', id: 'bands-list' }, ...this.bands.map((b) => h('li', null, this.colourChip(b.colour), ` ${(b.from - plan.z0).toFixed(2)} to ${(b.to - plan.z0).toFixed(2)} mm: colour ${b.colour + 1}, ${this.host.nameOf(b.colour)}`))),
-        h('p', { class: 'small' }, pauses.length ? `${pauses.length} pause${pauses.length === 1 ? '' : 's'}: ${pauses.map((x) => `layer ${x.layer} (${x.z.toFixed(2)} mm)`).join(', ')}.` : 'One colour all the way: no pauses.'),
+        h('ul', { class: 'bands', id: 'bands-list' }, ...this.bands.map((b) => h('li', null, this.colourChip(b.colour), ` ${lengthUnit() === 'in' ? lengthNumber(b.from - plan.z0, 2) : (b.from - plan.z0).toFixed(2)} to ${lengthWords(b.to - plan.z0, (b.to - plan.z0).toFixed(2), 2)}: colour ${b.colour + 1}, ${this.host.nameOf(b.colour)}`))),
+        h('p', { class: 'small' }, pauses.length ? `${pauses.length} pause${pauses.length === 1 ? '' : 's'}: ${pauses.map((x) => `layer ${x.layer} (${lengthWords(x.z, x.z.toFixed(2), 2)})`).join(', ')}.` : 'One colour all the way: no pauses.'),
         h('div', { class: 'row' },
           h('button', { type: 'button', id: 'bands-paint', title: 'Paints the model in these bands, so it looks as it will print (undo brings the paint back)', onclick: () => {
             const b = paintBands(painted.mesh, this.bands);
@@ -276,7 +277,7 @@ export class PrintTab {
       this.walls = { red, amber, nozzle, mesh };
       this.onChecked?.();
       this.out.checks.replaceChildren(h('p', { class: `small ${red ? 'warn' : 'ok'}`, id: 'walls-result' }, drawn
-        ? `${red ? `${red.toLocaleString()} triangle${red === 1 ? '' : 's'} thinner than the ${nozzle} mm nozzle (red, thinnest ${thinnest.toFixed(2)} mm): those walls may not print. ` : ''}${amber ? `${amber.toLocaleString()} under two lines, ${2 * nozzle} mm (amber): weak.` : ''}`
+        ? `${red ? `${red.toLocaleString()} triangle${red === 1 ? '' : 's'} thinner than the ${nozzle} mm nozzle (red, thinnest ${lengthWords(thinnest, thinnest.toFixed(2), 2)}): those walls may not print. ` : ''}${amber ? `${amber.toLocaleString()} under two lines, ${2 * nozzle} mm (amber): weak.` : ''}`
         : `No wall is thinner than two lines of the ${nozzle} mm nozzle.`));
       this.host.status((this.out.checks.textContent ?? '').trim());
     } finally { this.host.progress(null); }

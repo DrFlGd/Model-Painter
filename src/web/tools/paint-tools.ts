@@ -7,6 +7,8 @@
 // hands every brush dab, fill and stamp through here (`dab`, `fill`,
 // `stamp`) so symmetry and protection apply to its own tools too.
 
+import { areaWords, lengthNumber, lengthUnit, lengthWords } from '../units.ts';
+import { lengthBox } from '../length-boxes.ts';
 import * as THREE from 'three';
 import type { Stage } from '../stage.ts';
 import type { PaintView } from '../paint-view.ts';
@@ -411,7 +413,7 @@ export class PaintTools {
     }, a));
     this.symOff = h('button', { type: 'button', id: 'sym-off', 'data-value': 'off', 'aria-pressed': 'true', title: 'Paint one side only', onclick: () => this.setMirrors([false, false, false], true) }, 'Off');
     this.symRows = AXES.map((a, i) => {
-      const input = h('input', { type: 'number', id: `sym-offset-${a.toLowerCase()}`, step: '0.5', value: '0', 'aria-label': `The ${a} mirror's plane, mm from the model's middle` });
+      const input = h('input', { type: 'number', id: `sym-offset-${a.toLowerCase()}`, step: '0.5', value: '0', 'aria-label': `The ${a} mirror's plane, from the model's middle` });
       const label = h('span', { title: `Moves the plane the mirror across ${a} is about: 0 is the middle of the model` }, `${a} plane from the middle`);
       const moved = () => { const v = Number(input.value); if (input.value !== '' && Number.isFinite(v)) { this.offsets[i] = v; this.symmetryChanged(); } };
       input.addEventListener('input', moved);
@@ -489,7 +491,7 @@ export class PaintTools {
       : t === 'corners' ? 'Corners paints the mirrored side too, where it faces the way the mirrored camera looks.'
       : 'Paints the mirrored side too, where the model has a surface there; the blue plane shows the mirror.';
     const moved = this.offsets.some((v) => v !== 0);
-    if (this.centreInfo) this.centreInfo.textContent = moved ? `Through the middle moved ${this.offsets.map((v) => v.toFixed(1)).join(', ')} mm.` : 'Through the middle of the model.';
+    if (this.centreInfo) this.centreInfo.textContent = moved ? `Through the middle moved ${this.offsets.map((v) => lengthNumber(v)).join(', ')} ${lengthUnit()}.` : 'Through the middle of the model.';
   }
 
   private renderRules() {
@@ -717,7 +719,7 @@ export class PaintTools {
     this.host.painted();
     let len = 0;
     for (let i = 3; i < pts.length; i += 3) len += Math.hypot(pts[i] - pts[i - 3], pts[i + 1] - pts[i - 2], pts[i + 2] - pts[i - 1]);
-    this.host.status(`A line ${len.toFixed(1)} mm long, ${width} mm wide: ${plural(n, 'triangle')} painted (${ms(t0)}).`);
+    this.host.status(`A line ${lengthWords(len, len.toFixed(1))} long, ${lengthWords(width)} wide: ${plural(n, 'triangle')} painted (${ms(t0)}).`);
     this.points = []; this.paths = [];
     this.lineInfo();
     this.drawOverlay();
@@ -865,7 +867,7 @@ export class PaintTools {
     paint.snapshot();
     const n = paintField(paint, symmetricField(field, this.transforms()), { faces, allow: this.allow(), minEdge: Math.max(0.03, Math.min(0.2, this.bandWidth.value() / 10)) });
     this.host.painted();
-    this.host.status(`A band ${this.bandWidth.value()} mm wide: ${plural(n, 'triangle')} painted (${ms(t0)}).`);
+    this.host.status(`A band ${lengthWords(this.bandWidth.value())} wide: ${plural(n, 'triangle')} painted (${ms(t0)}).`);
   }
 
   // ---------- Height and slope ----------
@@ -944,10 +946,12 @@ export class PaintTools {
       const colour = colourSelect(`height-band-${i}`, '');
       colour.fill(palette, (k) => this.host.colourName(k), Math.min(b.colour, palette.length - 1));
       colour.select.addEventListener('change', () => { b.colour = colour.value(); this.livePreview('height'); });
-      return h('div', { class: 'pt-band' }, h('span', null, 'From'), from, h('span', { class: 'unit' }, 'mm up'), colour.select,
+      // the height shown and typed in the unit chosen in Preferences, kept in mm (length-boxes.ts)
+      lengthBox(from as HTMLInputElement);
+      return h('div', { class: 'pt-band' }, h('span', null, 'From'), from, h('span', { class: 'unit' }, `${lengthUnit()} up`), colour.select,
         h('button', { type: 'button', class: 'icon', title: 'Remove this band', 'aria-label': 'Remove this band', onclick: () => { this.bands.splice(i, 1); this.renderBands(); this.livePreview('height'); } }, '✕'));
     }));
-    if (this.heightInfo) this.heightInfo.textContent = this.bands.length ? `The model is ${(hi - lo).toFixed(1)} mm tall. Each band runs from its height up to the next; below the lowest stays as it is.` : 'Add a band: everything above its height takes its colour.';
+    if (this.heightInfo) this.heightInfo.textContent = this.bands.length ? `The model is ${lengthWords(hi - lo, (hi - lo).toFixed(1))} tall. Each band runs from its height up to the next; below the lowest stays as it is.` : 'Add a band: everything above its height takes its colour.';
   }
 
   private runHeight() {
@@ -1139,7 +1143,7 @@ export class PaintTools {
     const c = this.smart.choices[this.smart.pick];
     const sel = new Uint8Array(paint.count);
     for (let i = 0; i < c.count; i++) sel[this.smart.order[i]] = 1;
-    this.setSelection(sel, `Part ${this.smart.pick + 1} of ${this.smart.choices.length}: ${plural(c.count, 'triangle')}, ${c.area.toFixed(0)} mm², edged by a fold of ${c.fold.toFixed(0)}° (${ms(t0)}). Smaller and Bigger step through the parts round it.`);
+    this.setSelection(sel, `Part ${this.smart.pick + 1} of ${this.smart.choices.length}: ${plural(c.count, 'triangle')}, ${areaWords(c.area, c.area.toFixed(0))}, edged by a fold of ${c.fold.toFixed(0)}° (${ms(t0)}). Smaller and Bigger step through the parts round it.`);
   }
 
   private stepPart(d: number) {
@@ -1203,8 +1207,8 @@ export class PaintTools {
     };
     return [this.cleanColour.el, this.cleanBy.el,
       h('div', { class: 'row' },
-        h('button', { type: 'button', id: 'clean-grow', onclick: () => run(`Colour ${this.cleanColour.value() + 1} grown by ${this.cleanBy.value()} mm`, (p) => growColour(p, this.cleanColour.value(), this.cleanBy.value(), { allow: this.allow(), faces: this.limitFaces() })) }, 'Grow'),
-        h('button', { type: 'button', id: 'clean-shrink', onclick: () => run(`Colour ${this.cleanColour.value() + 1} shrunk by ${this.cleanBy.value()} mm`, (p) => growColour(p, this.cleanColour.value(), -this.cleanBy.value(), { allow: this.allow(), faces: this.limitFaces() })) }, 'Shrink')),
+        h('button', { type: 'button', id: 'clean-grow', onclick: () => run(`Colour ${this.cleanColour.value() + 1} grown by ${lengthWords(this.cleanBy.value(), this.cleanBy.value(), 2)}`, (p) => growColour(p, this.cleanColour.value(), this.cleanBy.value(), { allow: this.allow(), faces: this.limitFaces() })) }, 'Grow'),
+        h('button', { type: 'button', id: 'clean-shrink', onclick: () => run(`Colour ${this.cleanColour.value() + 1} shrunk by ${lengthWords(this.cleanBy.value(), this.cleanBy.value(), 2)}`, (p) => growColour(p, this.cleanColour.value(), -this.cleanBy.value(), { allow: this.allow(), faces: this.limitFaces() })) }, 'Shrink')),
       this.cleanSmooth.el,
       h('div', { class: 'row' }, h('button', { type: 'button', id: 'clean-smooth-run', onclick: () => run('Borders smoothed', (p) => smoothBorders(p, this.cleanSmooth.value(), { allow: this.allow(), faces: this.limitFaces() })) }, 'Smooth borders')),
       this.cleanSpeck.el,

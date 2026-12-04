@@ -10,6 +10,9 @@ import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import type { Stage } from './stage.ts';
 import { h } from './prepare-image.ts';
+import { decorateIcons } from './icons.ts';
+import { lengthBox } from './length-boxes.ts';
+import { sizeLengths } from './units.ts';
 import { autoOrient, turnAbout, type Axis, type M3 } from '../core/orient.ts';
 import { BEDS, checkFit } from '../core/beds.ts';
 import type { IndexedMesh } from '../core/mesh.ts';
@@ -76,7 +79,8 @@ export class OrientTools {
       if (!Number.isFinite(a) || !a) return;
       host.turnBy(turnAbout(axis, a), `Rotated ${a}° round ${axis.toUpperCase()}.`);
     };
-    const free = h('button', { type: 'button', id: 'turn-free', 'aria-pressed': 'false', title: 'Rings in the view: drag one to rotate the model round that axis (5° steps)' }, 'Rotate in the view');
+    // Rotate in the view: a rings icon, lit while the rings show
+    const free = h('button', { type: 'button', id: 'turn-free', class: 'orient-icon', 'data-icon': 'rings', 'aria-pressed': 'false', 'aria-label': 'Rotate in the view', title: 'Rotate in the view: drag a ring round the model to rotate it round that axis (5° steps)' });
     free.onclick = () => this.setFree(!this.freeOn);
     this.info = h('p', { class: 'small muted', id: 'orient-info' });
     // Least support and Lay flat: icon buttons on the bar over the view, beside Resize, Rotate, Flip and Mirror
@@ -84,21 +88,31 @@ export class OrientTools {
     auto.onclick = () => this.autoOrient();
     // Lay flat: main.ts takes the tool up and puts it down (lay-flat-tool.ts)
     const flat = h('button', { type: 'button', id: 'turn-lay-flat', class: 'tool-button icon', 'data-icon': 'layFlat', 'aria-pressed': 'false', 'aria-label': 'Lay flat', title: 'Lay flat: click a face of the model and it turns so that face lies on the bed (Esc puts it down)', disabled: true });
-    const mirrorBtn = (axis: Axis, label: string, title: string) => h('button', { type: 'button', id: `mirror-${axis}`, title, onclick: () => host.mirror(axis) }, label);
-    // Rotate's menu: the angle round X, Y or Z, and the rings in the view
+    // Rotate's buttons: a curved arrow round each axis, in the axis's colour (X red, Y green, Z blue, as on the corner axes)
+    const AXIS_WORDS: Record<Axis, string> = { x: 'X (left to right)', y: 'Y (front to back)', z: 'Z (up)' };
+    const turnBtn = (axis: Axis) => h('button', {
+      type: 'button', id: `turn-any-${axis}`, class: `orient-icon axis-${axis}`, 'data-icon': `turn${axis.toUpperCase()}`, 'data-axis': axis,
+      'aria-label': `Rotate round ${axis.toUpperCase()}`, title: `Rotate round ${AXIS_WORDS[axis]} by the angle`, onclick: by(axis),
+    }, h('span', { class: 'axis-tag', 'aria-hidden': 'true' }, axis.toUpperCase()));
+    // Mirror's buttons: a shape and its mirror image across a line
+    const mirrorBtn = (axis: Axis, icon: string, label: string, title: string) => h('button', {
+      type: 'button', id: `mirror-${axis}`, class: 'orient-tile', 'data-icon': icon, 'data-icon-size': '28', 'data-axis': axis, title, onclick: () => host.mirror(axis),
+    }, h('span', null, label));
+    // Rotate's menu: the angle, a button round X, Y and Z, and the rings in the view
     this.element = h('div', { class: 'orient-tools', id: 'orient-tools' },
       h('div', { class: 'row turn-any' },
         h('span', { class: 'val' }, angle, h('span', { class: 'unit' }, '°')),
-        h('button', { type: 'button', id: 'turn-any-x', title: 'Rotate round X by the angle', onclick: by('x') }, 'X'),
-        h('button', { type: 'button', id: 'turn-any-y', title: 'Rotate round Y by the angle', onclick: by('y') }, 'Y'),
-        h('button', { type: 'button', id: 'turn-any-z', title: 'Rotate round Z (up) by the angle', onclick: by('z') }, 'Z')),
-      h('div', { class: 'row' }, free),
+        turnBtn('x'), turnBtn('y'), turnBtn('z'),
+        h('span', { class: 'sep', 'aria-hidden': 'true' }),
+        free),
       this.info);
     // Mirror's menu
-    this.mirrorElement = h('div', { class: 'row' },
-      mirrorBtn('x', 'Left–right', 'Mirror across X: left becomes right'),
-      mirrorBtn('y', 'Front–back', 'Mirror across Y: front becomes back'),
-      mirrorBtn('z', 'Up–down', 'Mirror across Z: the top becomes the bottom'));
+    this.mirrorElement = h('div', { class: 'row orient-tiles', id: 'mirror-tiles' },
+      mirrorBtn('x', 'mirror', 'Side to side', 'Mirror side to side (across X): left becomes right'),
+      mirrorBtn('y', 'mirrorY', 'Front to back', 'Mirror front to back (across Y): the front becomes the back'),
+      mirrorBtn('z', 'mirrorZ', 'Top to bottom', 'Mirror top to bottom (across Z): the top becomes the bottom'));
+    decorateIcons(this.element);
+    decorateIcons(this.mirrorElement);
     this.whichWayUp = [auto, flat];
 
     // ---------- the printer ----------
@@ -110,7 +124,10 @@ export class OrientTools {
       type: 'number', min: '20', max: '2000', step: '1', value: String(p.custom[i]), 'aria-label': label, id: `bed-custom-${i}`,
       onchange: (e: Event) => { const c = printer().custom.slice() as [number, number, number]; c[i] = Math.max(20, Number((e.target as HTMLInputElement).value) || c[i]); setPrinter({ custom: c }); },
     });
-    const customRow = h('div', { class: 'field sub', id: 'bed-custom-row' }, h('span', null, 'Width × depth × height'), h('span', { class: 'val bed-dims' }, size(0, 'Width'), '×', size(1, 'Depth'), '×', size(2, 'Height'), h('span', { class: 'unit' }, 'mm')));
+    const sizes = [size(0, 'Width'), size(1, 'Depth'), size(2, 'Height')], sizeUnit = h('span', { class: 'unit' }, 'mm');
+    const customRow = h('div', { class: 'field sub', id: 'bed-custom-row' }, h('span', null, 'Width × depth × height'), h('span', { class: 'val bed-dims' }, sizes[0], '×', sizes[1], '×', sizes[2], sizeUnit));
+    // shown and typed in the unit chosen in Preferences (length-boxes.ts)
+    for (const box of sizes) lengthBox(box as HTMLInputElement, sizeUnit);
     const nozzle = h('input', { type: 'number', id: 'nozzle', min: '0.1', max: '2', step: '0.05', value: String(p.nozzle) });
     nozzle.onchange = () => setPrinter({ nozzle: Math.max(0.1, Math.min(2, Number(nozzle.value) || 0.4)) });
     const show = h('input', { type: 'checkbox', id: 'bed-show', checked: p.showBed });
@@ -234,7 +251,7 @@ export class OrientTools {
     const tooBig = pieces?.filter((x) => !checkFit(x.size, b).fits) ?? [];
     this.fit.className = `small ${f.fits ? 'ok' : 'warn'}`;
     this.fit.textContent = (f.fits
-      ? `It fits on the ${b.name} (${b.size[0]} × ${b.size[1]} × ${b.height} mm)${f.turned ? ', turned a quarter round' : ''}.`
+      ? `It fits on the ${b.name} (${sizeLengths([b.size[0], b.size[1], b.height], 0)})${f.turned ? ', turned a quarter round' : ''}.`
       : `Too big for the ${b.name}: ${f.why}. Make it smaller, or cut it into pieces on Cut.`)
       + (pieces ? (tooBig.length ? ` Cut pieces too big for it: ${tooBig.map((x) => x.name).join(', ')}.` : ' Every cut piece fits laid flat.') : '');
     if (p.showBed && this.active) {

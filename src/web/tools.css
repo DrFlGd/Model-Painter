@@ -66,10 +66,9 @@
 /* its menus open under their buttons (placed by shell.ts) */
 .model-tools .popover { width: 284px; }
 .model-tools .popover .hint { margin-top: 10px; }
-#turn-free.active { background: var(--accent-soft); color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 
 /* ------------------------------------------------------------------ over the view: Apply and Cancel (apply-bar.ts) */
-.apply-bar { margin: 0 auto; width: min(460px, 100%); padding: 8px 8px 8px 12px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); font-size: 13px; }
+.apply-bar { width: 100%; padding: 8px 8px 8px 12px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); font-size: 13px; }
 .apply-bar.hidden { display: none; }
 .apply-bar[data-state='preview'] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
 .apply-main { display: flex; align-items: center; gap: 8px; }
@@ -134,3 +133,61 @@ canvas.picking-box { cursor: crosshair; }
 /* the status bar: how much is selected and hidden */
 .select-stats { flex: none; margin-left: auto; color: var(--accent-ink, var(--text)); font-variant-numeric: tabular-nums; }
 .select-stats.hidden { display: none; }
+
+/* ------------------------------------------------------------------ Rotate, Flip and Mirror's menus as pictures (item 5) */
+/* the axis letters in the axis colours (X red, Y green, Z blue, as on the corner axes and the handles) */
+.model-tools [data-axis='x'] { --axis: var(--axis-x); }
+.model-tools [data-axis='y'] { --axis: var(--axis-y); }
+.model-tools [data-axis='z'] { --axis: var(--axis-z); }
+.model-tools .axis-tag { font-size: 11px; font-weight: 700; color: var(--axis); }
+/* Rotate: the angle, then a curved arrow round each axis drawn in its colour, then the rings */
+.model-tools .turn-any { align-items: center; gap: 5px; flex-wrap: nowrap; }
+.model-tools .turn-any .val { flex: none; }
+.model-tools .turn-any #turn-angle { width: 58px; }
+.model-tools .popover .turn-any > button.orient-icon { flex: none; width: 38px; min-width: 38px; height: 34px; padding: 0; gap: 1px; }
+.model-tools .orient-icon.axis-x, .model-tools .orient-icon.axis-y, .model-tools .orient-icon.axis-z { color: var(--axis); }
+.model-tools .orient-icon .axis-tag { align-self: flex-end; margin: 0 0 5px -3px; font-size: 10px; }
+.model-tools .turn-any .sep { width: 1px; height: 20px; background: var(--line); margin: 0 1px; }
+#turn-free.active, #turn-free[aria-pressed='true'] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+/* Flip and Mirror: a picture tile each, with its letter or a short name under it */
+.model-tools .orient-tiles { gap: 6px; flex-wrap: nowrap; }
+.model-tools .popover .orient-tiles > button.orient-tile { flex: 1 1 0; flex-direction: column; justify-content: center; gap: 2px; height: auto; min-height: 56px; padding: 6px 4px 5px; font-size: 11.5px; color: var(--text); }
+.model-tools .orient-tile .ic { color: var(--text-2); }
+.model-tools .orient-tile:hover:not(:disabled) .ic { color: var(--text); }
+.model-tools .orient-tile .axis-tag { font-size: 12px; }
+.model-tools .popover #turn-reset { gap: 6px; }
+
+/* ------------------------------------------------------------------ the middle of the top of the view: the Apply bar; the notices at the bottom right (notices.ts) */
+.view-centre { flex: 0 1 460px; min-width: 0; margin: 0 auto; display: flex; flex-direction: column; align-items: stretch; gap: 8px; pointer-events: none; }
+.view-centre > * { pointer-events: auto; }
+.stage-bottom > .notices { position: absolute; right: 0; bottom: calc(100% + 10px); width: min(340px, 100%); display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; pointer-events: none; z-index: 5; }
+.notices:empty { display: none; }
+.notice { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 10px 6px 10px 12px; background: var(--panel); border: 1px solid var(--line-strong); border-left: 3px solid var(--ok); border-radius: 10px; box-shadow: var(--shadow); font-size: 13px; animation: notice-in 180ms ease-out; }
+.notice.warn { border-left-color: var(--warn); }
+.notice.error { border-left-color: var(--err); background: color-mix(in srgb, var(--err-soft) 45%, var(--panel)); }
+.notice.leaving { animation: notice-out 160ms ease-in forwards; }
+.notice-icon { display: inline-flex; flex: none; margin-top: 1px; color: var(--ok); }
+.notice.warn .notice-icon { color: var(--warn); }
+.notice.error .notice-icon { color: var(--err); }
+.notice-body { flex: 1; min-width: 0; }
+.notice-title { margin: 1px 0 0; font-weight: 600; line-height: 1.35; }
+.notice-text { margin: 2px 0 0; color: var(--text-2); font-size: 12.5px; line-height: 1.4; }
+.notice-details { margin-top: 6px; font-size: 12px; }
+.notice-details summary { cursor: pointer; color: var(--muted); }
+.notice-details code { display: block; margin-top: 4px; padding: 6px 8px; max-height: 120px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--field); border-radius: 6px; font: 11.5px/1.4 var(--mono); color: var(--text-2); }
+.notice-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.notice-actions button { min-height: 30px; padding: 0 10px; gap: 6px; font-size: 12.5px; }
+.notice-close { flex: none; width: 28px; min-width: 28px; min-height: 28px; padding: 0; margin: -4px 0 0; background: none; border: 0; color: var(--muted); }
+.notice-close:hover { color: var(--text); background: var(--hover); }
+@keyframes notice-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes notice-out { to { opacity: 0; transform: translateX(16px); } }
+@media (prefers-reduced-motion: reduce) { .notice, .notice.leaving { animation-duration: 1ms; } }
+
+/* the status bar's Messages: everything the app said, newest first */
+.status-log-open { flex: none; width: 24px; min-width: 24px; min-height: 22px; padding: 0; margin: 0 6px 0 -6px; background: none; border: 0; color: var(--muted); }
+.status-log-open:hover, .status-log-open[aria-expanded='true'] { color: var(--text); background: var(--hover); }
+.status-log { left: 8px; bottom: calc(var(--foot) + 6px); width: min(560px, calc(100vw - 16px)); white-space: normal; }
+.status-log-list { margin: 0; padding: 0; list-style: none; max-height: 320px; overflow: auto; font-size: 12.5px; color: var(--text-2); }
+.status-log-list li { display: flex; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); line-height: 1.4; }
+.status-log-list li:first-child { border-top: 0; color: var(--text); }
+.status-log-list time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
