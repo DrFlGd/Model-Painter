@@ -111,7 +111,7 @@ export async function smokePrefs({ page, check, open, out }) {
     await drag('middle', [mid[0] - 100, mid[1]], [160, 40], ['Shift']);
     const c3 = await camera(page);
     check(!moved(c0.quat, c1.quat) && !moved(c0.pos, c1.pos) && moved(c1.quat, c2.quat) && !moved(c2.quat, c3.quat) && moved(c2.target, c3.target),
-      `Blender: a left drag leaves the view, a middle drag turns it, Shift+middle moves it: ${JSON.stringify({ left: moved(c0.quat, c1.quat), middle: moved(c1.quat, c2.quat), shift: moved(c2.target, c3.target) })}`);
+      `Blender: a left drag leaves the view, a middle drag turns it, Shift+middle moves it: ${JSON.stringify({ left: moved(c0.quat, c1.quat), leftPos: moved(c0.pos, c1.pos), middle: moved(c1.quat, c2.quat), shiftTurn: moved(c2.quat, c3.quat), shift: moved(c2.target, c3.target) })}`);
   }
   await page.click('#menu-help-button');
   await page.click('#shortcuts');
