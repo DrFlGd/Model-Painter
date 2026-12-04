@@ -6,11 +6,10 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 
 // the tabs down the left, by the names they had: Clean and Finish are parts of Repair now; Textures is the Texture
-// tab's Basic part ('textures-advanced' its Advanced part); every fold opened, so the checks reach what is in them
-const TAB_OF = { clean: 'repair', finish: 'repair', 'textures-advanced': 'textures' };
+// tab (one view since the Basic and Advanced parts were joined); every fold opened, so the checks reach what is in them
+const TAB_OF = { clean: 'repair', finish: 'repair' };
 async function goTab(page, t) {
   await page.click(`#tabs button[data-tab="${TAB_OF[t] ?? t}"]`);
-  if (t === 'textures' || t === 'textures-advanced') await page.click(`#tex-subtabs button[data-sub="${t === 'textures' ? 'basic' : 'advanced'}"]`);
   await openFolds(page);
 }
 const openFolds = (page) => page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
@@ -24,10 +23,10 @@ export async function smokeInfra({ page, check, open, out, unzip }) {
   // ---------- picking: the ray agrees with the GPU ----------
   await open(['cube.obj', 'cube.mtl', 'quarters.png']);
 
-  // ---------- Prepare texture shows the texture as it will be painted on the model ----------
+  // ---------- Paint custom texture (Edit material) shows the texture as it will be painted on the model ----------
   {
-    await goTab(page, 'textures-advanced');
-    await page.click('button#prepare-texture');
+    await goTab(page, 'textures');
+    await page.click('#materials .material[data-material="0"] button.material-edit');
     await page.waitForSelector('dialog#prepare-texture .prep-model canvas');
     await page.waitForFunction(() => Number(document.querySelector('dialog#prepare-texture .prep-model')?.dataset.shown) > 0, null, { timeout: 30000 });
     const seen = await page.evaluate(() => {

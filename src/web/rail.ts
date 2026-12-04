@@ -34,9 +34,6 @@ export const SHORT: Record<string, string> = {
   'tex-materials': 'Materials',
   'tex-colours': 'Colours',
   'tex-paint': 'Paint it',
-  'tex-pick': 'One texture',
-  'tex-custom': 'Custom',
-  'tex-photo': 'Photo',
   'relief-preview': 'Preview',
   'remesh-refine': 'Refine',
   'remesh-displace': 'Displace',
@@ -196,22 +193,17 @@ export function setupRail(host: RailHost): Rail {
     const root = $(`tab-${tab}`);
     sections = root ? [...root.querySelectorAll<HTMLDetailsElement>('details.section')].filter(visible) : [];
     const buttons: HTMLElement[] = [];
-    let sub: Element | null = null;
     for (const d of sections) {
       const head = d.querySelector('summary h2');
       const full = (head?.textContent ?? '').trim();
       const name = SHORT[keyOf(d)] ?? full;
       const ic = head?.getAttribute('data-icon');
-      // the Texture tab's Basic and Advanced parts, a line between them
-      const part = d.closest('[role="tabpanel"]:not(.tab)');
-      if (buttons.length && part !== sub) buttons.push(Object.assign(document.createElement('div'), { className: 'rail-sep' }));
-      sub = part;
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'rail-btn';
       b.dataset.section = keyOf(d);
       if (ic && isIcon(ic)) b.dataset.icon = ic;
-      b.title = part ? `${full} (${part.getAttribute('aria-labelledby') === 'tex-sub-advanced' ? 'Advanced' : 'Basic'})` : full;
+      b.title = full;
       const label = document.createElement('span');
       label.className = 'rail-name';
       label.textContent = name; // a soft hyphen (\u00ad) in it may break a long word
@@ -225,9 +217,6 @@ export function setupRail(host: RailHost): Rail {
   };
   const go = (d: HTMLDetailsElement, b: HTMLElement) => {
     if (host.panelShut()) host.openPanel();
-    // in the Texture tab's other part: that part shown first
-    const part = d.closest<HTMLElement>('[role="tabpanel"]:not(.tab)');
-    if (part?.classList.contains('hidden')) document.querySelector<HTMLButtonElement>(`[aria-controls="${part.id}"]`)?.click();
     d.open = true;
     quietUntil = performance.now() + 700;
     mark(b);

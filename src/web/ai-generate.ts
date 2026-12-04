@@ -141,7 +141,7 @@ export async function openGenerate(host: GenerateHost, kind: PictureKind = 'text
     after.replaceChildren(...[
       h('button', { type: 'button', class: k === 'texture' ? '' : 'primary', id: 'ai-project', disabled: !mats.length, title: 'Line it up with the model and paint from it, as a photo', onclick: async () => { d.close(); await host.projectAsPhoto(fileName(), bytes); } }, 'Project it as a photo…'),
       mats.length ? h('span', { class: 'row' },
-        h('button', { type: 'button', class: k === 'texture' ? 'primary' : '', id: 'ai-texture', disabled: !host.hasUvs(), title: host.hasUvs() ? 'Make it this material\'s texture, then Paint custom texture' : 'The model has no UVs for a texture to follow', onclick: async () => { d.close(); await host.useAsTexture(Number(target.value), fileName(), bytes); } }, 'Use as the texture of'),
+        h('button', { type: 'button', class: k === 'texture' ? 'primary' : '', id: 'ai-texture', disabled: !host.hasUvs(), title: host.hasUvs() ? 'Make it this material\'s texture, then Edit material' : 'The model has no UVs for a texture to follow', onclick: async () => { d.close(); await host.useAsTexture(Number(target.value), fileName(), bytes); } }, 'Use as the texture of'),
         target) : null,
       h('button', { type: 'button', onclick: () => { const a = h('a', { href: URL.createObjectURL(new Blob([bytes as BlobPart], { type: got!.type })), download: fileName() }); a.click(); } }, 'Save the picture…')].filter((e): e is HTMLElement => !!e));
   };

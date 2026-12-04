@@ -288,7 +288,7 @@ function idctFft(X: Float64Array): Float64Array {
   }
   fft(re, im, true);
   const out = new Float64Array(n);
-  for (let i = 0; i < n / 2; i++) { out[2 * i] = re[i] / 2; out[2 * i + 1] = re[n - 1 - i] / 2; }
+  for (let i = 0; i < n / 2; i++) { out[2 * i] = re[i]; out[2 * i + 1] = re[n - 1 - i]; }
   return out;
 }
 

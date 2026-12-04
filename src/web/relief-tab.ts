@@ -84,6 +84,15 @@ export interface ReliefState { colours: (ColourHeight | null)[]; materials?: (Ma
 /** The look chosen under the view: Painted, Textured, Untextured or Vertex colours, and the materials' looks for Textured. */
 export interface PreviewLook { kind: 'painted' | 'textured' | 'untextured' | 'vertex'; materials: MaterialLook[] }
 
+/** Displace's Show on the model (displace-view.ts), told when Displace changes. */
+export interface DisplaceViewHooks {
+  /** the small eye on material `i`'s row */
+  rowEye(i: number, name: string): HTMLElement;
+  /** Displace changed, or a preview came or went (`pending`) */
+  changed(pending: boolean): void;
+  off(): void;
+}
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string, lo: number, hi: number, d: number) => { const v = Number($<HTMLInputElement>(id).value); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
 const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -195,6 +204,8 @@ export class ReliefTab {
   private active = false;
   /** Print Review is shown, where the wall thickness is */
   private thicknessShown = false;
+  /** Displace's Show on the model, set by main.ts */
+  displaceView: DisplaceViewHooks | null = null;
 
   constructor(private host: ReliefHost) {
     this.preview = new Drawn(host.stage, 'relief-preview');
@@ -225,6 +236,7 @@ export class ReliefTab {
     this.thicknessShown = thickness;
     if (!thickness) { this.thick.clear(); $('relief-thickness-info').textContent = ''; $('relief-thickness-run').textContent = 'Show thickness'; }
     if (!on && this.pending) this.discard();
+    if (!on) this.displaceView?.off();
     this.render();
   }
 
@@ -260,7 +272,7 @@ export class ReliefTab {
     this.render();
   }
   /** A new model is open: what was made for the old one, and the choices for its materials, go. */
-  reset(): void { this.discard(); this.thick.clear(); this.inlaysOf.clear(); this.choices = []; this.render(); }
+  reset(): void { this.displaceView?.off(); this.discard(); this.thick.clear(); this.inlaysOf.clear(); this.choices = []; this.render(); }
 
   /** The watertight model shown, which raised colours and texture relief need. */
   private watertight() { const t = this.host.target(); return t?.watertight ? t : null; }
@@ -327,6 +339,7 @@ export class ReliefTab {
     this.renderRefine(t?.model ?? null);
     this.renderDisplace(t?.model ?? null, !!w);
     $('relief-preview').classList.toggle('hidden', !this.pending);
+    this.displaceView?.changed(!!this.pending);
   }
 
   /** The steps applied to the model shown, with Undo last and Back (under Model steps on History). */
@@ -342,6 +355,7 @@ export class ReliefTab {
   /** `button`: the one pressed, beside which a failure is shown. */
   private async run<T>(what: string, button: string, job: (progress: (f: number, t: string) => void) => Promise<T>): Promise<T | null> {
     if (this.host.jobs.busy) { this.host.status('Wait for the work going on to finish (or stop it).'); return null; }
+    this.displaceView?.off();
     this.discard();
     this.thick.clear();
     this.clearOutcomes();
@@ -480,6 +494,7 @@ export class ReliefTab {
     this.pending = null;
     this.host.hideModel(false);
     if (this.active) $('relief-preview').classList.add('hidden');
+    this.displaceView?.changed(false);
   }
 
   // ---------- the steps ----------
@@ -666,7 +681,7 @@ export class ReliefTab {
         this.setChoice(i, (c) => { if (Number.isFinite(v) && v !== 1) c.strength = Math.max(0, Math.min(20, v)); else delete c.strength; });
       });
       return h('div', { class: 'relief-mat', 'data-material': String(i) },
-        h('div', { class: 'relief-mat-head' }, h('b', { title: m.name }, m.name), h('span', { class: 'val' }, h('span', { class: 'unit' }, 'Strength'), strength, h('span', { class: 'unit' }, '×'))),
+        h('div', { class: 'relief-mat-head' }, h('b', { title: m.name }, m.name), this.displaceView?.rowEye(i, m.name) ?? null, h('span', { class: 'val' }, h('span', { class: 'unit' }, 'Strength'), strength, h('span', { class: 'unit' }, '×'))),
         ...KINDS.map((kind) => this.mapRow(model, listed, i, kind)));
     }));
   }
@@ -706,8 +721,8 @@ export class ReliefTab {
     if (out) this.showPending(out.model, refinedName(r.method, out.vertices), out.notes);
   }
 
-  /** The maps the job reads (each material's own) and those chosen in their place or taken away (its `overrides`). */
-  private jobMaps(model: ImportedModel): { maps: MapBytes[]; overrides: MapOverride[] } {
+  /** The maps the job reads (each material's own) and those chosen in their place or taken away (its `overrides`); `copy`: their bytes copied, to send away. */
+  private jobMaps(model: ImportedModel, copy = true): { maps: MapBytes[]; overrides: MapOverride[] } {
     const maps: MapBytes[] = [], overrides: MapOverride[] = [];
     model.materials.forEach((m, material) => {
       for (const kind of KINDS) {
@@ -715,7 +730,7 @@ export class ReliefTab {
         const ownBytes = r?.texture.bytes;
         if (r && ownBytes) {
           const { texture, ...rest } = r;
-          maps.push({ material, kind, name: texture.name, bytes: ownBytes.slice(), ...rest });
+          maps.push({ material, kind, name: texture.name, bytes: copy ? ownBytes.slice() : ownBytes, ...rest });
         }
         const c = this.choices[material]?.maps;
         if (!c || !(kind in c)) continue;
@@ -728,24 +743,20 @@ export class ReliefTab {
         for (const k of Object.keys(place) as (keyof typeof place)[]) if (place[k] === undefined) delete place[k];
         // a normal map the model's file lists as one is in the interchange's convention (OpenGL, docs/INTERCHANGE.md §4.5); a picture from a file may be either
         const stated = kind !== 'height' && !used.listed.texture.path && (used.listed.role === 'normal' || used.listed.role === 'detailNormal');
-        overrides.push({ material, kind, map: { ...place, name: used.name, bytes: used.bytes.slice(), ...(stated ? { green: 'opengl' as const } : {}) } });
+        overrides.push({ material, kind, map: { ...place, name: used.name, bytes: copy ? used.bytes.slice() : used.bytes, ...(stated ? { green: 'opengl' as const } : {}) } });
       }
     });
     return { maps, overrides };
   }
 
-  private async makeDisplace(): Promise<void> {
-    const w = this.host.target(), src = this.source();
-    if (!w || !src) return;
+  /** Displace's settings as the inputs and each material's strength give them (Refine mesh's left out). */
+  private displaceSettings(): Partial<DisplaceSettings> {
     const sourceOf = $<HTMLSelectElement>('relief-d-source').value as DisplaceSettings['source'];
     const none = sourceOf === 'none' || $<HTMLInputElement>('relief-d-mesh-only').checked;
-    const { maps, overrides } = none ? { maps: [], overrides: [] } : this.jobMaps(w.model);
-    const plan = this.refinePlan(w.model);
     const materialStrength: Record<number, number> = {};
     this.choices.forEach((c, i) => { if (c?.strength !== undefined && c.strength !== 1) materialStrength[i] = c.strength; });
     const green = $<HTMLSelectElement>('relief-d-green').value;
-    const settings: Partial<DisplaceSettings> = {
-      ...plan.settings,
+    return {
       source: none ? 'none' : sourceOf, strength: num('relief-d-strength', 0, 10, 1), materialStrength,
       green: green === 'opengl' || green === 'directx' ? green : 'auto',
       depth: num('relief-d-depth', 0.01, 20, 0.5),
@@ -756,6 +767,23 @@ export class ReliefTab {
       maxDisplacement: num('relief-d-max', 0, 100, 0),
       simplifyTo: Math.round(num('relief-d-simplify', 0, 5000, 0) * 1000),
     };
+  }
+
+  /** What Displace would use on the model shown now (the maps' bytes as they are, not copied), for Show on the model. */
+  displaceInputs(): { maps: MapBytes[]; overrides: MapOverride[]; settings: Partial<DisplaceSettings> } | null {
+    const w = this.host.target();
+    if (!w) return null;
+    const settings = this.displaceSettings();
+    return { ...(settings.source === 'none' ? { maps: [], overrides: [] } : this.jobMaps(w.model, false)), settings };
+  }
+
+  private async makeDisplace(): Promise<void> {
+    const w = this.host.target(), src = this.source();
+    if (!w || !src) return;
+    const plan = this.refinePlan(w.model);
+    const settings: Partial<DisplaceSettings> = { ...plan.settings, ...this.displaceSettings() };
+    const none = settings.source === 'none';
+    const { maps, overrides } = none ? { maps: [], overrides: [] } : this.jobMaps(w.model);
     const out = await this.run(none ? 'Refine mesh' : plan.keep ? 'Displace' : 'Refine mesh and Displace', 'relief-displace-run', (p) => this.host.jobs.displace(src, maps, settings, p, overrides));
     if (!out) return;
     // displaced as it is: no word of the mesh kept as it is

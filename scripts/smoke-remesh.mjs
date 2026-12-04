@@ -14,7 +14,7 @@
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 
-const TAB_OF = { clean: 'repair', finish: 'repair', 'textures-advanced': 'textures' };
+const TAB_OF = { clean: 'repair', finish: 'repair' };
 async function goTab(page, t) {
   await page.click(`#tabs button[data-tab="${TAB_OF[t] ?? t}"]`);
   await openFolds(page);

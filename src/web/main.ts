@@ -83,6 +83,8 @@ import { openGenerate } from './ai-generate.ts';
 import { changedFaces } from '../core/photo/paint.ts';
 import type { PictureKind } from '../core/ai/images.ts';
 import { foldSections, openSection, setupPanels, setupViewTools, tabList, arrowKeys } from './shell.ts';
+import { icon } from './icons.ts';
+import { DisplaceView } from './displace-view.ts';
 import { setupWorkbench } from './workbench.ts';
 import { StatsLine } from './statusbar.ts';
 import type { Rail } from './rail.ts';
@@ -172,12 +174,10 @@ function openGenerateDialog(kind: PictureKind) {
     hasUvs: () => !!loaded?.model.uvs,
     useAsTexture: async (i, name, bytes) => {
       choosingFor = i;
-      pickedMaterial = i;
       await textureFromBytes(name, bytes);
       setTab('textures');
-      showTexture('advanced');
       updateButtons();
-      if (!$<HTMLButtonElement>('prepare-texture').disabled) $('prepare-texture').click();
+      if (canEditMaterial(i)) void editMaterial(i);
     },
     projectAsPhoto: async (name, bytes) => {
       setTab('textures');
@@ -386,7 +386,7 @@ function closeModel() {
   shown = 'original'; finishInfo = null; changes = 0; finishedWork = 0;
   plan = null; lastPaint = null;
   // a new model is planned for afresh, and painted on its own
-  opened++; planKey = ''; materialPlans = new Map(); mixUsed = null; pickedMaterial = 0;
+  opened++; planKey = ''; materialPlans = new Map(); mixUsed = null;
   dropPlanRun();
   $('tex-custom-result').textContent = '';
   dropRelief();
@@ -747,12 +747,12 @@ const USE_LABEL: Record<Use, string> = { texture: 'Its texture', colour: 'Its co
 let choosingFor = -1;
 function renderMaterials() {
   const box = $('materials');
-  renderMaterialPick();
   if (!loaded) { box.replaceChildren(h('p', { class: 'small muted' }, 'Open a model first.')); return; }
   const l = loaded;
   // the colour textures the file lists for the model (docs/INTERCHANGE.md §4.5): any of them for any material
   // (those it couldn't tell the role of come after: a skin whose name doesn't say it is a colour texture is among them)
   const { listed, unsure } = listedTextures(l);
+  const painted = paintedMaterials();
   box.replaceChildren(...l.model.materials.map((m, i) => {
     const thumb = materialThumb(l, i, 'material-thumb');
     const pic = l.pictures[i];
@@ -767,11 +767,32 @@ function renderMaterials() {
       : h('div', { class: 'material-tex' }, m.colour ? `No texture; colour ${hex(m.colour).toUpperCase()}` : 'No texture');
     const note = m.note && pic ? h('div', { class: 'material-tex missing' }, m.note) : null;
     const choose = textureChooser(l, i, listed, unsure);
-    return h('div', { class: 'material' }, thumb,
+    // Edit material: Paint custom texture for this material alone (prepare-texture.ts)
+    const edit = h('button', { type: 'button', class: 'material-edit', 'data-material': String(i), onclick: () => void editMaterial(i) }, icon('wand', 16), 'Edit material');
+    const done = painted.has(i);
+    return h('div', { class: 'material', 'data-material': String(i) }, thumb,
       h('div', { class: 'material-name', title: m.name }, m.name),
       tex, note,
-      h('div', { class: 'material-row' }, select, choose));
+      h('div', { class: 'material-row' }, select, choose),
+      h('div', { class: 'material-row material-edit-row' }, edit, h('small', { class: `material-state ${done ? 'done' : ''}` }, paintedWords(done))));
   }));
+  markEditable();
+}
+
+/** Whether material `i` can be edited (Paint custom texture): it is painted from its texture, and one was found. */
+const canEditMaterial = (i: number) => !!loaded && loaded.use[i] === 'texture' && !!loaded.pictures[i] && !jobs.busy;
+/** Each material's Edit material button, on or off, saying why when off. */
+function markEditable() {
+  if (!loaded) return;
+  const l = loaded;
+  for (const b of $('materials').querySelectorAll<HTMLButtonElement>('button.material-edit')) {
+    const i = Number(b.dataset.material), name = l.model.materials[i]?.name ?? `Material ${i + 1}`;
+    b.disabled = !canEditMaterial(i);
+    b.title = !l.pictures[i] ? `${name} has no texture to paint from: choose one for it above`
+      : l.use[i] !== 'texture' ? `${name} is painted from ${USE_LABEL[l.use[i]].toLowerCase()}: choose Its texture above to edit it`
+        : jobs.busy ? 'Wait for the work going on to finish'
+          : `Choose the colours, clean-up and detail for ${name}, with its texture and the result side by side, then paint it alone`;
+  }
 }
 
 /** The colour textures the file lists for the model (docs/INTERCHANGE.md §4.5), and the pictures it couldn't tell the role of. */
@@ -833,46 +854,8 @@ function textureMenu(i: number, name: string, listed: TextureRef[], unsure: Text
   return select;
 }
 
-/** The material picked on Texture's Advanced part: Paint custom texture paints it on its own. */
-let pickedMaterial = 0;
-/**
- * Texture, Advanced: the materials as a list to pick one from, each with its
- * texture, a way to choose another, and whether it is painted yet.
- */
-function renderMaterialPick() {
-  const list = $('tex-pick');
-  if (!loaded) { list.replaceChildren(h('li', { class: 'small muted' }, 'Open a model first.')); return; }
-  const l = loaded;
-  pickedMaterial = Math.max(0, Math.min(pickedMaterial, l.model.materials.length - 1));
-  const { listed, unsure } = listedTextures(l);
-  const painted = paintedMaterials();
-  list.replaceChildren(...l.model.materials.map((m, i) => {
-    const pic = l.pictures[i];
-    const on = i === pickedMaterial;
-    const choose = textureChooser(l, i, listed, unsure);
-    if (on) choose.id = 'tex-pick-choose';
-    const li = h('li', { role: 'option', 'aria-selected': String(on), tabindex: on ? '0' : '-1', class: on ? 'selected' : '', 'data-material': String(i) },
-      materialThumb(l, i, 'pick-thumb', 36),
-      h('span', { class: 'pick-name' }, m.name,
-        h('small', null, pic ? `${m.texture?.name ?? 'texture'}, ${pic.width} × ${pic.height}` : m.texture ? `${m.texture.name}: not found` : 'No texture'),
-        h('small', { class: `pick-state ${painted.has(i) ? 'done' : ''}` }, paintedWords(painted.has(i)))),
-      h('span', { class: 'pick-choose' }, choose));
-    const pick = () => { if (pickedMaterial === i) return; pickedMaterial = i; renderMaterialPick(); updateButtons(); (list.children[i] as HTMLElement | undefined)?.focus(); };
-    // the texture chooser works on its own row (drawing the list again would shut its menu)
-    li.addEventListener('click', (e) => { if (!(e.target as Element).closest('.pick-choose')) pick(); });
-    li.addEventListener('keydown', (e) => {
-      if (e.target !== li) return; // the texture chooser's own keys
-      const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : -1;
-      if (to >= 0 && to < l.model.materials.length) { e.preventDefault(); pickedMaterial = to; renderMaterialPick(); updateButtons(); (list.children[to] as HTMLElement | undefined)?.focus(); }
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); }
-    });
-    return li;
-  }));
-  const pic = l.pictures[pickedMaterial] && l.use[pickedMaterial] === 'texture';
-  $('prepare-texture').title = pic ? `Colours, cleanup and detail for ${l.model.materials[pickedMaterial].name}, with its texture and the result side by side`
-    : `${l.model.materials[pickedMaterial].name} has no texture to paint from: choose one for it above`;
-}
-const paintedWords = (yes: boolean) => (yes ? 'Painted' : 'Not painted yet');
+/** A material's state beside its Edit material: said only once it is painted. */
+const paintedWords = (yes: boolean) => (yes ? 'Painted' : '');
 /** The materials some of whose faces are painted other than colour 1 everywhere. */
 function paintedMaterials(): Set<number> {
   const out = new Set<number>();
@@ -885,9 +868,9 @@ function paintedMaterials(): Set<number> {
 function markPainted() {
   if (!loaded) return;
   const painted = paintedMaterials();
-  for (const li of $('tex-pick').querySelectorAll<HTMLElement>('li[data-material]')) {
-    const yes = painted.has(Number(li.dataset.material));
-    const st = li.querySelector('.pick-state');
+  for (const card of $('materials').querySelectorAll<HTMLElement>('.material[data-material]')) {
+    const yes = painted.has(Number(card.dataset.material));
+    const st = card.querySelector('.material-state');
     if (st) { st.textContent = paintedWords(yes); st.classList.toggle('done', yes); }
   }
 }
@@ -941,7 +924,7 @@ async function textureFromBytes(name: string, bytes: Uint8Array) {
 // Paint the model paints in exactly them. They are chosen again when the
 // model, a material's source, the count or the mode changes, in a worker of
 // their own (planJobs), so choosing them never holds up, or is stopped with,
-// the work in the other. Advanced paints one material at a time in Paint
+// the work in the other. Edit material paints one material at a time in Paint
 // custom texture, merged into the paint already on the model (paint-merge.ts).
 
 /** The worker the planned colours are chosen in: put away when idle, as it holds a copy of the model. */
@@ -983,7 +966,7 @@ let planGen = 0;
 let planTimer = 0;
 /** why the last plan could not be made */
 let planError = '';
-/** the plan of each material painted on Advanced, to open Paint custom texture with again */
+/** the plan of each material painted with Edit material, to open Paint custom texture with again */
 let materialPlans = new Map<number, TexturePlan>();
 /** the colour mixes painted last (their spools are the mixing 3MF's) */
 let mixUsed: MixPlan | null = null;
@@ -1127,7 +1110,7 @@ $('tex-mix-count').addEventListener('input', () => { setMixCount(num('tex-mix-co
 $('tex-mix-count-num').addEventListener('change', () => { setMixCount(num('tex-mix-count-num')); schedulePlan(); });
 for (const r of $('tex-basic-mode').querySelectorAll<HTMLInputElement>('input[type="radio"]')) r.addEventListener('change', () => schedulePlan(0));
 // shown again: the colours brought up to date (a plan stopped, or recipes loaded since, are planned now)
-for (const id of ['textures-tab-button', 'tex-sub-basic']) $(id).addEventListener('click', () => schedulePlan(0));
+$('textures-tab-button').addEventListener('click', () => schedulePlan(0));
 $('plan-afresh').onclick = () => {
   // the changes dropped: chosen from the textures again
   plan = null; planKey = ''; planError = '';
@@ -1186,7 +1169,7 @@ async function paintFromTextures() {
     const secs = (performance.now() - t0) / 1000;
     const total = r.faceMaterial.length;
     let text = `Painted in ${plural(r.palette.length, p.mixing ? 'colour mix' : 'colour', p.mixing ? 'colour mixes' : 'colours')}: ${plural(r.splitFaces, 'triangle')} of ${total.toLocaleString()} split where colours meet, into ${plural(r.leaves, 'piece')} (${secs.toFixed(1)} s).`;
-    if (r.leaves > MANY_LEAVES) text += ` That is a lot of paint for a slicer to read; a bigger smallest feature (Paint custom texture, on Advanced) makes less.`;
+    if (r.leaves > MANY_LEAVES) text += ` That is a lot of paint for a slicer to read; a bigger smallest feature (Edit material, under Materials) makes less.`;
     if (r.unpainted) text += ` ${plural(r.unpainted, 'triangle')} had nothing to paint from and took colour 1.`;
     if (r.notes.length) text += ' ' + r.notes.join(' ');
     $('paint-result').textContent = text;
@@ -1198,15 +1181,15 @@ async function paintFromTextures() {
   } finally {
     progress(null);
     updateButtons();
-    renderMaterialPick();
+    markPainted();
   }
 }
 $('paint-textures').onclick = () => void paintFromTextures();
 
-// Advanced: Paint custom texture for the material picked, painted on its own and merged into the paint on the model
-$('prepare-texture').onclick = async () => {
-  if (!loaded) return;
-  const l = loaded, m = pickedMaterial;
+// Edit material: Paint custom texture for one material, painted on its own and merged into the paint on the model
+async function editMaterial(m: number) {
+  if (!loaded || !canEditMaterial(m)) return;
+  const l = loaded;
   const mat = l.model.materials[m], pic = l.pictures[m];
   if (!mat || !pic || l.use[m] !== 'texture') return;
   // the dialog starts as this material was last painted; but on a model painted in colour mixes already in colour
@@ -1219,18 +1202,18 @@ $('prepare-texture').onclick = async () => {
   const got = await prepareTexture(jobs, [{ material: m, name: `${mat.name}${mat.texture ? `: ${mat.texture.name}` : ''}`, picture: pic }], initial, l.textured, [m]);
   // the recipes may have been changed in it: Basic's mixes are chosen from them too
   schedulePlan(0);
-  if (!got) { status('Paint custom texture: nothing changed.'); return; }
+  if (!got) { status('Edit material: nothing changed.'); return; }
   if (loaded !== l) return;
   materialPlans.set(m, got);
   edited();
   await paintMaterial(m, got);
-};
+}
 
 /** True when the paint on the model is more than colour 1 everywhere. */
 const paintedAtAll = () => !!paint && (paint.codes.size > 0 || paint.faceMaterial.some((v) => v !== 0));
 
 /**
- * Advanced: material `m` painted from its texture as planned, its faces
+ * Edit material: material `m` painted from its texture as planned, its faces
  * alone, merged into the paint on the model (the other faces keep theirs
  * exactly, the palettes merged): one step of undo.
  */
@@ -1290,7 +1273,7 @@ async function paintMaterial(m: number, p: TexturePlan) {
   } finally {
     progress(null);
     updateButtons();
-    renderMaterialPick();
+    markPainted();
   }
 }
 $('photo-paint').onclick = () => photoTool.show();
@@ -2040,6 +2023,14 @@ const reliefTab: ReliefTab = new ReliefTab({
   status,
   progress,
 });
+// Displace's Show on the model: the maps, or the relief they make, drawn on the model shown (displace-view.ts)
+const displaceView = new DisplaceView({
+  stage,
+  shown: () => (loaded ? { id: loaded.id, model: loaded.model, geometry: loaded.textured.geometry } : null),
+  inputs: () => reliefTab.displaceInputs(),
+  hideModel,
+});
+reliefTab.displaceView = displaceView;
 loadFinishSettings();
 
 // ---------- cutting it into pieces ----------
@@ -2368,7 +2359,7 @@ function updateHistory() {
 
 function updateButtons() {
   const has = !!loaded;
-  $<HTMLButtonElement>('prepare-texture').disabled = !has || loaded!.use[pickedMaterial] !== 'texture' || !loaded!.pictures[pickedMaterial] || jobs.busy;
+  markEditable();
   $<HTMLButtonElement>('paint-textures').disabled = !has || !anyPaintSource() || jobs.busy;
   $<HTMLButtonElement>('photo-paint').disabled = !has;
   for (const id of ['export-3mf', 'export-stl', 'export-glb']) $<HTMLButtonElement>(id).disabled = !has;
@@ -3506,8 +3497,8 @@ $('export-3mf').onclick = async () => {
 };
 
 // ---------- colour mixing: a Bambu Studio project for the P3C ----------
-// Painted in colour mixes (Colour mixing on Texture's Basic part, or in Paint
-// custom texture on Advanced), each colour is named for its recipe: saved as
+// Painted in colour mixes (Colour mixing on Texture, or in Paint custom
+// texture opened by Edit material), each colour is named for its recipe: saved as
 // a project whose five spools are filaments 1 to 5 and whose mixes follow,
 // the paint renumbered to them (export.ts).
 let wasMixing = false;
@@ -3526,8 +3517,8 @@ function updateMixExport() {
   $('export-3mf').classList.toggle('primary', !ok);
   $('export-mix-layer-row').classList.toggle('hidden', !mixing);
   b.title = ok ? 'A Bambu Studio project for the P3C: the five spools, then a mixed filament per colour (the whole model)'
-    : notMixes.length ? `${which} a colour mix (added, matched or renamed since): remove ${notMixes.length === 1 ? 'it' : 'them'}, or paint in mixes again on Texture (Colour mixing on Basic, or in Paint custom texture on Advanced), to save for colour mixing`
-    : 'Paint the model in colour mixes first: on Texture, choose Colour mixing (CMYK + white) on Basic, or in Paint custom texture on Advanced';
+    : notMixes.length ? `${which} a colour mix (added, matched or renamed since): remove ${notMixes.length === 1 ? 'it' : 'them'}, or paint in mixes again on Texture (Colour mixing under Colours, or in Edit material), to save for colour mixing`
+    : 'Paint the model in colour mixes first: on Texture, choose Colour mixing (CMYK + white) under Colours, or in Edit material';
   if (wasMixing && !ok && loaded && paint && notMixes.length) status(`${which} a colour mix, so the Bambu mixing 3MF (P3C) can't be saved until ${notMixes.length === 1 ? 'it is' : 'they are'} removed or made mixes again.`);
   wasMixing = ok;
 }
@@ -3649,7 +3640,7 @@ interface PageState {
   text?: { font: string; label: string; align: string; curve: string; outline: string };
   /** the Relief tab's colour heights (its other settings are among the inputs) */
   relief?: ReliefState;
-  /** Texture, Advanced: each material's plan as Paint custom texture last painted it */
+  /** Texture, Edit material: each material's plan as Paint custom texture last painted it */
   materialPlans?: [number, TexturePlan][];
   /** the colour mixes painted last, whose spools the mixing 3MF has */
   mixUsed?: MixPlan | null;
@@ -4199,8 +4190,6 @@ foldSections($('tab-print'));
 setupPanels();
 const showRight = tabList($('right-tabs'), 'rtab');
 showRight('history');
-const showTexture = tabList($('tex-subtabs'), 'sub');
-showTexture('basic');
 viewTools = setupViewTools({ resize: resizeTo });
 const axes = new AxisGizmo(stage, document.getElementById('axes') as unknown as SVGSVGElement);
 // the view cube in the corner, its faces the Look from buttons (view-cube.ts)
@@ -4397,15 +4386,15 @@ setMixCount(DEFAULT_MIXES);
 renderPlan();
 renderProject();
 (window as unknown as { modelPainter: unknown }).modelPainter = {
-  get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, get names() { return names; }, get plan() { return plan; }, get materialPlans() { return materialPlans; }, get mixUsed() { return mixUsed; }, get pickedMaterial() { return pickedMaterial; }, stage, jobs, cut, tools,
+  get loaded() { return loaded; }, get paint() { return paint; }, get picker() { return picker; }, get palette() { return palette; }, get names() { return names; }, get plan() { return plan; }, get materialPlans() { return materialPlans; }, get mixUsed() { return mixUsed; }, displaceView, stage, jobs, cut, tools,
   sources, poseTab, cleanTab, selectTool, reliefTab,
   get shown() { return shown; }, get project() { return project; }, library,
   /** the model put aside (the original, while the watertight one is worked on), and whether it is shown to compare */
   get other() { return other; }, get comparing() { return comparing; }, get latched() { return latched; },
   /** how many shape steps (Make watertight, a repair, a remesh step…) Undo can take back */
   get shapeSteps() { return shapeUndo.length; },
-  /** the History or Export tab of the right panel, the Basic or Advanced part of Texture */
-  showRight, showTexture,
+  /** the History or Export tab of the right panel */
+  showRight,
   /** Paint from photos */
   photoTool,
   /** the stamps kept as stamps, the Measure tool and the Section view */

@@ -96,6 +96,18 @@ export interface DecodedMaps {
   detailNormal?: { pic: Picture; repeat?: [number, number]; offset?: [number, number]; strength?: number; green?: GreenConvention };
 }
 
+/**
+ * The map a material's heights come from, by Heights from (`source`): its
+ * height map where it has one, else its normal map ('auto'); only one kind;
+ * or none. Displace and the view of it on Remesh (relief-view.ts) both ask here.
+ */
+export function chosenMaps(mm: DecodedMaps, source: DisplaceSettings['source']): { height?: DecodedMaps['height']; normal?: DecodedMaps['normal'] } {
+  if (source === 'none') return {};
+  const height = source !== 'normal' ? mm.height : undefined;
+  const normal = source !== 'height' && !height ? mm.normal : undefined;
+  return { height, normal };
+}
+
 export interface DisplaceSettings {
   /** vertices of the evened-out mesh */
   targetVertices: number;
@@ -219,8 +231,7 @@ export function reliefHeights(source: RMesh, carrier: RMesh, maps: Map<number, D
     if (k0 === 0) { if (mm.normal || mm.height) zeroed++; continue; }
     const strength = s.strength * k0;
     const faces = facesOf(source, mat);
-    const height = s.source !== 'normal' ? mm.height : undefined;
-    const normal = s.source !== 'height' && !height ? mm.normal : undefined;
+    const { height, normal } = chosenMaps(mm, s.source);
     if (height) {
       const rep = height.repeat ?? [1, 1], off = height.offset ?? [0, 0];
       const texel = texelWorldSize(P, T, faces, UV, height.pic.width, height.pic.height, rep);
