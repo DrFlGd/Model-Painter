@@ -135,7 +135,12 @@ export class HistoryPanel {
     const unchanged = this.list.children.length === items.length && items.every((item, i) => item.isEqualNode(this.list.children[i]));
     if (!unchanged) {
       this.list.replaceChildren(...items);
-      this.list.querySelector('li.current')?.scrollIntoView({ block: 'nearest' });
+      // Scene, Model and Variants share the scrolling panel with History.
+      // Do not scroll them out from under the pointer when a delayed update
+      // adds a step. Follow the current row only while History is in use.
+      if (this.list.closest('#scene-history')?.matches(':hover, :focus-within')) {
+        this.list.querySelector('li.current')?.scrollIntoView({ block: 'nearest' });
+      }
     }
     if (this.info) this.info.textContent = this.host.info();
   }
