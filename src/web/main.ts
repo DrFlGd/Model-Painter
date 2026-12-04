@@ -3507,7 +3507,7 @@ view.addEventListener('pointercancel', endStroke);
 view.addEventListener('pointerleave', () => { hover = null; paint?.showBrush(null, 0); drawOverlay(); stage.render(); });
 // Right click on the model: use the same picking and operations as the tools.
 const canContextModel = () => !!loaded && !comparing && !latched && !modelHidden &&
-  stage.content.visible && !applyBar.open && !jobs.busy && !moving() && !reliefTab.previewMesh();
+  stage.content.visible && !stage.split && !applyBar.open && !jobs.busy && !moving() && !reliefTab.previewMesh();
 onRightClick(view, (cx, cy) => {
   if (!canContextModel()) return;
   const [x, y] = local({ clientX: cx, clientY: cy });
@@ -3532,7 +3532,11 @@ onRightClick(view, (cx, cy) => {
     { id: 'measure', label: 'Measure from here', run: action(() => { stopTools(); setMeasuring(true); measurer?.setMode('distance'); measurer?.click(x, y); }) },
     { id: 'cut', label: 'Cut here', run: action(() => { stopTools(); setTab('cut'); cut.addAt(hit.point); }) },
     ...(tab === 'paint' ? [{ id: 'fill', label: 'Fill with current colour', run: action(() => {
-      stopTools(); selectTool.selectAtFace(hit.face, 'surface'); ensurePaint(); tools.fillSelection();
+      const selected = selectTool.selection();
+      if (selected && !selected[hit.face]) { status('Click inside the selection to fill it, or clear the selection first.'); return; }
+      stopTools();
+      if (!selected) selectTool.selectAtFace(hit.face, 'surface');
+      ensurePaint(); tools.fillSelection();
     }) }] : []),
   ]);
 });

@@ -260,10 +260,56 @@ export async function smokeSelectShared({ page, check, open }) {
   await page.click(item('rename'));
   check(await page.isVisible('#scene-part-name'), 'Scene Rename opens the existing name editor');
   await page.keyboard.press('Escape');
+  await page.click(houseRow, { button: 'right' });
+  await page.click(item('variant'));
+  check(await page.isVisible('#variant-name-no'), 'Scene Keep as a variant opens the variant name dialog');
+  await page.click('#variant-name-no');
+
+  // Measure starts with the point clicked, rather than waiting for another first point.
+  await right(frontPoint);
+  await page.click(item('measure'));
+  check(await st(() => window.modelPainter.measurer.active) && /second point/.test(await page.textContent('#measure-info')), 'Measure from here starts a distance at the clicked point');
+  await page.keyboard.press('Escape');
+
+  // Paint fills only the surface chosen, in a step that Undo takes back.
   await goTab(page, 'paint');
+  await page.click('#clean-pick-clear');
+  await page.keyboard.press('3');
+  const paintWas = await paintState();
   await right(frontPoint);
   check(await page.isVisible(item('fill')), 'Paint adds Fill with current colour');
-  await page.keyboard.press('Escape');
+  await page.click(item('fill'));
+  const filled = await st(() => {
+    const p = window.modelPainter.paint, sel = window.modelPainter.selectTool.mask;
+    let inside = 0, outside = 0;
+    for (let f = 0; f < p.count; f++) if (p.codes.has(f) || p.faceMaterial[f] !== 0) { if (sel[f]) inside++; else outside++; }
+    return { inside, outside };
+  });
+  check(filled.inside > 0 && filled.outside === 0, 'context Fill paints only the clicked surface');
+  await page.click('#undo');
+  check(JSON.stringify(await paintState()) === JSON.stringify(paintWas), 'Undo takes the context Fill back');
   await goTab(page, 'model');
   await page.click('#clean-pick-clear');
+
+  // Cut here adds a free plane at the point, without cutting the model yet.
+  const cutWas = await st(() => window.modelPainter.cut.planesState().cuts.length);
+  const hitZ = await st(([x, y]) => {
+    const mp = window.modelPainter, r = document.querySelector('#stage > canvas').getBoundingClientRect();
+    return mp.selectTool.hitAt(x - r.left, y - r.top)?.point.z;
+  }, frontPoint);
+  await right(frontPoint);
+  await page.click(item('cut'));
+  const cuts = await st(() => window.modelPainter.cut.planesState().cuts);
+  check(cuts.length === cutWas + 1 && cuts.at(-1).dir === 'free' && Math.abs(cuts.at(-1).point[2] - hitZ) < 0.001, 'Cut here adds a level free cut through the clicked point');
+  await st((n) => { const cut = window.modelPainter.cut; const state = cut.planesState(); cut.setPlanes({ cuts: state.cuts.slice(0, n), selected: -1 }); }, cutWas);
+  await goTab(page, 'model');
+
+  // Lay flat uses the ordinary orientation step and is undoable.
+  const stepsWas = await st(() => window.modelPainter.shapeSteps);
+  const layPoint = await onPage([h.mid[0], h.lo[1], h.mid[2]]);
+  await right(layPoint);
+  await page.click(item('lay-flat'));
+  check((await st(() => window.modelPainter.shapeSteps)) === stepsWas + 1, 'Lay this face flat adds an orientation step');
+  await page.click('#undo');
+  check((await st(() => window.modelPainter.shapeSteps)) === stepsWas, 'Undo takes Lay flat back');
 }
