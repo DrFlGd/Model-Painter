@@ -766,6 +766,7 @@ export class ReliefTab {
       thinParts: $<HTMLInputElement>('relief-d-thin').checked, thinRoom: num('relief-d-thin-room', 5, 100, 80) / 100,
       maxDisplacement: num('relief-d-max', 0, 100, 0),
       simplifyTo: Math.round(num('relief-d-simplify', 0, 5000, 0) * 1000),
+      materialNames: this.host.target()?.model.materials.map((m) => m.name),
     };
   }
 

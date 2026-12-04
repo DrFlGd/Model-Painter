@@ -129,3 +129,17 @@ test('the cosine transform comes back to where it started at every size, a power
     assert.ok(worst < 1e-9, `${w} × ${h}: ${worst}`);
   }
 });
+
+test('Show on the model leaves a material flat, as Displace does, when its normal map has a mask in red', () => {
+  const src = boxModel();
+  // red a mask (mostly 250), green some grooves, blue worked out from the two
+  const pic = picture(64, 64, (x, y) => {
+    const r = x > 4 && x < 12 && y > 4 && y < 12 ? 90 : 250, g = y % 16 === 0 ? 200 : y % 16 === 1 ? 60 : 128;
+    const nx = r / 127.5 - 1, ny = g / 127.5 - 1, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+    return [r, g, Math.round((nz * 0.5 + 0.5) * 255)];
+  });
+  const v = reliefView(viewMesh(src), new Map<number, DecodedMaps>([[0, { normal: { pic } }]]), { materialNames: ['Top', 'Sides'] }, 2);
+  assert.equal(v.materials[0].kind, null);
+  assert.equal(v.most, 0);
+  assert.match(v.notes.join(' '), /^The normal map of Top doesn't read as a normal map/);
+});

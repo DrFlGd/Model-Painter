@@ -11,6 +11,9 @@ export class KdTree {
   private lo: Int32Array; private hi: Int32Array; private axis: Uint8Array; private split: Float64Array;
   private left: Int32Array; private right: Int32Array;
   private nodes = 0;
+  /** the points again in tree order, so a leaf's points sit together in memory */
+  private Q: Float64Array = new Float64Array(0);
+  private stack = new Int32Array(256); private stackD = new Float64Array(256);
   private static LEAF = 8;
 
   constructor(points: ArrayLike<number>) {
@@ -22,6 +25,9 @@ export class KdTree {
     this.lo = new Int32Array(cap); this.hi = new Int32Array(cap); this.axis = new Uint8Array(cap); this.split = new Float64Array(cap);
     this.left = new Int32Array(cap); this.right = new Int32Array(cap);
     if (this.n) this.build(0, this.n);
+    this.Q = new Float64Array(this.n * 3);
+    for (let i = 0; i < this.n; i++) for (let d = 0; d < 3; d++) this.Q[i * 3 + d] = this.P[this.idx[i] * 3 + d];
+    this.P = new Float64Array(0); // only the build needs the points in their own order
   }
 
   private build(from: number, to: number): number {
@@ -68,17 +74,19 @@ export class KdTree {
     let worst = bound * bound;
     for (let i = 0; i < k; i++) { outIdx[i] = this.n; outDist[i] = Infinity; }
     if (!this.n) return 0;
-    const P = this.P, I = this.idx;
-    const stack: number[] = [0];
-    const stackD: number[] = [0];
-    while (stack.length) {
-      const node = stack.pop()!, nd = stackD.pop()!;
+    const Q = this.Q, I = this.idx, stack = this.stack, stackD = this.stackD;
+    const lo = this.lo, hi = this.hi, axis = this.axis, split = this.split, left = this.left, right = this.right;
+    let top = 0;
+    stack[top] = 0; stackD[top++] = 0;
+    while (top) {
+      const node = stack[--top], nd = stackD[top];
       if (nd >= worst) continue;
-      const ax = this.axis[node];
+      const ax = axis[node];
       if (ax === 3) {
-        for (let i = this.lo[node]; i < this.hi[node]; i++) {
-          const p = I[i] * 3;
-          const d2 = (P[p] - x) ** 2 + (P[p + 1] - y) ** 2 + (P[p + 2] - z) ** 2;
+        for (let i = lo[node], e = hi[node]; i < e; i++) {
+          const p = i * 3;
+          const dx = Q[p] - x, dy = Q[p + 1] - y, dz = Q[p + 2] - z;
+          const d2 = dx * dx + dy * dy + dz * dz;
           if (d2 >= worst) continue;
           // insert, keeping order
           let j = Math.min(found, k - 1);
@@ -90,11 +98,11 @@ export class KdTree {
         continue;
       }
       const q = ax === 0 ? x : ax === 1 ? y : z;
-      const diff = q - this.split[node];
-      const near = diff < 0 ? this.left[node] : this.right[node], far = diff < 0 ? this.right[node] : this.left[node];
+      const diff = q - split[node];
+      const near = diff < 0 ? left[node] : right[node], far = diff < 0 ? right[node] : left[node];
       const fd = Math.max(nd, diff * diff);
-      if (fd < worst) { stack.push(far); stackD.push(fd); }
-      stack.push(near); stackD.push(nd);
+      if (fd < worst) { stack[top] = far; stackD[top++] = fd; }
+      stack[top] = near; stackD[top++] = nd;
     }
     for (let i = 0; i < found; i++) outDist[i] = Math.sqrt(outDist[i] as number);
     return found;

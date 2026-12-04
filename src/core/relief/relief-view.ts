@@ -9,11 +9,11 @@
 // Pure.
 
 import type { Picture } from '../texpaint.ts';
-import { DISPLACE_DEFAULTS, chosenMaps, type DecodedMaps, type DisplaceSettings, type GreenConvention } from './displace.ts';
+import { DISPLACE_DEFAULTS, chosenMaps, readableMap, type DecodedMaps, type DisplaceSettings, type GreenConvention } from './displace.ts';
 import { detectConvention, greyHeights, heightFromNormalMap, highpass, integrateSlopes, normalSlopes, sampleBilinear, slopeBias, texelWorldSize, type Grid } from './maps.ts';
 
 /** The settings the view follows: those of Displace that change the heights. */
-export type ViewSettings = Pick<DisplaceSettings, 'source' | 'strength' | 'materialStrength' | 'green' | 'depth' | 'detail' | 'detailStrength' | 'detailFraction' | 'maxDisplacement'>;
+export type ViewSettings = Pick<DisplaceSettings, 'source' | 'strength' | 'materialStrength' | 'green' | 'depth' | 'detail' | 'detailStrength' | 'detailFraction' | 'maxDisplacement' | 'materialNames'>;
 
 /** The model as the view needs it: its triangles, UVs per corner and each triangle's material (to measure the texels). */
 export interface ViewMesh { positions: ArrayLike<number>; triangles: ArrayLike<number>; uvs: ArrayLike<number> | null; faceMaterial: ArrayLike<number> }
@@ -120,9 +120,12 @@ export function reliefView(mesh: ViewMesh, maps: Map<number, DecodedMaps>, setti
     if (d.ratio < 1.3) notes.push(`${what}: it isn't clear which way its green channel points (read as ${d.convention === 'opengl' ? 'OpenGL' : 'DirectX'}).`);
     return d.convention;
   };
+  const nameOf = (mat: number) => s.materialNames?.[mat] || `material ${mat + 1}`;
   for (let mat = 0; mat < count; mat++) {
     const mm = maps.get(mat);
-    const { height, normal } = mm && mesh.uvs ? chosenMaps(mm, s.source) : {};
+    const chosen = mm && mesh.uvs ? chosenMaps(mm, s.source) : {};
+    const height = chosen.height;
+    const normal = readableMap(chosen.normal, `The normal map of ${nameOf(mat)}`, 'That material is left flat.', notes);
     const used = height ?? normal;
     if (!used) { materials.push({ material: mat, kind: null, picture: null, repeat: [1, 1], offset: [0, 0], heights: null }); continue; }
     const rep = used.repeat ?? [1, 1], off = used.offset ?? [0, 0];
@@ -138,16 +141,16 @@ export function reliefView(mesh: ViewMesh, maps: Map<number, DecodedMaps>, setti
       const k = (height.depth ?? s.depth) * strength;
       g = { width: unit.width, height: unit.height, data: unit.data.map((x) => x * k) };
     } else {
-      const conv = greenOf(pic, normal!.green, `The normal map of material ${mat + 1}`);
+      const conv = greenOf(pic, normal!.green, `The normal map of ${nameOf(mat)}`);
       const unit = once(pic, `normal:${conv}:${s.detailFraction}`, () => normalHeights(pic, conv, s.detailFraction));
       const k = texel * strength * (normal!.scale ?? 1);
       g = { width: unit.width, height: unit.height, data: unit.data.map((x) => x * k) };
     }
     // the detail normal map on top, read where each texel of this map lies on the UVs
-    const d = s.detail ? mm!.detailNormal : undefined;
+    const d = s.detail ? readableMap(mm!.detailNormal, `The detail normal map of ${nameOf(mat)}`, 'Its detail is left out.', notes) : undefined;
     if (d) {
       const drep = d.repeat ?? [1, 1], doff = d.offset ?? [0, 0];
-      const conv = greenOf(d.pic, d.green ?? normal?.green, `The detail normal map of material ${mat + 1}`);
+      const conv = greenOf(d.pic, d.green ?? normal?.green, `The detail normal map of ${nameOf(mat)}`);
       const unit = once(d.pic, `detail:${conv}`, () => heightFromNormalMap(d.pic, conv, 0.125));
       const k = texelSize(mesh, faces(mat), `m${mat}`, d.pic.width, d.pic.height, drep) * strength * s.detailStrength * (d.strength ?? 1);
       if (k) for (let y = 0; y < g.height; y++) for (let x = 0; x < g.width; x++) {

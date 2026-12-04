@@ -13,22 +13,22 @@ export function csr(n: number, rows: ArrayLike<number>, cols: ArrayLike<number>,
   for (let r = 0; r < n; r++) count[r + 1] += count[r];
   const at = count.slice(0, n), col = new Uint32Array(m), val = new Float64Array(m);
   for (let i = 0; i < m; i++) { const k = at[rows[i]]++; col[k] = cols[i]; val[k] = vals[i]; }
-  // sort each row by column and add repeats
+  // sort each row by column (rows are short: insertion sort in place) and add repeats
   const start = new Uint32Array(n + 1);
   let w = 0;
-  const idx: number[] = [];
   for (let r = 0; r < n; r++) {
-    start[r] = w;
-    idx.length = 0;
-    for (let k = count[r]; k < count[r + 1]; k++) idx.push(k);
-    idx.sort((a, b) => col[a] - col[b]);
-    let last = -1;
-    const c2: number[] = [], v2: number[] = [];
-    for (const k of idx) {
-      if (col[k] === last) v2[v2.length - 1] += val[k];
-      else { c2.push(col[k]); v2.push(val[k]); last = col[k]; }
+    const from = count[r], to = count[r + 1];
+    for (let k = from + 1; k < to; k++) {
+      const c = col[k], v = val[k];
+      let x = k - 1;
+      while (x >= from && col[x] > c) { col[x + 1] = col[x]; val[x + 1] = val[x]; x--; }
+      col[x + 1] = c; val[x + 1] = v;
     }
-    for (let i = 0; i < c2.length; i++) { col[w] = c2[i]; val[w] = v2[i]; w++; }
+    start[r] = w;
+    for (let k = from; k < to; k++) {
+      if (w > start[r] && col[w - 1] === col[k]) val[w - 1] += val[k];
+      else { col[w] = col[k]; val[w] = val[k]; w++; }
+    }
   }
   start[n] = w;
   return { n, start, col: col.slice(0, w), val: val.slice(0, w) };
@@ -51,12 +51,24 @@ export function diagonal(a: Csr): Float64Array {
 
 /** A plus a diagonal. */
 export function addDiagonal(a: Csr, d: ArrayLike<number>): Csr {
-  const rows: number[] = [], cols: number[] = [], vals: number[] = [];
-  for (let r = 0; r < a.n; r++) {
-    for (let k = a.start[r]; k < a.start[r + 1]; k++) { rows.push(r); cols.push(a.col[k]); vals.push(a.val[k]); }
-    rows.push(r); cols.push(r); vals.push(d[r]);
+  const n = a.n, start = new Uint32Array(n + 1), col = new Uint32Array(a.col.length + n), val = new Float64Array(a.col.length + n);
+  let w = 0;
+  for (let r = 0; r < n; r++) {
+    start[r] = w;
+    let placed = false;
+    for (let k = a.start[r]; k < a.start[r + 1]; k++) {
+      const c = a.col[k];
+      if (!placed && c >= r) {
+        placed = true;
+        if (c === r) { col[w] = r; val[w++] = a.val[k] + d[r]; continue; }
+        col[w] = r; val[w++] = d[r];
+      }
+      col[w] = c; val[w++] = a.val[k];
+    }
+    if (!placed) { col[w] = r; val[w++] = d[r]; }
   }
-  return csr(a.n, rows, cols, vals);
+  start[n] = w;
+  return { n, start, col: col.slice(0, w), val: val.slice(0, w) };
 }
 
 const dot = (a: Float64Array, b: Float64Array) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
@@ -74,17 +86,25 @@ export function conjugateGradient(a: Csr, b: Float64Array, opts: { x0?: Float64A
   if (Math.sqrt(dot(r, r)) <= tol) return x;
   let rho = 0;
   const maxIter = opts.maxIter ?? n * 10;
+  const { start, col, val } = a;
   for (let it = 0; it < maxIter; it++) {
-    for (let i = 0; i < n; i++) z[i] = inv[i] * r[i];
-    const rhoNew = dot(r, z);
+    let rhoNew = 0;
+    for (let i = 0; i < n; i++) { const zi = inv[i] * r[i]; z[i] = zi; rhoNew += r[i] * zi; }
     if (it === 0) p.set(z);
     else { const beta = rhoNew / rho; for (let i = 0; i < n; i++) p[i] = z[i] + beta * p[i]; }
     rho = rhoNew;
-    multiply(a, p, q);
-    const alpha = rho / dot(p, q);
+    let pq = 0;
+    for (let row = 0; row < n; row++) {
+      let s = 0;
+      for (let k = start[row], e = start[row + 1]; k < e; k++) s += val[k] * p[col[k]];
+      q[row] = s;
+      pq += p[row] * s;
+    }
+    const alpha = rho / pq;
     if (!Number.isFinite(alpha)) break;
-    for (let i = 0; i < n; i++) { x[i] += alpha * p[i]; r[i] -= alpha * q[i]; }
-    if (Math.sqrt(dot(r, r)) <= tol) break;
+    let rr = 0;
+    for (let i = 0; i < n; i++) { x[i] += alpha * p[i]; const ri = r[i] - alpha * q[i]; r[i] = ri; rr += ri * ri; }
+    if (Math.sqrt(rr) <= tol) break;
   }
   return x;
 }

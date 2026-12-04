@@ -38,6 +38,54 @@ export function normalSlopes(pic: Picture, convention: 'opengl' | 'directx' = 'o
 }
 
 /**
+ * A normal map made ready to read as an ordinary tangent-space one:
+ * - kept "DXT5nm" style (X in alpha, Y in green, red holding nothing or a
+ *   mask, blue not Z): turned into an ordinary one, as Dark STL's
+ *   unswizzled_normal does (`swizzled`);
+ * - one that can't be a tangent-space normal map at all (`unreadable`): most
+ *   of it leaning more than 45°, or its X or Y leaning one way on average,
+ *   where a real one is mostly flat. Its X was lost (a mask in red, as
+ *   Dark STL before 0.63.1 exported StarCraft II maps) or it is an
+ *   object-space map; integrated, it gives relief tens of millimetres high.
+ */
+export function readableNormal(pic: Picture): { pic: Picture; swizzled: boolean; unreadable: boolean } {
+  let r = readCache.get(pic);
+  if (!r) { r = readNormal(pic); readCache.set(pic, r); }
+  return r;
+}
+const readCache = new WeakMap<Picture, { pic: Picture; swizzled: boolean; unreadable: boolean }>();
+function readNormal(pic: Picture): { pic: Picture; swizzled: boolean; unreadable: boolean } {
+  const { width: w, height: h, data } = pic, n = w * h;
+  if (!n) return { pic, swizzled: false, unreadable: false };
+  // X in alpha: the alpha isn't all opaque, and red is flat or blue can't be Z
+  let aMin = 255, rSum = 0, rSq = 0;
+  const blue = new Uint8Array(n);
+  for (let i = 0; i < n; i++) { const a = data[i * 4 + 3]; if (a < aMin) aMin = a; const r = data[i * 4] / 255; rSum += r; rSq += r * r; blue[i] = data[i * 4 + 2]; }
+  const rStd = Math.sqrt(Math.max(0, rSq / n - (rSum / n) ** 2));
+  let source = pic, swizzled = false;
+  if (aMin < 0.98 * 255 && (rStd < 0.05 || median(blue) < 0.4 * 255)) {
+    const out = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const x = data[i * 4 + 3] / 127.5 - 1, y = data[i * 4 + 1] / 127.5 - 1;
+      const z = Math.sqrt(Math.min(1, Math.max(0, 1 - x * x - y * y)));
+      out[i * 4] = data[i * 4 + 3]; out[i * 4 + 1] = data[i * 4 + 1]; out[i * 4 + 2] = Math.round((z * 0.5 + 0.5) * 255); out[i * 4 + 3] = 255;
+    }
+    source = { width: w, height: h, data: out };
+    swizzled = true;
+  }
+  // mostly flat, about no lean on average, as every tangent-space map is
+  const D = source.data;
+  let steep = 0, sx = 0, sy = 0;
+  for (let i = 0; i < n; i++) {
+    const x = D[i * 4] / 127.5 - 1, y = D[i * 4 + 1] / 127.5 - 1;
+    sx += x; sy += y;
+    if (x * x + y * y > 0.5) steep++;
+  }
+  const unreadable = steep > 0.5 * n || Math.abs(sx / n) > 0.5 || Math.abs(sy / n) > 0.5;
+  return { pic: source, swizzled, unreadable };
+}
+
+/**
  * The slope a normal map reads where it is flat (the median of the
  * near-flat texels), which would integrate into a tilt; zero when too few
  * texels are flat to tell (Dark STL's slope_bias).
