@@ -356,7 +356,7 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   check(aidsOn.wire && aidsOn.heat, `Wireframe and Overhangs are drawn over the preview: ${JSON.stringify(aidsOn)}`);
   await page.click('#aid-wireframe');
   await page.click('#aid-overhangs');
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
   const after = await page.evaluate(() => ({ textured: window.modelPainter.loaded.textured.object.visible, paint: !!window.modelPainter.paint?.object.visible, preview: window.modelPainter.stage.extras.children.some((c) => c.name === 'relief-preview') }));
   check(after.textured && !after.paint && !after.preview, `Discard: the model shows again as the look says, the preview gone: ${JSON.stringify(after)}`);
 
@@ -377,6 +377,6 @@ export async function smokeRemesh({ page, check, open, out, png }) {
   await page.evaluate(() => { document.getElementById('status').textContent = ''; });
   await preview('#relief-refine-run');
   check(await page.evaluate(() => !document.getElementById('relief-displace-run-outcome').textContent), 'and the next job clears it');
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
   await page.fill('#relief-d-vertices', '300');
 }

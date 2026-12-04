@@ -118,11 +118,11 @@ export async function smokeDisplaceView({ page, check, open, out }) {
   await until('relief,dim');
   check((await st()).on && (await st()).solo === 0, 'a material\'s eye with the view off turns it on, that material alone');
 
-  // it turns itself off when Displace is shut, the workspace left, or a preview made
-  await page.click('details[data-fold="remesh-displace"] > summary');
+  // it turns itself off when Displace is left for another tool, the workspace left, or a preview made
+  await page.click('#rail-map .rail-btn[data-section="remesh-refine"]');
   await page.waitForTimeout(100);
-  check(!(await st()).on && (await modelShown()), 'shutting Displace turns it off');
-  await page.click('details[data-fold="remesh-displace"] > summary');
+  check(!(await st()).on && (await modelShown()), 'another tool on the rail (Refine) turns it off');
+  await page.click('#rail-map .rail-btn[data-section="remesh-displace"]');
   await page.click('#displace-view-on');
   await ready();
   await goTab(page, 'paint');
@@ -136,12 +136,12 @@ export async function smokeDisplaceView({ page, check, open, out }) {
   const viewMost = (await st()).most;
   await page.click('#relief-displace-run');
   check(!(await st()).on, 'Preview displace turns it off');
-  await page.waitForFunction(() => !document.getElementById('relief-preview').classList.contains('hidden') || /failed|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
-  const text = await page.textContent('#relief-preview-text');
+  await page.waitForFunction(() => document.getElementById('apply-bar')?.dataset.state === 'preview' || /failed|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const text = await page.textContent('#apply-bar-text');
   const moved = Number(/up to ([\d.]+) mm/.exec(text)?.[1] ?? NaN);
   check(Math.abs(moved - viewMost) / viewMost < 0.15, `and the preview moves as far as Relief said: up to ${moved} mm, Relief's scale ${viewMost.toFixed(2)} mm (${text})`);
   check(await page.isDisabled('#displace-view-on'), 'while a preview is up the switch waits');
-  await page.click('#relief-discard');
+  await page.click('#apply-bar-cancel');
   check(!(await page.isDisabled('#displace-view-on')), 'and comes back once it is discarded');
   await page.fill('#relief-d-vertices', '300');
   await page.dispatchEvent('#relief-d-vertices', 'change');
