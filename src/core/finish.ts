@@ -853,7 +853,7 @@ function removeLoose(o: Origins, s: Manifold, percent: number): { solid: Manifol
   const parts = s.decompose();
   if (parts.length < 2 || percent <= 0) { for (const p of parts) p.delete(); return { solid: s, removed: 0 }; }
   const vols = parts.map((p) => p.volume());
-  const least = (Math.max(...vols) * percent) / 100;
+  const least = (vols.reduce((a, v) => Math.max(a, v), -Infinity) * percent) / 100;
   const kept = parts.filter((_, i) => vols[i] >= least);
   if (kept.length === parts.length) { for (const p of parts) p.delete(); return { solid: s, removed: 0 }; }
   const out = kept.length > 1 ? o.m.Manifold.compose(kept) : kept[0];
@@ -1298,7 +1298,7 @@ function removeLooseKeepingHollows(o: Origins, s: Manifold, percent: number): { 
   if (!shells.some((x) => x.volume < 0)) return removeLoose(o, s, percent);
   const outer = shells.filter((x) => x.volume > 0);
   if (outer.length < 2) return { solid: s, removed: 0 };
-  const least = (Math.max(...outer.map((x) => x.volume)) * percent) / 100;
+  const least = (outer.reduce((a, x) => Math.max(a, x.volume), -Infinity) * percent) / 100;
   const owner = ownersOf(shells);
   const keep = shells.map((x, i) => (x.volume > 0 ? x.volume >= least : owner[i] >= 0 && shells[owner[i]].volume >= least));
   const removed = shells.filter((x, i) => x.volume > 0 && !keep[i]).length;

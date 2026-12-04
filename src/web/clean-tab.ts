@@ -155,7 +155,7 @@ export class CleanTab {
     const m = this.control.host.model();
     if (!m || !this.active) { this.overlay.show(null, null); return; }
     const faces: number[] = [];
-    if (this.regions) for (const i of this.regions.ticked) faces.push(...this.regions.list[i].faces);
+    if (this.regions) for (const i of this.regions.ticked) for (const f of this.regions.list[i].faces) faces.push(f);
     this.overlay.show(m.model.mesh, faces);
   }
 

@@ -383,6 +383,7 @@ export function crossingPairs(P: ArrayLike<number>, T: ArrayLike<number>, faces:
   }
   const sorted = Float64Array.from(rad).sort();
   const usual = sorted[Math.min(m - 1, Math.floor(0.99 * (m - 1)))];
+  const widest = sorted[m - 1]; // not Math.max(...rad): spreading a mesh-sized array overflows the call stack
   const tree = new KdTree(centre);
   const ci = new Int32Array(64), cd = new Float64Array(64);
   const out: [number, number][] = [];
@@ -394,7 +395,7 @@ export function crossingPairs(P: ArrayLike<number>, T: ArrayLike<number>, faces:
     return false;
   };
   for (let i = 0; i < m; i++) {
-    const reachI = rad[i] > usual ? rad[i] + Math.max(...rad) : 2 * usual;
+    const reachI = rad[i] > usual ? rad[i] + widest : 2 * usual;
     const k = tree.query(centre[i * 3], centre[i * 3 + 1], centre[i * 3 + 2], 64, ci, cd, reachI);
     for (let x = 0; x < k; x++) { const j = ci[x]; if (j > i && crosses(i, j)) out.push([faces[i], faces[j]]); }
   }
