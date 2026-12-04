@@ -362,6 +362,17 @@ export class CutTab {
       : `Cut ${this.cuts.length}, across ${dir.toUpperCase()}: drag its arrow or the plane to slide it along ${dir.toUpperCase()}, or type where in the card.`);
   }
 
+  /** Add a level free cut through the point picked on the model. */
+  addAt(point: THREE.Vector3): void {
+    if (!this.host.source()) return;
+    this.add('free');
+    const c = this.sel();
+    if (!c) return;
+    this.put(c, c.normal, this.offsetOf({ ...c, point: point.toArray() as V3 }));
+    this.edited();
+    this.host.status('Move or turn the cut, then choose Cut it.');
+  }
+
   private remove(i: number) {
     this.cuts.splice(i, 1);
     if (this.selected === i) this.selected = -1;

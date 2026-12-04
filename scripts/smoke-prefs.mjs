@@ -139,7 +139,11 @@ export async function smokePrefs({ page, check, open, out }) {
   await page.keyboard.press('Escape');
   const sLeft = await pressed('left'), sRight = await pressed('right');
   check(sLeft.LEFT === 0 && sRight.RIGHT === 2, `Bambu Studio / PrusaSlicer: left turns, right moves: ${JSON.stringify([sLeft, sRight])}`);
+  // A right click opens the context menu, but a global shortcut still works.
+  await page.waitForSelector('#context-menu');
   await page.keyboard.press('Control+,');
+  await page.waitForSelector('#preferences-dialog');
+  check(await page.isHidden('#context-menu'), 'Ctrl+, closes the context menu and opens Preferences');
   await page.selectOption('#pref-mouse', 'fusion');
   await page.keyboard.press('Escape');
   const fMiddle = await pressed('middle'), fShift = await pressed('middle', ['Shift']);

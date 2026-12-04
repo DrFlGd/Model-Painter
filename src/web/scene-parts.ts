@@ -17,6 +17,7 @@
 // (part-handles.ts); each is a `move` step, made here.
 
 import { h } from './prepare-image.ts';
+import { openContextMenu } from './context-menu.ts';
 import { icon } from './icons.ts';
 import { FaceOverlay } from './face-overlay.ts';
 import type { SourceControl, SourceSession } from './source.ts';
@@ -68,6 +69,8 @@ export class PartsList {
   private rows: Row[] = [];
   private session: SourceSession | null = null;
   private blocked: string | null = null;
+  private rowMarkup: string | null = null;
+  private rowModel: object | null = null;
   /** the parts selected, shown on the model */
   private overlay: FaceOverlay;
   /** Select its faces: the faces are selected under Select on Model (main.ts turns the Model tab on first) */
@@ -83,6 +86,9 @@ export class PartsList {
   /** the eye pressed: the parts hidden in the view, or shown again */
   onHide: ((groups: number[], hide: boolean, name: string) => void) | null = null;
 
+  onShowOnly: ((groups: number[]) => void) | null = null;
+  onVariant: (() => void) | null = null;
+
   constructor(control: SourceControl, host: PartsHost) {
     this.control = control;
     this.host = host;
@@ -95,6 +101,27 @@ export class PartsList {
   private wire() {
     const list = this.list();
     list.addEventListener('keydown', (e) => this.key(e));
+    list.addEventListener('contextmenu', (e) => {
+      const li = (e.target as HTMLElement).closest<HTMLLIElement>('li[data-part]');
+      if (!li || (e.target as HTMLElement).closest('input')) return;
+      e.preventDefault();
+      const g = Number(li.dataset.part), row = this.rows.find((r) => r.group === g);
+      if (!row) return;
+      // Keep a multi-selection when opening its menu, for Merge.
+      if (!this.picked.includes(g)) this.setPicked([g], g);
+      list.focus({ preventScroll: true });
+      const hidden = this.hiddenGroups(row.members);
+      const blocked = !!this.blocked || row.attached;
+      const merge = this.picked.length >= 2 && !this.picked.some((id) => this.rows.find((r) => r.group === id)?.attached);
+      openContextMenu(e.clientX, e.clientY, row.name, [
+        { id: 'rename', label: 'Rename', disabled: blocked, run: () => this.startRename(g) },
+        { id: 'hide', label: hidden ? 'Show' : 'Hide', disabled: row.off, run: () => this.onHide?.(row.members, !hidden, row.name) },
+        { id: 'show-only', label: 'Show only this', disabled: row.off, run: () => this.onShowOnly?.(row.members) },
+        { id: 'merge', label: 'Merge selected parts', disabled: !!this.blocked || !merge, run: () => void this.merge() },
+        { id: 'delete', label: row.off ? 'Put back' : 'Delete part', disabled: blocked, run: () => this.leaveOut([g]) },
+        { id: 'variant', label: 'Keep as a variant', run: () => this.onVariant?.() },
+      ]);
+    });
     list.addEventListener('focus', () => { if (this.focus === null && this.rows.length) { this.focus = this.picked[0] ?? this.rows[0].group; this.renderSelection(); } });
     // a click on the fold's empty space (not a row, a button or the note's words) clears the selection
     $('scene-parts').addEventListener('click', (e) => {
@@ -146,8 +173,9 @@ export class PartsList {
     note.classList.remove('refused');
     // the edited model shown, cut on Cut: its pieces are its parts
     const cutModel = blocked ? host.cutModel?.() ?? null : null;
-    if (cutModel?.pieces?.length) { this.renderPieces(cutModel.model, list); return; }
+    if (cutModel?.pieces?.length) { this.rowMarkup = null; this.rowModel = null; this.renderPieces(cutModel.model, list); return; }
     if (!s || (blocked && !host.original)) {
+      this.rowMarkup = null; this.rowModel = null;
       this.rows = [];
       list.replaceChildren();
       $('clean-parts-none').classList.add('hidden');
@@ -218,7 +246,13 @@ export class PartsList {
     });
     const shown = items.length > 1;
     const hadFocus = document.activeElement === list || list.contains(document.activeElement);
-    list.replaceChildren(...(shown ? items : []));
+    // Repeated updates for the same model and rows should not interrupt hover or clicks.
+    const markup = shown ? items.map((item) => item.outerHTML).join('') : '';
+    if (this.editing || this.rowModel !== working || this.rowMarkup !== markup) {
+      list.replaceChildren(...(shown ? items : []));
+      this.rowMarkup = this.editing ? null : markup;
+      this.rowModel = working;
+    }
     $('clean-parts-none').classList.toggle('hidden', shown);
     if (!shown) { this.picked = []; this.focus = null; this.editing = null; }
     if (this.editing) this.showEditor(hadFocus);
@@ -528,6 +562,9 @@ export class PartsList {
     input.addEventListener('click', (e) => e.stopPropagation());
     input.addEventListener('dblclick', (e) => e.stopPropagation());
     label.replaceWith(input);
+    // The inline editor changes the DOM outside render(); even an unchanged name
+    // needs a fresh row when editing ends (Escape or Enter).
+    this.rowMarkup = null;
     if (focus) { input.focus(); input.select(); }
   }
 

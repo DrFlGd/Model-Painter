@@ -231,8 +231,16 @@ export async function smokeSelect({ page, check, open, out, png }) {
   check(parts[2] === 'Front|8|made under Select' && parts[0] === 'Part 1|40|' && JSON.stringify(await model()) === '{"n":60,"front":8,"names":["","","Front"]}' && /Part made: Front: 8 faces/.test(await page.textContent('#status')),
     `the part is made and listed in Scene: ${parts.join(' / ')}; ${JSON.stringify(await model())}`);
   await goRight(page, 'history');
+  // History is updated shortly after the operation. Check the real pointer
+  // highlight after that update, and that it stays until the pointer leaves.
+  await page.waitForFunction(() => document.querySelector('#history li.current .history-label')?.textContent === 'Part made: Front', null, { timeout: 5000 });
   await page.hover('#clean-parts li[data-part="2"]');
-  check(await page.evaluate(() => window.modelPainter.cleanTab.hoverOverlay.mesh.geometry.attributes.position?.count / 3) === 8, 'hovering the part shows it');
+  await page.waitForFunction(() => window.modelPainter.cleanTab.hoverOverlay.mesh.geometry.attributes.position?.count / 3 === 8, null, { timeout: 5000 });
+  await page.waitForTimeout(250);
+  const hoverState = await page.evaluate(() => ({ faces: (window.modelPainter.cleanTab.hoverOverlay.mesh.geometry.attributes.position?.count ?? 0) / 3, over: !!document.querySelector('#clean-parts li[data-part="2"]:hover') }));
+  check(hoverState.faces === 8 && hoverState.over, `hovering the part shows it: ${JSON.stringify(hoverState)}`);
+  await page.hover('#history-tab-button');
+  check(await page.evaluate(() => !window.modelPainter.cleanTab.hoverOverlay.mesh.visible), 'moving off the part clears the highlight');
   check((await selected()) === 8, `the faces made a part are still selected: ${await selected()}`);
   await page.click('#clean-parts li[data-part="2"] .part-name');
   await page.click('#scene-part-leave');

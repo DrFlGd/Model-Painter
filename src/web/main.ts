@@ -106,6 +106,7 @@ import { formatLength, lengthNumber, lengthUnit, sizeLengths } from './units.ts'
 import { mouseHint } from './mouse-presets.ts';
 import { notify, notifyFailure, setNoticeHost } from './notices.ts';
 import { setupLengthBoxes } from './length-boxes.ts';
+import { onRightClick, openContextMenu } from './context-menu.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (id: string) => Number($<HTMLInputElement>(id).value);
@@ -2570,6 +2571,8 @@ cleanTab.parts.onSelectFaces = async (faces, what) => { if (!VIEW_TOOLS_TABS.inc
 // the eye on each row of Scene: the part hidden in the view, or shown again (the model keeps it)
 cleanTab.parts.hiddenGroups = (groups) => selectTool.groupHidden(groups);
 cleanTab.parts.onHide = (groups, hide, name) => selectTool.setGroupHidden(groups, hide, name);
+cleanTab.parts.onShowOnly = (groups) => selectTool.showOnlyGroups(groups);
+cleanTab.parts.onVariant = () => void variants?.keep();
 cleanTab.parts.onRecipe = (step) => recipePanel?.partStep(step);
 // handles on the parts selected in Scene: move, turn, size, drop to the bed, each a step on the original (part-handles.ts)
 handles = new PartHandles({
@@ -3502,7 +3505,41 @@ const endStroke = () => { stamps.pointerUp(); if (stroke) { dabs.flush(); stroke
 view.addEventListener('pointerup', endStroke);
 view.addEventListener('pointercancel', endStroke);
 view.addEventListener('pointerleave', () => { hover = null; paint?.showBrush(null, 0); drawOverlay(); stage.render(); });
-view.addEventListener('contextmenu', (e) => e.preventDefault());
+// Right click on the model: use the same picking and operations as the tools.
+const canContextModel = () => !!loaded && !comparing && !latched && !modelHidden &&
+  stage.content.visible && !stage.split && !applyBar.open && !jobs.busy && !moving() && !reliefTab.previewMesh();
+onRightClick(view, (cx, cy) => {
+  if (!canContextModel()) return;
+  const [x, y] = local({ clientX: cx, clientY: cy });
+  const hit = selectTool.hitAt(x, y);
+  if (!hit) return;
+  const model = loaded, stamp = placed, workspace = tab;
+  const action = (run: () => void) => () => {
+    if (canContextModel() && loaded === model && placed === stamp && tab === workspace) run();
+  };
+  const stopTools = () => {
+    void selectTool.setPicking(false);
+    if (measurer?.active) setMeasuring(false);
+    if (layFlat?.active) void layFlat.setActive(false);
+    handles?.setMode(null);
+    if (smarts?.orient.free) smarts.orient.setFree(false);
+  };
+  openContextMenu(cx, cy, 'Model', [
+    { id: 'surface', label: 'Select this surface', run: action(() => { stopTools(); selectTool.selectAtFace(hit.face, 'surface'); }) },
+    { id: 'piece', label: 'Select this piece', run: action(() => { stopTools(); selectTool.selectAtFace(hit.face, 'piece'); }) },
+    { id: 'hide', label: 'Hide this piece', run: action(() => { stopTools(); selectTool.selectAtFace(hit.face, 'piece'); selectTool.hide(); }) },
+    { id: 'lay-flat', label: 'Lay this face flat', disabled: !VIEW_TOOLS_TABS.includes(tab), run: action(() => { stopTools(); layFlat?.layFace(hit.face); }) },
+    { id: 'measure', label: 'Measure from here', run: action(() => { stopTools(); setMeasuring(true); measurer?.setMode('distance'); measurer?.click(x, y); }) },
+    { id: 'cut', label: 'Cut here', run: action(() => { stopTools(); setTab('cut'); cut.addAt(hit.point); }) },
+    ...(tab === 'paint' ? [{ id: 'fill', label: 'Fill with current colour', run: action(() => {
+      const selected = selectTool.selection();
+      if (selected && !selected[hit.face]) { status('Click inside the selection to fill it, or clear the selection first.'); return; }
+      stopTools();
+      if (!selected) selectTool.selectAtFace(hit.face, 'surface');
+      ensurePaint(); tools.fillSelection();
+    }) }] : []),
+  ]);
+});
 stage.controls.addEventListener('change', () => { faceMapCache = null; });
 stage.controls.addEventListener('end', () => { orbiting = false; });
 new ResizeObserver(() => { faceMapCache = null; drawOverlay(); }).observe($('stage'));

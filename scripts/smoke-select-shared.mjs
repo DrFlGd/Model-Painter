@@ -216,4 +216,106 @@ export async function smokeSelectShared({ page, check, open }) {
   await page.keyboard.press('Escape');
   check(!(await selecting()) && (await selected()) > 0, 'Escape puts selecting down and keeps the selection');
   await page.click('#clean-pick-clear');
+
+  // Context menus: a click opens, Escape closes, a right drag does not open.
+  const modelPoint = await onPage([h.mid[0], h.lo[1], h.mid[2]]);
+  const context = '#context-menu';
+  const item = (id) => context + ' button[data-action="' + id + '"]';
+  const right = async (p) => { await page.mouse.click(p[0], p[1], { button: 'right' }); await page.waitForSelector(context); };
+  await right(modelPoint);
+  check(await page.isVisible(item('surface')) && await page.isVisible(item('piece')) && await page.isHidden(item('fill')), 'model menu offers selection but not Paint outside Paint');
+  await page.keyboard.press('Escape');
+  check(await page.isHidden(context), 'Escape closes the context menu');
+  await page.mouse.move(modelPoint[0], modelPoint[1]);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(modelPoint[0] + 35, modelPoint[1] + 20, { steps: 8 });
+  await page.mouse.move(modelPoint[0], modelPoint[1], { steps: 8 });
+  await page.mouse.up({ button: 'right' });
+  check(await page.isHidden(context), 'a right drag, even back to its start, does not open a menu');
+  await lookFrom(page, 'front');
+  for (let last = '', i = 0; i < 40; i++) { await page.waitForTimeout(100); const now = await camAt(); if (now === last) break; last = now; }
+  const frontPoint = await onPage([h.mid[0], h.lo[1], h.mid[2]]);
+  await right(frontPoint);
+  await page.click(item('surface'));
+  check((await selected()) > 0 && (await selected()) < 60, 'context menu selects the clicked surface');
+  await right(frontPoint);
+  await page.click(item('piece'));
+  check((await selected()) > 0 && (await selected()) < 60, 'context menu selects the clicked piece');
+  await right(frontPoint);
+  await page.click(item('hide'));
+  check((await st(() => window.modelPainter.selectTool.hiddenCount())) > 0, 'Hide this piece hides faces');
+  await page.keyboard.press('Alt+V');
+  check((await st(() => window.modelPainter.selectTool.hiddenCount())) === 0, 'Show all restores the hidden piece');
+  const houseRow = '#clean-parts li[data-part="0"]';
+  await page.click(houseRow, { button: 'right' });
+  check(await page.isVisible(item('rename')) && await page.isDisabled(item('merge')), 'Scene menu offers Rename; Merge needs two parts');
+  await page.click(item('show-only'));
+  check((await st(() => window.modelPainter.selectTool.hiddenCount())) === 12, 'Scene Show only this leaves the house visible');
+  await page.keyboard.press('Alt+V');
+  await page.click(houseRow, { button: 'right' });
+  await page.click(item('hide'));
+  check((await st(() => window.modelPainter.selectTool.hiddenCount())) === 48, 'Scene Hide hides the house');
+  await page.keyboard.press('Alt+V');
+  await page.click(houseRow, { button: 'right' });
+  await page.click(item('rename'));
+  check(await page.isVisible('#scene-part-name'), 'Scene Rename opens the existing name editor');
+  const oldName = await page.inputValue('#scene-part-name');
+  await page.fill('#scene-part-name', 'A name not to keep');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#scene-part-name', { state: 'detached' });
+  check(await page.textContent(houseRow + ' .part-label') === oldName, 'Escape cancels Rename and restores the original label');
+  await page.click(houseRow, { button: 'right' });
+  await page.click(item('variant'));
+  check(await page.isVisible('#variant-name-no'), 'Scene Keep as a variant opens the variant name dialog');
+  await page.click('#variant-name-no');
+
+  // Measure starts with the point clicked, rather than waiting for another first point.
+  await right(frontPoint);
+  await page.click(item('measure'));
+  check(await st(() => window.modelPainter.measurer.active) && /second point/.test(await page.textContent('#measure-info')), 'Measure from here starts a distance at the clicked point');
+  await page.keyboard.press('Escape');
+
+  // Paint fills only the surface chosen, in a step that Undo takes back.
+  await goTab(page, 'paint');
+  check((await selected()) === 0, 'no selection remains after hiding and showing the piece');
+  await page.keyboard.press('3');
+  const paintWas = await paintState();
+  const paintPoint = await onPage([h.mid[0], h.lo[1], h.mid[2]]);
+  await right(paintPoint);
+  check(await page.isVisible(item('fill')), 'Paint adds Fill with current colour');
+  await page.click(item('fill'));
+  const filled = await st(() => {
+    const p = window.modelPainter.paint, sel = window.modelPainter.selectTool.mask;
+    let inside = 0, outside = 0;
+    for (let f = 0; f < p.count; f++) if (p.codes.has(f) || p.faceMaterial[f] !== 0) { if (sel[f]) inside++; else outside++; }
+    return { inside, outside };
+  });
+  check(filled.inside > 0 && filled.outside === 0, 'context Fill paints only the clicked surface');
+  await page.click('#undo');
+  check(JSON.stringify(await paintState()) === JSON.stringify(paintWas), 'Undo takes the context Fill back');
+  await goTab(page, 'model');
+  if (await selected()) await page.click('#clean-pick-clear');
+  check((await selected()) === 0, 'selection is clear before placing a cut');
+
+  // Cut here adds a free plane at the point, without cutting the model yet.
+  const cutWas = await st(() => window.modelPainter.cut.planesState().cuts.length);
+  const hitZ = await st(([x, y]) => {
+    const mp = window.modelPainter, r = document.querySelector('#stage > canvas').getBoundingClientRect();
+    return mp.selectTool.hitAt(x - r.left, y - r.top)?.point.z;
+  }, frontPoint);
+  await right(frontPoint);
+  await page.click(item('cut'));
+  const cuts = await st(() => window.modelPainter.cut.planesState().cuts);
+  check(cuts.length === cutWas + 1 && cuts.at(-1).dir === 'free' && Math.abs(cuts.at(-1).point[2] - hitZ) < 0.001, 'Cut here adds a level free cut through the clicked point');
+  await st((n) => { const cut = window.modelPainter.cut; const state = cut.planesState(); cut.setPlanes({ cuts: state.cuts.slice(0, n), selected: -1 }); }, cutWas);
+  await goTab(page, 'model');
+
+  // Lay flat uses the ordinary orientation step and is undoable.
+  const stepsWas = await st(() => window.modelPainter.shapeSteps);
+  const layPoint = await onPage([h.mid[0], h.lo[1], h.mid[2]]);
+  await right(layPoint);
+  await page.click(item('lay-flat'));
+  check((await st(() => window.modelPainter.shapeSteps)) === stepsWas + 1, 'Lay this face flat adds an orientation step');
+  await page.click('#undo');
+  check((await st(() => window.modelPainter.shapeSteps)) === stepsWas, 'Undo takes Lay flat back');
 }

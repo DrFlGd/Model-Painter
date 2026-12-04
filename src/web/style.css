@@ -639,3 +639,34 @@ canvas.picking-faces { cursor: crosshair; }
 select:not([multiple]):not([size]) { padding-right: 26px; background-position: right 8px center; }
 /* five choices across the panel (Select's A click selects) */
 .segmented.radios label { padding: 2px 5px; margin: 0; }
+
+/* Context menus share the colours of the rest of the workbench. */
+.context-menu {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  max-width: calc(100vw - 8px);
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 5px 20px #0006;
+}
+.context-menu button {
+  text-align: left;
+  padding: 7px 10px;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  border-radius: 3px;
+  font: inherit;
+}
+.context-menu button:not(:disabled):hover, .context-menu button:focus-visible {
+  background: var(--hover);
+  outline: 1px solid var(--focus);
+}
+.context-menu button:disabled { color: var(--muted); opacity: .65; }
