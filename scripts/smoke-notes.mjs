@@ -183,4 +183,31 @@ export async function smokeNotes({ page, check, open, out }) {
   check(back.unit === 'mm' && back.shown === '2.54' && back.value === '2.54', `back in millimetres the box shows what was typed in inches, in mm: ${JSON.stringify(back)}`);
   await page.evaluate(() => { const b = document.getElementById('relief-d-depth'); b.value = '0.5'; b.dispatchEvent(new Event('change')); });
   await closeAll();
+
+  // ---------- the selection's bar, the Apply bar and the notices keep clear of each other ----------
+  await open(['plate-grid.glb']);
+  await goTab(page, 'relief');
+  // a selection: Material, then a click on the model in the middle of the view
+  await page.click('#view-select-material');
+  const mid = await page.evaluate(() => { const r = document.querySelector('#stage > canvas').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  await page.mouse.click(mid[0], mid[1]);
+  await page.waitForTimeout(200);
+  await page.fill('#relief-d-vertices', '20');
+  await page.click('#relief-displace-run');
+  await page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
+  const rect = (sel) => page.evaluate((sel) => { const e = document.querySelector(sel); const r = e?.getBoundingClientRect(); return r && r.width ? { l: r.left, t: r.top, r: r.right, b: r.bottom } : null; }, sel);
+  const apart = (a, b) => !!a && !!b && (a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t);
+  const sel = await rect('#select-bar'), applyBar = await rect('#apply-bar');
+  const picked = await page.evaluate(() => window.modelPainter.selectTool.count());
+  check(picked > 0 && !!sel && !!applyBar && apart(sel, applyBar), `with something selected the Apply bar sits under the selection's bar, not over it: ${JSON.stringify({ picked, sel, applyBar })}`);
+  await page.click('#apply-bar-apply');
+  await page.waitForSelector('#notices .notice.done', { timeout: 30000 });
+  // the edit clears the selection: select again with the notice up
+  if (!(await page.evaluate(() => window.modelPainter.selectTool.count()))) await page.mouse.click(mid[0], mid[1]);
+  await page.waitForTimeout(400);
+  const note = await rect('#notices .notice'), sel2 = await rect('#select-bar');
+  check(apart(sel2, note) && (await page.evaluate(() => document.getElementById('view-centre').style.marginTop)) === '',
+    `the notice keeps clear of the selection's bar, and with no Apply bar nothing is moved: ${JSON.stringify({ sel2, note })}`);
+  await page.click('#clean-pick-clear');
+  await closeAll();
 }
