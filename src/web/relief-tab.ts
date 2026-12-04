@@ -38,6 +38,7 @@ import { notify, notifyFailure } from './notices.ts';
 import { lengthWords } from './units.ts';
 
 export interface ReliefHost {
+  selection(): Uint8Array | null;
   stage: Stage;
   jobs: TextureJobs;
   /** the model shown and its paint and stamps, and whether it is the edited (watertight) one; null when none is open */
@@ -567,6 +568,7 @@ export class ReliefTab {
   private async makeTexture(): Promise<void> {
     const w = this.watertight(), src = this.source();
     if (!w || !src) return;
+    const selection = this.host.selection()?.slice();
     const pattern = await this.patternNow();
     if (!pattern) return;
     const areaKind = $<HTMLSelectElement>('relief-area').value, which = Number($<HTMLSelectElement>('relief-area-which').value);
@@ -578,7 +580,12 @@ export class ReliefTab {
       for (let f = 0; f < n; f++) area[f] = of[f] === which ? 1 : 0;
       if (!area.some((x) => x)) { this.host.status('Nothing of the model is in that area.'); return; }
     }
+    if (selection) {
+      area = area ? area.map((on, f) => on && selection[f]) : selection;
+      if (!area.includes(1)) { this.host.status('Select faces in the chosen area.'); return; }
+    }
     const settings = {
+      selection: selection ? area! : undefined,
       scale: num('relief-scale', 0.2, 500, 5), depth: num('relief-depth', 0.02, 20, 0.4), angle: num('relief-angle', -360, 360, 0),
       projection: $<HTMLSelectElement>('relief-projection').value as Projection, axis: $<HTMLSelectElement>('relief-axis').value as 'x' | 'y' | 'z',
       direction: $<HTMLSelectElement>('relief-direction').value as 'out' | 'in', blend: num('relief-blend', 0, 50, 1),
@@ -812,7 +819,7 @@ export class ReliefTab {
     const w = this.host.target(), src = this.source();
     if (!w || !src) return;
     const plan = this.refinePlan(w.model);
-    const settings: Partial<DisplaceSettings> = { ...plan.settings, ...this.displaceSettings() };
+    const settings: Partial<DisplaceSettings> = { ...plan.settings, ...this.displaceSettings(), selection: this.host.selection()?.slice() };
     const none = settings.source === 'none';
     const { maps, overrides } = none ? { maps: [], overrides: [] } : this.jobMaps(w.model);
     const out = await this.run(none ? 'Refine mesh' : plan.keep ? 'Displace' : 'Refine mesh and Displace', 'relief-displace-run', (p) => this.host.jobs.displace(src, maps, settings, p, overrides));

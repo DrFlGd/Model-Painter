@@ -269,3 +269,26 @@ test('relief from a normal map is sized by the model: the same box 40 times bigg
   assert.ok(small > 0.6 && small < 1.3, `the 20 mm box: up to ${small} mm`);
   assert.ok(Math.abs(big / small - 40) < 4, `40 times bigger: ${big} mm, ${big / small} times`);
 });
+
+test('Displace keeps adjacent faces, split paint and UVs exactly, with a connected fading border', () => {
+  const src = boxModel();
+  const selection = Uint8Array.from(src.faceMaterial, (m) => +(m === 0));
+  const pic = picture(8, 8, () => [255, 255, 255]);
+  const height = { pic, midLevel: 0, depth: 1 };
+  const maps = new Map([[0, { height }], [1, { height }]]);
+  const outside = Array.from(selection.keys()).filter((f) => !selection[f]);
+  outside.forEach((f) => src.paint!.codes.set(f, '4'));
+  const { model, most } = displaceModel(src, maps, { selection, targetVertices: 12000, thinParts: false, simplifyTo: 6000 });
+  assert.ok(isClosed(model.mesh.triangles, model.mesh.positions.length / 3));
+  assert.ok(most > 0.9);
+  assert.equal(model.faceMaterial.filter((v) => v === 1).length, outside.length);
+  outside.forEach((f, i) => {
+    assert.equal(model.paint!.codes.get(i), '4');
+    assert.deepEqual(model.uvs!.subarray(6*i,6*i+6), src.uvs!.subarray(6*f,6*f+6));
+    for (let k = 0; k < 3; k++) {
+      const a = model.mesh.triangles[3*i+k]*3, b = src.mesh.triangles[3*f+k]*3;
+      assert.deepEqual(model.mesh.positions.subarray(a,a+3), src.mesh.positions.subarray(b,b+3));
+    }
+  });
+  assert.ok(model.mesh.positions.some((v,i) => i%3 === 2 && v > 10.01 && v < 10.99));
+});

@@ -22,6 +22,8 @@ import type { Picture } from '../texpaint.ts';
 import type { FinishedModel, FinishSource } from '../finish-map.ts';
 import { cornerNormals, fromIndexed, vertexNormals, surfaceArea, edgeForVertexCount, type RMesh, type Progress } from './rmesh.ts';
 import { subdivideToVertexCount } from './subdivide.ts';
+import { regionWeights } from './region-weights.ts';
+import { refineSelected } from './selected-mesh.ts';
 import { isotropicRemesh } from './isotropic.ts';
 import { detectConvention, readableNormal, greyHeights, normalSlopes, slopeBias, gaussian, heightFromNormalMap, sampleBicubic, texelWorldSize, type Grid } from './maps.ts';
 import { integrateOnMesh, type SlopeLayer } from './integrate.ts';
@@ -55,9 +57,9 @@ export function leafAt(n: PaintNode, p: Bary): number {
  * triangles left with no area dropped; its UVs, colours, materials, parts and
  * paint follow. A model made watertight comes back as it is.
  */
-export function weldSource(src: FinishSource): FinishSource {
+export function weldSource(src: FinishSource, welded = weld(src.mesh)): FinishSource {
   const n = src.mesh.triangles.length / 3;
-  const { mesh, kept } = weld(src.mesh);
+  const { mesh, kept } = welded;
   if (kept.length === n && mesh.positions.length === src.mesh.positions.length) return src;
   const pick = <T extends Float32Array | Uint8Array | Uint16Array | Uint32Array>(d: T, w: number) => pickFaces(d, w, kept);
   let paint: FinishSource['paint'] = null;
@@ -124,6 +126,7 @@ export function readableMap<M extends { pic: Picture }>(map: M | undefined, what
 }
 
 export interface DisplaceSettings {
+  selection?: Uint8Array;
   /** vertices of the evened-out mesh */
   targetVertices: number;
   /**
@@ -314,13 +317,15 @@ export interface Displaced {
  */
 export function displaceModel(input: FinishSource, maps: Map<number, DecodedMaps>, settings: Partial<DisplaceSettings> = {}, progress?: Progress): Displaced {
   const s = { ...DISPLACE_DEFAULTS, ...settings };
-  const src = weldSource(input);
+  const welded = weld(input.mesh);
+  const src = weldSource(input, welded);
+  const area = s.selection && pickFaces(s.selection, 1, welded.kept);
   // no maps, or none of their relief: Mesh alone
   const meshOnly = !maps.size || s.strength === 0 || s.source === 'none';
   const sub = (lo: number, hi: number): Progress | undefined => progress && ((f, t) => progress(lo + (hi - lo) * f, t));
   progress?.(0, 'Evening out the mesh');
   const base = engineMesh(src);
-  const even = evenOut(base, s.targetVertices, s.smooth, sub(0, 0.4), s.method);
+  const even = area ? refineSelected(base, area, s.targetVertices, s.smooth, sub(0, 0.4), !meshOnly) : evenOut(base, s.targetVertices, s.smooth, sub(0, 0.4), s.method);
   const carrier = even.mesh;
   const notes = [...even.notes];
   progress?.(0.4, meshOnly ? 'Evened out' : 'Working out the heights');
@@ -328,6 +333,10 @@ export function displaceModel(input: FinishSource, maps: Map<number, DecodedMaps
   notes.push(...r.notes);
   let heights = r.heights;
   if (s.maxDisplacement > 0) heights = heights.map((h) => Math.min(Math.max(h, -s.maxDisplacement), s.maxDisplacement));
+  if (area) {
+    const weights = regionWeights(carrier, (f) => !!area[carrier.parent![f]], Math.max(1, 2 * even.spacing));
+    heights = heights.map((h, v) => h * weights[v]);
+  }
   let normals = vertexNormals(carrier.positions, carrier.triangles);
   let thin: ThinInfo | null = null;
   if (s.thinParts && heights.some((h) => h !== 0)) {
@@ -344,12 +353,12 @@ export function displaceModel(input: FinishSource, maps: Map<number, DecodedMaps
   }
   const moved: RMesh = { ...carrier, positions: P };
   progress?.(0.85, s.simplifyTo > 0 ? 'Simplifying' : 'Carrying the paint');
-  const model = carry(src, moved, s.simplifyTo, sub(0.85, 1));
+  const model = carry(src, moved, s.simplifyTo, sub(0.85, 1), 0, area);
   return { model, vertices: carrier.positions.length / 3, most, thin, notes };
 }
 
 /** The model's UVs, colours, materials, parts and paint on a mesh made from it (`m.parent`, `m.bary`), simplified to `simplifyTo` triangles if above it (creases sharper than `sharp` degrees kept). */
-export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Progress, sharp = 0): FinishedModel {
+export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Progress, sharp = 0, selection?: Uint8Array): FinishedModel {
   const nf = m.triangles.length / 3;
   const parent = m.parent!, bary = m.bary!;
   // a triangle's colour: its parent's, or where the parent is painted in part, the colour at its middle
@@ -383,7 +392,13 @@ export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Pr
   let from: ArrayLike<number> = Int32Array.from({ length: nf }, (_, f) => f);
   if (simplifyTo > 0 && nf > simplifyTo) {
     const label = Int32Array.from({ length: nf }, (_, f) => m.material[f] * 256 + paintOf(f));
-    const d = decimate({ positions: m.positions, triangles: m.triangles, label, uvs: m.uvs ?? undefined }, { target: simplifyTo, sharp, progress });
+    const fixed = selection && new Uint8Array(m.positions.length / 3);
+    if (selection && fixed) {
+      for (let f = 0; f < nf; f++) if (!selection[parent[f]]) {
+        for (let k = 0; k < 3; k++) fixed[m.triangles[3 * f + k]] = 1;
+      }
+    }
+    const d = decimate({ positions: m.positions, triangles: m.triangles, label, uvs: m.uvs ?? undefined }, { target: simplifyTo, sharp, progress, fixed });
     if (m.uvs) uvs = decimatedUvs({ positions: m.positions, triangles: m.triangles, uvs: m.uvs }, d);
     if (colours) colours = nearestCornerColours(m.positions, m.triangles, colours, d.positions, d.triangles, d.source);
     mesh = { positions: Float32Array.from(d.positions), triangles: Uint32Array.from(d.triangles) };
@@ -392,15 +407,24 @@ export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Pr
   const n = mesh.triangles.length / 3;
   const faceMaterial = new Uint16Array(n), faceGroup = new Uint32Array(n);
   const colour = src.paint ? new Uint8Array(n) : null;
+  const preserved = new Map<number, string>();
   for (let f = 0; f < n; f++) {
     const g = from[f];
     faceMaterial[f] = m.material[g]; faceGroup[f] = m.group[g];
-    if (colour) colour[f] = paintOf(g);
+    if (selection && !selection[parent[g]]) {
+      if (uvs && src.uvs) uvs.set(src.uvs.subarray(parent[g] * 6, parent[g] * 6 + 6), f * 6);
+      if (colours && VC) colours.set(VC.subarray(parent[g] * 9, parent[g] * 9 + 9), f * 9);
+    }
+    if (colour && selection && !selection[parent[g]]) {
+      colour[f] = src.paint!.colour[parent[g]];
+      const code = codes?.get(parent[g]);
+      if (code) preserved.set(f, code);
+    } else if (colour) colour[f] = paintOf(g);
   }
   return {
     mesh, uvs: uvs ? Float32Array.from(uvs) : null, vertexColours: colours, faceMaterial, faceGroup,
     // codes of triangles painted in part don't carry onto new triangles: each takes its colour
-    paint: colour ? { colour, codes: new Map() } : null, nearest: 0,
+    paint: colour ? { colour, codes: preserved } : null, nearest: 0,
   };
 }
 

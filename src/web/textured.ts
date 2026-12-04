@@ -28,7 +28,7 @@ export class TexturedView {
   private mesh: THREE.Mesh;
   /** the drawn triangles' corners as made, and the face each drawn triangle is (for hiding faces) */
   private corners: Uint32Array;
-  private order: Uint32Array;
+  readonly order: Uint32Array;
 
   constructor(model: ImportedModel, looks: MaterialLook[]) {
     this.model = model;
