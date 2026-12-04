@@ -17,6 +17,7 @@
 // (part-handles.ts); each is a `move` step, made here.
 
 import { h } from './prepare-image.ts';
+import { openContextMenu } from './context-menu.ts';
 import { icon } from './icons.ts';
 import { FaceOverlay } from './face-overlay.ts';
 import type { SourceControl, SourceSession } from './source.ts';
@@ -83,6 +84,9 @@ export class PartsList {
   /** the eye pressed: the parts hidden in the view, or shown again */
   onHide: ((groups: number[], hide: boolean, name: string) => void) | null = null;
 
+  onShowOnly: ((groups: number[]) => void) | null = null;
+  onVariant: (() => void) | null = null;
+
   constructor(control: SourceControl, host: PartsHost) {
     this.control = control;
     this.host = host;
@@ -95,6 +99,27 @@ export class PartsList {
   private wire() {
     const list = this.list();
     list.addEventListener('keydown', (e) => this.key(e));
+    list.addEventListener('contextmenu', (e) => {
+      const li = (e.target as HTMLElement).closest<HTMLLIElement>('li[data-part]');
+      if (!li || (e.target as HTMLElement).closest('input')) return;
+      e.preventDefault();
+      const g = Number(li.dataset.part), row = this.rows.find((r) => r.group === g);
+      if (!row) return;
+      // Keep a multi-selection when opening its menu, for Merge.
+      if (!this.picked.includes(g)) this.setPicked([g], g);
+      list.focus({ preventScroll: true });
+      const hidden = this.hiddenGroups(row.members);
+      const blocked = !!this.blocked || row.attached;
+      const merge = this.picked.length >= 2 && !this.picked.some((id) => this.rows.find((r) => r.group === id)?.attached);
+      openContextMenu(e.clientX, e.clientY, row.name, [
+        { id: 'rename', label: 'Rename', disabled: blocked, run: () => this.startRename(g) },
+        { id: 'hide', label: hidden ? 'Show' : 'Hide', disabled: row.off, run: () => this.onHide?.(row.members, !hidden, row.name) },
+        { id: 'show-only', label: 'Show only this', disabled: row.off, run: () => this.onShowOnly?.(row.members) },
+        { id: 'merge', label: 'Merge selected parts', disabled: !!this.blocked || !merge, run: () => void this.merge() },
+        { id: 'delete', label: row.off ? 'Put back' : 'Delete part', disabled: blocked, run: () => this.leaveOut([g]) },
+        { id: 'variant', label: 'Keep as a variant', run: () => this.onVariant?.() },
+      ]);
+    });
     list.addEventListener('focus', () => { if (this.focus === null && this.rows.length) { this.focus = this.picked[0] ?? this.rows[0].group; this.renderSelection(); } });
     // a click on the fold's empty space (not a row, a button or the note's words) clears the selection
     $('scene-parts').addEventListener('click', (e) => {

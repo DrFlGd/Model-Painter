@@ -154,13 +154,24 @@ export class LayFlatTool {
   private click(x: number, y: number) {
     const found = this.regionAt(x, y);
     if (!found) { this.host.status('Lay flat: click on the model, on the face to lay on the bed. Esc puts Lay flat down.'); return; }
-    const n = regionDirection(found.mesh, found.faces);
+    this.layRegion(found.mesh, found.faces);
+  }
+
+  /** Lay the face picked by the context menu flat, with the same region as the tool. */
+  layFace(face: number): void {
+    const mesh = this.host.mesh();
+    if (!mesh || this.host.blocked() || face < 0 || face >= mesh.triangles.length / 3) return;
+    this.layRegion(mesh, flatRegion(this.selector(mesh), face));
+  }
+
+  private layRegion(mesh: IndexedMesh, faces: Int32Array): void {
+    const n = regionDirection(mesh, faces);
     this.clearRegion();
     void this.setActive(false);
     if (!n) { this.host.status('That face has no clear direction to lay it flat by (its sides face opposite ways). Try another face.'); return; }
     if (n[2] < -1 + 1e-9) { this.host.status('That face lies flat on the bed already.'); return; }
     const deg = (Math.acos(Math.max(-1, Math.min(1, -n[2]))) * 180) / Math.PI;
     const R = turnTo(n);
-    this.host.lay(R, `Laid flat: turned ${deg < 1 ? deg.toFixed(1) : deg.toFixed(0)}° so the face clicked (${found.faces.length.toLocaleString('en-GB')} triangle${found.faces.length === 1 ? '' : 's'}) lies on the bed. Undo takes it back.`);
+    this.host.lay(R, `Laid flat: turned ${deg < 1 ? deg.toFixed(1) : deg.toFixed(0)}° so the face clicked (${faces.length.toLocaleString('en-GB')} triangle${faces.length === 1 ? '' : 's'}) lies on the bed. Undo takes it back.`);
   }
 }

@@ -216,4 +216,54 @@ export async function smokeSelectShared({ page, check, open }) {
   await page.keyboard.press('Escape');
   check(!(await selecting()) && (await selected()) > 0, 'Escape puts selecting down and keeps the selection');
   await page.click('#clean-pick-clear');
+
+  // Context menus: a click opens, Escape closes, a right drag does not open.
+  const modelPoint = await onPage([h.mid[0], h.lo[1], h.mid[2]]);
+  const context = '#context-menu';
+  const item = (id) => context + ' button[data-action="' + id + '"]';
+  const right = async (p) => { await page.mouse.click(p[0], p[1], { button: 'right' }); await page.waitForSelector(context); };
+  await right(modelPoint);
+  check(await page.isVisible(item('surface')) && await page.isVisible(item('piece')) && await page.isHidden(item('fill')), 'model menu offers selection but not Paint outside Paint');
+  await page.keyboard.press('Escape');
+  check(await page.isHidden(context), 'Escape closes the context menu');
+  await page.mouse.move(modelPoint[0], modelPoint[1]);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(modelPoint[0] + 35, modelPoint[1] + 20, { steps: 8 });
+  await page.mouse.move(modelPoint[0], modelPoint[1], { steps: 8 });
+  await page.mouse.up({ button: 'right' });
+  check(await page.isHidden(context), 'a right drag, even back to its start, does not open a menu');
+  await lookFrom(page, 'front');
+  for (let last = '', i = 0; i < 40; i++) { await page.waitForTimeout(100); const now = await camAt(); if (now === last) break; last = now; }
+  const frontPoint = await onPage([h.mid[0], h.lo[1], h.mid[2]]);
+  await right(frontPoint);
+  await page.click(item('surface'));
+  check((await selected()) > 0 && (await selected()) < 60, 'context menu selects the clicked surface');
+  await right(frontPoint);
+  await page.click(item('piece'));
+  check((await selected()) > 0 && (await selected()) < 60, 'context menu selects the clicked piece');
+  await right(frontPoint);
+  await page.click(item('hide'));
+  check((await st(() => window.modelPainter.selectTool.hiddenCount())) > 0, 'Hide this piece hides faces');
+  await page.keyboard.press('Alt+V');
+  check((await st(() => window.modelPainter.selectTool.hiddenCount())) === 0, 'Show all restores the hidden piece');
+  const houseRow = '#clean-parts li[data-part="0"]';
+  await page.click(houseRow, { button: 'right' });
+  check(await page.isVisible(item('rename')) && await page.isDisabled(item('merge')), 'Scene menu offers Rename; Merge needs two parts');
+  await page.click(item('show-only'));
+  check((await st(() => window.modelPainter.selectTool.hiddenCount())) === 12, 'Scene Show only this leaves the house visible');
+  await page.keyboard.press('Alt+V');
+  await page.click(houseRow, { button: 'right' });
+  await page.click(item('hide'));
+  check((await st(() => window.modelPainter.selectTool.hiddenCount())) === 48, 'Scene Hide hides the house');
+  await page.keyboard.press('Alt+V');
+  await page.click(houseRow, { button: 'right' });
+  await page.click(item('rename'));
+  check(await page.isVisible('#scene-part-name'), 'Scene Rename opens the existing name editor');
+  await page.keyboard.press('Escape');
+  await goTab(page, 'paint');
+  await right(frontPoint);
+  check(await page.isVisible(item('fill')), 'Paint adds Fill with current colour');
+  await page.keyboard.press('Escape');
+  await goTab(page, 'model');
+  await page.click('#clean-pick-clear');
 }

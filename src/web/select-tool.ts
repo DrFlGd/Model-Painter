@@ -334,11 +334,32 @@ export class SelectTool {
   }
 
   /** The face under (x, y) of the view, or −1 (hidden faces passed through). */
-  faceAt(x: number, y: number): number {
+  faceAt(x: number, y: number): number { return this.hitAt(x, y)?.face ?? -1; }
+
+  /** The visible face and its point, also used by the model's context menu. */
+  hitAt(x: number, y: number) {
     const m = this.model();
-    if (!m) return -1;
+    if (!m) return null;
     this.finder.skip = this.hiddenFaces();
-    return this.finder.at(this.control.host.stage, m.model.mesh, this.stamp(), x, y)?.face ?? -1;
+    return this.finder.at(this.control.host.stage, m.model.mesh, this.stamp(), x, y);
+  }
+
+  /** Select what was clicked without changing the current selection mode. */
+  selectAtFace(f: number, mode: 'surface' | 'piece'): void {
+    const s = this.selector();
+    if (s && f >= 0) this.setSelection(s.select(mode, f, { surface: this.surfaceOptions(), join: this.join() }));
+  }
+
+  /** Show only these Scene parts, including faces that were previously hidden. */
+  showOnlyGroups(groups: readonly number[]): void {
+    const m = this.model();
+    if (!m) return;
+    const on = new Set(groups), G = m.model.faceGroup;
+    if (!G.some((g) => on.has(g))) { this.control.host.status('That part has no faces on the model shown.'); return; }
+    const hidden = new Uint8Array(G.length);
+    for (let f = 0; f < G.length; f++) hidden[f] = on.has(G[f]) ? 0 : 1;
+    this.setHidden(hidden);
+    this.control.host.status('Only this part shows. Show all (Alt+V) brings the rest back.');
   }
 
   /** Face mode: the face under (x, y) added, or taken away. */
