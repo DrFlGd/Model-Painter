@@ -474,7 +474,7 @@ await page.goto(url);
   await page.click('#tabs button[data-tab="relief"]');
   check((await toolShown()).shown === 'remesh-refine', 'back on Remesh, Refine is still the tool shown');
   await page.waitForFunction(() => [...document.querySelectorAll('#rail-map .rail-name')].every((n) => n.getBoundingClientRect().height > 0), null, { timeout: 5000 }).catch(() => {});
-  const labels = await page.$$eval('#rail-map .rail-name', (ns) => ns.map((n) => ({ t: n.textContent, lines: Math.round(n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight)), clipped: n.scrollWidth > n.clientWidth + 1 })));
+  const labels = await page.$$eval('#rail-map .rail-name', (ns) => ns.map((n) => { const cs = getComputedStyle(n), h = n.getBoundingClientRect().height; return { t: n.textContent, lines: Math.round(h / parseFloat(cs.lineHeight)), clipped: n.scrollWidth > n.clientWidth + 1, h: +h.toFixed(1), lh: cs.lineHeight, in: n.isConnected && !!n.closest('.rail-btn') }; }));
   check(labels.every((l) => l.lines <= 2 && !l.clipped), `the rail's labels take two lines at most, none cut short: ${JSON.stringify(labels)}`);
   // the explanations: hidden in the panel, the tip of what they explain, all in the tool's help; Show hints brings them back
   const hint = await page.evaluate(() => {
