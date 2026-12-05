@@ -4719,6 +4719,8 @@ async function openProject(p: Project, variant = false) {
   updateButtons();
   setMouse();
   stage.render();
+  // Replace callbacks bound to the previous project before input resumes.
+  historyPanel.render();
   progress(null);
 }
 
