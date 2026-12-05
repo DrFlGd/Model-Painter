@@ -27,9 +27,10 @@ import './displace-view.css';
 import { lengthWords } from './units.ts';
 
 export interface DisplaceViewHost {
+  selection(): Uint8Array | null;
   stage: Stage;
   /** the model shown, its id, and its triangles as drawn (grouped by material), or null when none is open */
-  shown(): { id: number; model: ImportedModel; geometry: THREE.BufferGeometry } | null;
+  shown(): { id: number; model: ImportedModel; geometry: THREE.BufferGeometry; order: Uint32Array } | null;
   /** what Displace would use now: each material's own maps, those chosen in their place, and the settings */
   inputs(): { maps: MapBytes[]; overrides: MapOverride[]; settings: Partial<DisplaceSettings> } | null;
   /** hides the model (and its paint) while the view is drawn in its place */
@@ -335,18 +336,32 @@ export class DisplaceView {
       out.userData.drawn = drawn;
       return out;
     });
+    const selection = this.host.selection();
+    const target = this.host.shown();
+    let display = geometry;
+    if (selection && target) {
+      display = geometry.clone();
+      const index = display.getIndex()!;
+      for (let i = 0; i < target.order.length; i++) if (!selection[target.order[i]]) {
+        const corner = index.getX(i * 3);
+        index.setX(i * 3 + 1, corner);
+        index.setX(i * 3 + 2, corner);
+      }
+    }
     if (this.object && this.drawnOn === geometry) {
+      if (this.object.geometry !== geometry) this.object.geometry.dispose();
+      this.object.geometry = display;
       for (const m of this.object.material as THREE.Material[]) m.dispose();
       this.object.material = mats;
     } else {
       this.clear(false);
-      this.object = new THREE.Mesh(geometry, mats);
+      this.object = new THREE.Mesh(display, mats);
       this.object.name = 'displace-view';
       this.drawnOn = geometry;
       this.host.stage.extras.add(this.object);
     }
-    this.host.hideModel(true);
-    this.hid = true;
+    this.host.hideModel(!selection);
+    this.hid = !selection;
     this.host.stage.render();
   }
 
@@ -354,6 +369,7 @@ export class DisplaceView {
     if (this.object) {
       this.host.stage.extras.remove(this.object);
       for (const m of this.object.material as THREE.Material[]) m.dispose();
+      if (this.object.geometry !== this.drawnOn) this.object.geometry.dispose();
       this.object = null;
       this.drawnOn = null;
     }

@@ -69,7 +69,7 @@ function curveOffsets(m: RMesh, faceEdge: Uint32Array, split: Uint8Array, splitI
  * longest. Returns the new mesh and how many edges were split; with `limit`,
  * nothing is made (null) when more edges than that would be split.
  */
-export function splitLongEdges(m: RMesh, maxEdge: number, smooth = 0, maxSplits?: number, limit?: number): { mesh: RMesh | null; count: number } {
+export function splitLongEdges(m: RMesh, maxEdge: number, smooth = 0, maxSplits?: number, limit?: number, allowed?: (a: number, b: number) => boolean): { mesh: RMesh | null; count: number } {
   const P = m.positions, T = m.triangles, nv = P.length / 3, nf = T.length / 3;
   const { edges, faceEdge } = uniqueEdges(T, nv);
   const ne = edges.length / 2;
@@ -79,7 +79,7 @@ export function splitLongEdges(m: RMesh, maxEdge: number, smooth = 0, maxSplits?
   for (let e = 0; e < ne; e++) {
     const a = edges[e * 2] * 3, b = edges[e * 2 + 1] * 3;
     lengths[e] = len3(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]);
-    if (lengths[e] > maxEdge) { split[e] = 1; nSplit++; }
+    if (lengths[e] > maxEdge && (!allowed || allowed(edges[e * 2], edges[e * 2 + 1]))) { split[e] = 1; nSplit++; }
   }
   if (maxSplits !== undefined && nSplit > maxSplits) {
     const idx: number[] = [];

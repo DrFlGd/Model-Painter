@@ -13,16 +13,20 @@
 
 import type { FinishSource } from '../finish-map.ts';
 import type { FinishedModel } from '../finish-map.ts';
-import { vertexNormals, uniqueEdges, vertexNeighbours, type RMesh, type Progress } from './rmesh.ts';
+import { vertexNormals, type RMesh, type Progress } from './rmesh.ts';
 import { engineMesh, evenOut, carry } from './displace.ts';
 import { sampleBilinear, gaussian, texelWorldSize, median, type Grid } from './maps.ts';
 import { seamConsistentHeights } from './seams.ts';
 import { keepThinParts, type ThinInfo } from './room.ts';
 
+import { regionWeights } from './region-weights.ts';
+import { refineSelected } from './selected-mesh.ts';
+
 export type Projection = 'triplanar' | 'planar' | 'cylinder' | 'sphere' | 'uv';
 
 export interface TextureSettings {
   /** mm one tile of the pattern covers */
+  selection?: Uint8Array;
   scale: number;
   /** mm from the pattern's lowest to its highest */
   depth: number;
@@ -52,57 +56,7 @@ const AXES = { x: 0, y: 1, z: 2 } as const;
 
 export interface TextureRelief { model: FinishedModel; vertices: number; most: number; thin: ThinInfo | null; notes: string[] }
 
-/** How much of the relief each vertex takes: 1 inside the area, fading to 0 at its border over `blend` (along the surface). */
-export function regionWeights(m: RMesh, inArea: (face: number) => boolean, blend: number): Float64Array {
-  const n = m.positions.length / 3, nf = m.triangles.length / 3, T = m.triangles, P = m.positions;
-  const inside = new Uint8Array(n), outside = new Uint8Array(n);
-  for (let f = 0; f < nf; f++) { const a = inArea(f); for (let k = 0; k < 3; k++) (a ? inside : outside)[T[f * 3 + k]] = 1; }
-  const w = new Float64Array(n);
-  if (!(blend > 0)) { for (let v = 0; v < n; v++) w[v] = inside[v] && !outside[v] ? 1 : 0; return w; }
-  // distances from the border over the edges (Dijkstra with a plain binary heap)
-  const dist = new Float64Array(n).fill(Infinity);
-  const { edges } = uniqueEdges(T, n);
-  const nb = vertexNeighbours(edges, n);
-  const heap: number[] = [], key: number[] = [];
-  const push = (v: number, d: number) => {
-    heap.push(v); key.push(d);
-    let i = heap.length - 1;
-    while (i > 0) { const p = (i - 1) >> 1; if (key[p] <= key[i]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; [key[p], key[i]] = [key[i], key[p]]; i = p; }
-  };
-  const pop = (): [number, number] => {
-    const v = heap[0], d = key[0], lv = heap.pop()!, ld = key.pop()!;
-    if (heap.length) {
-      heap[0] = lv; key[0] = ld;
-      let i = 0;
-      for (;;) {
-        const l = 2 * i + 1, r = l + 1;
-        let s = i;
-        if (l < heap.length && key[l] < key[s]) s = l;
-        if (r < heap.length && key[r] < key[s]) s = r;
-        if (s === i) break;
-        [heap[s], heap[i]] = [heap[i], heap[s]]; [key[s], key[i]] = [key[i], key[s]]; i = s;
-      }
-    }
-    return [v, d];
-  };
-  for (let v = 0; v < n; v++) if (inside[v] && outside[v]) { dist[v] = 0; push(v, 0); }
-  while (heap.length) {
-    const [v, d] = pop();
-    if (d > dist[v] || d > blend) continue;
-    for (let i = nb.start[v]; i < nb.start[v + 1]; i++) {
-      const u = nb.other[i];
-      if (!inside[u]) continue;
-      const nd = d + Math.hypot(P[u * 3] - P[v * 3], P[u * 3 + 1] - P[v * 3 + 1], P[u * 3 + 2] - P[v * 3 + 2]);
-      if (nd < dist[u]) { dist[u] = nd; push(u, nd); }
-    }
-  }
-  for (let v = 0; v < n; v++) {
-    if (!inside[v]) continue;
-    const t = Math.min(1, dist[v] / blend);
-    w[v] = t * t * (3 - 2 * t);
-  }
-  return w;
-}
+export { regionWeights } from './region-weights.ts';
 
 /** The pattern's height (0..1) at every vertex of `m` by the projection. */
 export function projectPattern(m: RMesh, normals: Float64Array, pattern: Grid, s: TextureSettings, area?: (face: number) => boolean): Float64Array {
@@ -172,18 +126,22 @@ export function textureRelief(src: FinishSource, pattern: Grid, area: ((face: nu
   const sub = (lo: number, hi: number): Progress | undefined => progress && ((f, t) => progress(lo + (hi - lo) * f, t));
   const notes: string[] = [];
   progress?.(0, 'Evening out the mesh');
-  const even = evenOut(engineMesh(src), s.targetVertices, 0, sub(0, 0.4));
+  const base = engineMesh(src);
+  const even = s.selection ? refineSelected(base, s.selection, s.targetVertices, 0, sub(0, 0.4)) : evenOut(base, s.targetVertices, 0, sub(0, 0.4));
   const m = even.mesh;
   notes.push(...even.notes);
   if (even.spacing > s.scale / 4) notes.push(`The pattern's tiles (${s.scale} mm) are only ${(s.scale / even.spacing).toFixed(1)} vertex spacings across: more vertices would show it better.`);
-  const inArea = area ? (f: number) => area(m.parent![f]) : () => true;
+  const inArea = (f: number) => {
+    const parent = m.parent![f];
+    return (!area || area(parent)) && (!s.selection || !!s.selection[parent]);
+  };
   progress?.(0.4, 'Laying the pattern on');
   // a pattern finer than the vertices is blurred first, so it doesn't alias
   const texel = s.scale / pattern.width, sigma = (0.5 * even.spacing) / texel;
   const pat = sigma > 0.6 ? gaussian(pattern, sigma, 'wrap') : pattern;
   const normals0 = vertexNormals(m.positions, m.triangles);
   const t = projectPattern(m, normals0, pat, s, inArea);
-  const w = area ? regionWeights(m, inArea, s.blend) : new Float64Array(t.length).fill(1);
+  const w = area || s.selection ? regionWeights(m, inArea, s.selection ? Math.max(s.blend, 2 * even.spacing) : s.blend) : new Float64Array(t.length).fill(1);
   let heights: Float64Array = Float64Array.from(t, (x, v) => w[v] * s.depth * (s.direction === 'out' ? x : x - 1));
   let normals = normals0;
   let thin: ThinInfo | null = null;
@@ -197,6 +155,6 @@ export function textureRelief(src: FinishSource, pattern: Grid, area: ((face: nu
   let most = 0;
   for (let v = 0; v < heights.length; v++) { for (let d = 0; d < 3; d++) P[v * 3 + d] += normals[v * 3 + d] * heights[v]; most = Math.max(most, Math.abs(heights[v])); }
   progress?.(0.8, s.simplifyTo > 0 ? 'Simplifying' : 'Carrying the paint');
-  const model = carry(src, { ...m, positions: P }, s.simplifyTo, sub(0.8, 1));
+  const model = carry(src, { ...m, positions: P }, s.simplifyTo, sub(0.8, 1), 0, s.selection);
   return { model, vertices: m.positions.length / 3, most, thin, notes };
 }

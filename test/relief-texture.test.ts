@@ -83,3 +83,15 @@ test('knurling round a cylinder: fitted a whole number of times round, no seam',
   }
   assert.ok(seam <= all + 1e-9 && all < 0.6, `steps: ${seam} at the seam, ${all} anywhere`);
 });
+
+test('one selected triangle can take Bump with its three original edges fixed', () => {
+  const src = sourceOf(box(20, 20, 10, 2));
+  const selection = new Uint8Array(src.faceMaterial.length);
+  selection[0] = 1;
+  const out = textureRelief(src, patternGrid('ribs', 64), (f) => !!selection[f], { selection, targetVertices: 3000, thinParts: false });
+  assert.ok(out.most > 0);
+  const mesh = out.model.mesh;
+  assert.ok(isClosed(mesh.triangles, mesh.positions.length / 3));
+  assert.deepEqual(mesh.triangles.subarray(0, src.mesh.triangles.length - 3), src.mesh.triangles.subarray(3));
+  assert.deepEqual(mesh.positions.subarray(0, src.mesh.positions.length), src.mesh.positions);
+});
