@@ -127,6 +127,8 @@ export function readableMap<M extends { pic: Picture }>(map: M | undefined, what
 
 export interface DisplaceSettings {
   selection?: Uint8Array;
+  /** Refine counts vertices in the selection; Displace uses its whole-model spacing. */
+  countSelected?: boolean;
   /** vertices of the evened-out mesh */
   targetVertices: number;
   /**
@@ -325,7 +327,7 @@ export function displaceModel(input: FinishSource, maps: Map<number, DecodedMaps
   const sub = (lo: number, hi: number): Progress | undefined => progress && ((f, t) => progress(lo + (hi - lo) * f, t));
   progress?.(0, 'Evening out the mesh');
   const base = engineMesh(src);
-  const even = area ? refineSelected(base, area, s.targetVertices, s.smooth, sub(0, 0.4), !meshOnly) : evenOut(base, s.targetVertices, s.smooth, sub(0, 0.4), s.method);
+  const even = area ? refineSelected(base, area, s.targetVertices, s.smooth, sub(0, 0.4), !meshOnly, s.method, s.countSelected) : evenOut(base, s.targetVertices, s.smooth, sub(0, 0.4), s.method);
   const carrier = even.mesh;
   const notes = [...even.notes];
   progress?.(0.4, meshOnly ? 'Evened out' : 'Working out the heights');
@@ -391,7 +393,13 @@ export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Pr
   let uvs = m.uvs;
   let from: ArrayLike<number> = Int32Array.from({ length: nf }, (_, f) => f);
   if (simplifyTo > 0 && nf > simplifyTo) {
-    const label = Int32Array.from({ length: nf }, (_, f) => m.material[f] * 256 + paintOf(f));
+    const labels = new Map<string, number>();
+    const label = Int32Array.from({ length: nf }, (_, f) => {
+      if (!selection) return m.material[f] * 256 + paintOf(f);
+      const key = [m.group[f], m.material[f], paintOf(f)].join('/');
+      if (!labels.has(key)) labels.set(key, labels.size);
+      return labels.get(key)!;
+    });
     const fixed = selection && new Uint8Array(m.positions.length / 3);
     if (selection && fixed) {
       for (let f = 0; f < nf; f++) if (!selection[parent[f]]) {
@@ -415,7 +423,13 @@ export function carry(src: FinishSource, m: RMesh, simplifyTo = 0, progress?: Pr
       if (uvs && src.uvs) uvs.set(src.uvs.subarray(parent[g] * 6, parent[g] * 6 + 6), f * 6);
       if (colours && VC) colours.set(VC.subarray(parent[g] * 9, parent[g] * 9 + 9), f * 9);
     }
-    if (colour && selection && !selection[parent[g]]) {
+    // An original face that survived with all three corners still has the
+    // same paint coordinate system, including any split-triangle paint.
+    const unchangedFace = selection && codes?.has(parent[g]) && [0, 1, 2].every((k) => {
+      const v = mesh.triangles[3 * f + k] * 3, u = src.mesh.triangles[3 * parent[g] + k] * 3;
+      return [0, 1, 2].every((d) => mesh.positions[v + d] === src.mesh.positions[u + d]);
+    });
+    if (colour && selection && (!selection[parent[g]] || unchangedFace)) {
       colour[f] = src.paint!.colour[parent[g]];
       const code = codes?.get(parent[g]);
       if (code) preserved.set(f, code);
@@ -444,4 +458,14 @@ function nearestCornerColours(P: ArrayLike<number>, T: ArrayLike<number>, C: Uin
     }
   }
   return out;
+}
+
+/** Simplify the model or selected faces, fixing the surrounding vertices. */
+export function simplifyFaces(input: FinishSource, target: number, selection?: Uint8Array, progress?: Progress): FinishedModel {
+  const welded = weld(input.mesh);
+  const src = weldSource(input, welded);
+  const area = selection && pickFaces(selection, 1, welded.kept);
+  const outside = area?.reduce((n, on) => n + (on ? 0 : 1), 0) ?? 0;
+  const m = fromIndexed(src.mesh, { uvs: src.uvs, material: src.faceMaterial, group: src.faceGroup });
+  return carry(src, m, target + outside, progress, 45, area);
 }

@@ -21,11 +21,11 @@ import { paintFromPhotos, photoLayers, suggestFromPhotos } from '../core/photo/p
 import type { PhotoLayer } from '../core/photo/project.ts';
 import { suggestMixes } from '../core/mixing/palette.ts';
 import { colourReliefModel } from '../core/relief/colour-relief.ts';
-import { carry, displaceModel, overrideMaps, weldSource, type DecodedMaps } from '../core/relief/displace.ts';
+import { displaceModel, overrideMaps, simplifyFaces, type DecodedMaps } from '../core/relief/displace.ts';
 import { textureRelief } from '../core/relief/texture-relief.ts';
 import { thickness } from '../core/relief/room.ts';
 import { lithophane } from '../core/relief/lithophane.ts';
-import { fromIndexed, isClosed } from '../core/relief/rmesh.ts';
+import { isClosed } from '../core/relief/rmesh.ts';
 import { weld } from '../core/mesh.ts';
 
 setBrowserDecoder(browserDecoder);
@@ -183,10 +183,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         break;
       }
       case 'relief-simplify': {
-        // a model as opened has its vertices joined first, so its triangles hold together as they collapse
-        const src = weldSource(r.source);
-        const m = fromIndexed(src.mesh, { uvs: src.uvs, material: src.faceMaterial, group: src.faceGroup });
-        const out = carry(src, m, r.target, progress, 45);
+        const out = simplifyFaces(r.source, r.target, r.selection, progress);
         post({ id: r.id, result: out }, buffers(out));
         break;
       }

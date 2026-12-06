@@ -754,7 +754,7 @@ export class ReliefTab {
     const src = this.source();
     if (!src) return;
     const r = this.refineSettings();
-    const out = await this.run(`Refine mesh (${r.method === 'isotropic' ? 'isotropic remeshing' : 'adaptive subdivision'})`, 'relief-refine-run', (p) => this.host.jobs.displace(src, [], { ...r, source: 'none' }, p));
+    const out = await this.run(`Refine mesh (${r.method === 'isotropic' ? 'isotropic remeshing' : 'adaptive subdivision'})`, 'relief-refine-run', (p) => this.host.jobs.displace(src, [], { ...r, source: 'none', selection: this.host.selection()?.slice(), countSelected: true }, p));
     if (out) this.showPending(out.model, refinedName(r.method, out.vertices), out.notes);
   }
 
@@ -838,8 +838,10 @@ export class ReliefTab {
     const src = this.source();
     if (!src) return;
     const target = Math.round(num('relief-simplify-to', 1, 5000, 100) * 1000);
-    if (target >= src.mesh.triangles.length / 3) { this.host.status(`It has ${plural(src.mesh.triangles.length / 3, 'triangle')} already.`); return; }
-    const out = await this.run('Simplifying', 'relief-simplify-run', (p) => this.host.jobs.simplify(src, target, p));
+    const selection = this.host.selection()?.slice();
+    const faces = selection?.reduce((a, b) => a + b, 0) ?? src.mesh.triangles.length / 3;
+    if (target >= faces) { this.host.status(`${selection ? 'The selection' : 'It'} has ${plural(faces, 'triangle')} already.`); return; }
+    const out = await this.run('Simplifying', 'relief-simplify-run', (p) => this.host.jobs.simplify(src, target, p, selection));
     if (out) this.showPending(out, `Simplified to ${plural(out.mesh.triangles.length / 3, 'triangle')}`, ['Paint borders, UV seams and sharp edges are kept.']);
   }
 

@@ -2556,6 +2556,8 @@ function selectionChanged() {
   el.title = text ? `${text}. Paint, Texture and Remesh keep to the selection.` : '';
   el.classList.toggle('hidden', !text);
   $('bucket-selection-row').classList.toggle('hidden', !n);
+  $('relief-refine-run').textContent = n ? 'Refine selection' : 'Preview refined mesh';
+  $('relief-simplify-run').textContent = n ? 'Simplify selection' : 'Preview simplified';
   $('relief-displace-run').textContent = n ? 'Displace selection' : 'Preview displace';
   $('relief-texture-run').textContent = n ? 'Bump selection' : 'Preview bump mesh';
   if (displaceView.shown) displaceView.changed(false);

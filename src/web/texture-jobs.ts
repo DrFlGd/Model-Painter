@@ -100,7 +100,7 @@ export type Request = { id: number } & (
   | { op: 'relief-colours'; source: FinishSource; baked: BakedRelief; classes: ReliefClass[]; clearance: number; straighten: number }
   | { op: 'relief-displace'; source: FinishSource; maps: MapBytes[]; settings: Partial<DisplaceSettings>; overrides?: MapOverride[] }
   | { op: 'relief-texture'; source: FinishSource; pattern: Grid; area: Uint8Array | null; settings: Partial<PatternSettings> }
-  | { op: 'relief-simplify'; source: FinishSource; target: number }
+  | { op: 'relief-simplify'; source: FinishSource; target: number; selection?: Uint8Array }
   | { op: 'relief-thickness'; mesh: IndexedMesh }
   | { op: 'relief-lithophane'; picture: Picture; settings: Partial<LithophaneSettings> }
 );
@@ -280,8 +280,8 @@ export class TextureJobs {
   }
 
   /** The model simplified to `target` triangles, its paint borders, UV seams and sharp edges kept. */
-  simplify(source: FinishSource, target: number, progress?: Progress): Promise<FinishedModel> {
-    return this.ask({ op: 'relief-simplify', source, target }, progress);
+  simplify(source: FinishSource, target: number, progress?: Progress, selection?: Uint8Array): Promise<FinishedModel> {
+    return this.ask({ op: 'relief-simplify', source, target, selection }, progress);
   }
 
   /** The wall thickness behind every vertex, mm. */

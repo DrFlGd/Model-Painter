@@ -9,6 +9,7 @@ import {
   type Progress,
   type RMesh,
 } from './rmesh.ts';
+import { isotropicRemesh } from './isotropic.ts';
 import { splitLongEdges } from './subdivide.ts';
 
 export function refineSelected(
@@ -18,6 +19,8 @@ export function refineSelected(
   smooth: number,
   progress?: Progress,
   needInterior = true,
+  method: 'subdivide' | 'isotropic' = 'subdivide',
+  countSelected = false,
 ) {
   if (area.length !== base.material.length) throw new Error('Select faces on the current model again.');
   const selected: number[] = [],
@@ -26,7 +29,12 @@ export function refineSelected(
   let patch = pickTriangles(base, selected);
   const rest = pickTriangles(base, outside);
   const initial = base.positions.length / 3;
-  const spacing = edgeForVertexCount(surfaceArea(base.positions, base.triangles), Math.max(4, target));
+  const used = new Uint8Array(initial);
+  for (const v of base.triangles) used[v] = 1;
+  for (const v of patch.triangles) used[v] = 0;
+  const outsideCount = used.reduce((a, b) => a + b, 0);
+  const spacing = edgeForVertexCount(surfaceArea(base.positions, countSelected ? patch.triangles : base.triangles), Math.max(4, target));
+  if (countSelected) target += outsideCount;
   const { faceEdge } = uniqueEdges(base.triangles, initial);
   const locked = new Set<number>();
   for (const f of outside) for (let k = 0; k < 3; k++) locked.add(faceEdge[3 * f + k]);
@@ -105,13 +113,35 @@ export function refineSelected(
     const p = patch.positions;
     longest = Math.max(longest, Math.hypot(p[a] - p[b], p[a + 1] - p[b + 1], p[a + 2] - p[b + 2]));
   }
-  const passes = Math.ceil(Math.log2(longest / spacing)) + 2;
-  for (let pass = 0; pass < passes && patch.positions.length / 3 < target; pass++) {
+  // Isotropic remeshing controls its own spacing. A single curved
+  // subdivision pass supplies its rounded reference surface.
+  const passes = method === 'isotropic' ? (smooth > 0 ? 1 : 0) : Math.ceil(Math.log2(longest / spacing)) + 2;
+  for (let pass = 0; (pass < passes || (countSelected && method === 'subdivide')) && patch.positions.length / 3 < target; pass++) {
     const n = patch.positions.length / 3;
-    const next = splitLongEdges(patch, spacing, smooth, target - n, undefined, allowed);
+    const next = splitLongEdges(patch, countSelected && method === 'subdivide' ? 0 : spacing, smooth, target - n, undefined, allowed);
     if (!next.count || !next.mesh) break;
     patch = next.mesh;
     progress?.((patch.positions.length / 3 - initial) / Math.max(1, target - initial), 'Refining the selection');
+  }
+  if (method === 'isotropic' && patch.triangles.length) {
+    const notes: string[] = [];
+    const originals = new Int32Array(initial).fill(-1);
+    const remeshed = isotropicRemesh(patch, Math.max(4, target - outsideCount), {
+      fixed: fixedVertex, vertexMap: originals, notes, progress,
+    });
+    // Reuse the exact border vertex indices returned by the remesher.
+    let vertices = remeshed.positions.length / 3;
+    const positions = new Float64Array((vertices + outsideCount) * 3);
+    positions.set(remeshed.positions);
+    for (let i = 0; i < rest.triangles.length; i++) {
+      const v = rest.triangles[i];
+      if (originals[v] < 0) {
+        originals[v] = vertices++;
+        positions.set(base.positions.subarray(3 * v, 3 * v + 3), originals[v] * 3);
+      }
+      rest.triangles[i] = originals[v];
+    }
+    return { mesh: joinTriangles([rest, remeshed], positions), spacing, notes };
   }
   return { mesh: joinTriangles([rest, patch], patch.positions), spacing, notes: [] as string[] };
 }
