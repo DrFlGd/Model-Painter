@@ -37,6 +37,10 @@ import { edgeForVertexCount, faceNormals, pickTriangles, surfaceArea, uniqueEdge
 import { subdivideMaxEdge } from './subdivide.ts';
 
 export interface IsotropicOptions {
+  /** Original vertices shared with geometry outside this patch. */
+  fixed?: Uint8Array;
+  /** Receives the output vertex index for each original vertex that survived. */
+  vertexMap?: Int32Array;
   /** what was given up to reach the count, in words, added here */
   notes?: string[];
   /** 0..1: the surface first bent onto the curve the shading normals describe (Round off curved surfaces) */
@@ -120,7 +124,7 @@ class Reference {
   corners = 0;
   featureLength = 0;
 
-  constructor(m: RMesh, crease: number, keep: { seams: boolean; creases: boolean }) {
+  constructor(m: RMesh, crease: number, keep: { seams: boolean; creases: boolean }, fixed?: Uint8Array) {
     this.m = m;
     this.keep = keep;
     const P = this.P = m.positions, T = this.T = m.triangles;
@@ -133,7 +137,7 @@ class Reference {
     const uvDiffer = (c: number, d: number) => Math.abs(UV![c * 2] - UV![d * 2]) > UV_EPS || Math.abs(UV![c * 2 + 1] - UV![d * 2 + 1]) > UV_EPS;
     for (let h = 0; h < T.length; h++) {
       const o = opp[h];
-      if (o < 0) { feat[h] = lock[h] ? 2 : 1; continue; }
+      if (o < 0) { feat[h] = lock[h] || (fixed?.[T[h]] && fixed[T[nx(h)]]) ? 2 : 1; continue; }
       if (o < h) { feat[h] = feat[o]; continue; }
       const f = (h / 3) | 0, g = (o / 3) | 0;
       let on = m.material[f] !== m.material[g] || m.group[f] !== m.group[g];
@@ -412,7 +416,7 @@ class Work {
 
   /** corner h's edge opposite e (or an open border), flagged `fl` */
   private link(h: number, e: number, fl: number) {
-    this.opp[h] = e; this.feat[h] = e < 0 ? 1 : fl;
+    this.opp[h] = e; this.feat[h] = e < 0 ? Math.max(1, fl) : fl;
     if (e >= 0) { this.opp[e] = h; this.feat[e] = fl; }
   }
 
@@ -543,7 +547,7 @@ class Work {
   }
 
   /** Splits every edge longer than `hi`, the longest first, again until none is. */
-  splitLong(hi: number): number {
+  splitLong(hi: number, maxVertices = Infinity): number {
     const hi2 = hi * hi;
     let total = 0;
     for (let sweep = 0; sweep < 64; sweep++) {
@@ -566,6 +570,7 @@ class Work {
         const h = hs[i];
         // still the same edge, still long (a split beside it may have changed it)
         if (this.T[h] !== starts[i] || this.T[nx(h)] !== ends[i] || this.len2(h) <= hi2) continue;
+        if (this.count >= maxVertices) return total + n;
         if (this.split(h)) n++;
       }
       total += n;
@@ -851,7 +856,7 @@ class Work {
   // ---------- out ----------
 
   /** The remeshed surface, every corner's UV, normal and place on the model read from the model's surface on its own side of any seam. */
-  output(): RMesh {
+  output(vertexMap?: Int32Array): RMesh {
     const ref = this.ref, rm = ref.m, RT = ref.T, RP = ref.P;
     const nv = this.nv, P = this.P, T = this.T;
     // every vertex put back on the surface where it is (each one: its triangle and weights, or its feature edge and where on it)
@@ -874,6 +879,7 @@ class Work {
     let k = 0;
     for (let v = 0; v < nv; v++) if (!this.vdead[v] && this.weld[v] < 0) map[v] = k++;
     for (let v = 0; v < nv; v++) if (this.weld[v] >= 0) map[v] = map[this.weld[v]];
+    if (vertexMap) vertexMap.set(map.subarray(0, vertexMap.length));
     const positions = new Float64Array(k * 3);
     for (let v = 0; v < nv; v++) if (!this.vdead[v] && this.weld[v] < 0) positions.set(P.subarray(v * 3, v * 3 + 3), map[v] * 3);
     const faces: number[] = [];
@@ -1020,22 +1026,25 @@ export function isotropicRemesh(input: RMesh, target: number, opts: IsotropicOpt
   const surface = smooth > 0 && m.normals ? subdivideMaxEdge(m, (4 / 3) * L, { smooth }) : m;
   // features that would take too much of the count (a model cut into many UV islands, many small creases) are let go: seams first, then creases
   const load = (r: Reference) => r.corners + r.featureLength / L;
-  let ref = new Reference(surface, crease, { seams: true, creases: true });
+  let ref = new Reference(surface, crease, { seams: true, creases: true }, opts.fixed);
   if (load(ref) > FEATURE_SHARE * want && ref.m.uvs) {
-    ref = new Reference(surface, crease, { seams: false, creases: true });
+    ref = new Reference(surface, crease, { seams: false, creases: true }, opts.fixed);
     opts.notes?.push(`The model's UV seams are too many to follow at ${want.toLocaleString('en')} vertices, so triangles may cross them; each corner's UV is read on its own triangle's side.`);
   }
   if (load(ref) > FEATURE_SHARE * want) {
-    ref = new Reference(surface, crease, { seams: false, creases: false });
+    ref = new Reference(surface, crease, { seams: false, creases: false }, opts.fixed);
     opts.notes?.push(`The model's sharp edges are too many to keep at ${want.toLocaleString('en')} vertices, so they may be rounded off; more vertices keep them.`);
   }
   ref.eps2 = (1e-9 * L) ** 2;
   const work = new Work(ref, want, crease);
+  if (opts.fixed) for (let v = 0; v < opts.fixed.length; v++) if (opts.fixed[v]) work.vtype[v] = 2;
   const mean2 = (L * L * Math.sqrt(3)) / 4;
   work.minArea2 = (1e-6 * mean2) ** 2;
   for (let r = 0; r < rounds; r++) {
     progress?.(0.05 + (0.8 * r) / rounds, `Remeshing: round ${r + 1} of ${rounds}, ${work.count.toLocaleString('en')} vertices`);
-    work.splitLong((4 / 3) * L);
+    // Long, fixed selection borders cannot be bisected. Bound the temporary
+    // vertices created along them before the collapse and relaxation passes.
+    work.splitLong((4 / 3) * L, opts.fixed ? Math.max(want, work.count) + Math.ceil(want / 4) : Infinity);
     work.collapseShort((4 / 5) * L, (4 / 3) * L);
     work.flipEdges();
     work.relax();
@@ -1049,7 +1058,7 @@ export function isotropicRemesh(input: RMesh, target: number, opts: IsotropicOpt
     work.relax();
   }
   progress?.(0.92, 'Remeshing: carrying the UVs and materials');
-  const out = work.output();
+  const out = work.output(opts.vertexMap);
   if ((opts.exact ?? ISOTROPIC_DEFAULTS.exact) && work.count !== want) opts.notes?.push(`Remeshing came to ${work.count.toLocaleString('en')} vertices of the ${want.toLocaleString('en')} asked for: the model's borders and corners hold it there.`);
   return out;
 }

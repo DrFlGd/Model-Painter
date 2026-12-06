@@ -547,7 +547,9 @@ async function paintAndSave(name, colours = 4) {
   return { result, palette, xml, painted: (xml.match(/paint_color="/g) ?? []).length, thumbnail: unzip(readFileSync(file)).has('Metadata/thumbnail.png') };
 }
 
-await (await import('./smoke-selection-tools.mjs')).smokeSelectionTools({ page, check, open, goTab });
+const { smokeSelectionTools, smokeSelectedTopology } = await import('./smoke-selection-tools.mjs');
+await smokeSelectionTools({ page, check, open, goTab });
+await smokeSelectedTopology({ page, check, open, goTab });
 
 for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']], ['Collada', ['cube.dae', 'quarters.png']], ['FBX', ['cube.fbx', 'quarters.png']]]) {
   const info = await open(files);
