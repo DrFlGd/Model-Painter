@@ -3,7 +3,7 @@
 Jerred tested Model Workshop 0.17.4 and sent a list of bugs, issues and
 features (items 1 to 24). This file is the handoff for any agent picking the
 work up, so it can carry on without the original conversation. Last updated
-2026-12-04, with main and the latest published release at 0.18.4.
+2026-12-06, with main and the latest published release at 0.18.5.
 
 The full list, with Jerred's own words, how each thing worked and the agreed
 suggestion, is a Claude Doc (https://claude.ai/artifact/QM8oNSXhSyRSe4FBMAAqfG)
@@ -53,17 +53,13 @@ items are reproduced below so the next agent can proceed without that chat.
 | 0.18.2 | 13 (second half), 20 | One History list with Ctrl+Z for every kind of step, Edited lit after any step, Original always the model as opened, projects keep their steps |
 | 0.18.3 | 24, 5 (Orientation half) | Notices over the view with Undo, Details and Go to, a Messages list in the status bar, Rotate/Flip/Mirror as pictures, inches everywhere, Displace names its materials |
 | 0.18.4 | 19 | Model and Scene right-click menus, right-drag preserved, keyboard shortcuts, stable Scene and History interactions |
+| 0.18.5 | 10 (step 2) | Paint from textures, Bump and Displace use the shared selection. The displacement preview follows the selection and relief fades to the connected border. |
 
 ## In progress
 
-None. 0.18.4 was squash-merged in PR [#48](https://github.com/DrFlGd/Model-Painter/pull/48)
-after [all checks passed](https://github.com/DrFlGd/Model-Painter/actions/runs/47425625906).
-The [release workflow](https://github.com/DrFlGd/Model-Painter/actions/runs/47428074523)
-succeeded and [v0.18.4](https://github.com/DrFlGd/Model-Painter/releases/tag/v0.18.4)
-contains both the Windows installer and portable ZIP. Feature merge commit:
-`309cd1fd05ef05149c31a0f2b63f711f387cb496`.
-No open PRs and no committed implementation of 0.18.5 as of this handoff.
-The next agent should start from current main, not the old 0.18.4 branch.
+[v0.18.5](https://github.com/DrFlGd/Model-Painter/releases/tag/v0.18.5) shipped with its Windows installer and portable ZIP. [PR #49](https://github.com/DrFlGd/Model-Painter/pull/49) passed typecheck, unit tests, the production build, the full browser smoke suite and the Windows build. [PR checks](https://github.com/DrFlGd/Model-Painter/actions/runs/47521311417) · [Release workflow](https://github.com/DrFlGd/Model-Painter/actions/runs/47646524847).
+
+Item 10, step 3 is in [PR #50](https://github.com/DrFlGd/Model-Painter/pull/50). Its browser and Windows checks are running. Keep the regression check that verifies History actions belong to the reopened project.
 
 During 0.18.4 testing, delayed History rendering could scroll the shared
 Scene sidebar away from a hovered row or interfere with a click. History
@@ -74,31 +70,7 @@ Keep these regression checks.
 
 ## Not started (approved; build in this order)
 
-Versions below assume main remains at 0.18.4; check main before each merge.
-
-### 0.18.5: Tools on selection (item 10, step 2)
-
-The agreed rule is one shared selection in every workspace. With something
-selected, the tool works on the selection only; with nothing selected, it
-works on the whole model. The action button says which ("Displace selection"
-or "Displace"). Item 10 step 1 (the shared selection, icons and Paint) was
-released in 0.18.1; do not rebuild it.
-
-- Texture's Paint from textures paints only the selected area and leaves
-  the rest as it is.
-- Remesh's Bump and Displace change only the selected area. The edge stays
-  joined to the rest, and Bump and Displace fade out towards it so no step
-  shows.
-- The Displace map view should show the area chosen for displacing (item 14).
-- Preserve the no-selection behaviour, existing paint and material data
-  outside the selection, and normal History/Undo/Redo and project behaviour.
-- Inspect `src/web/select-tool.ts`, `src/web/main.ts`,
-  `src/web/relief-tab.ts`, `src/web/texture-jobs.ts`,
-  `src/web/texture-worker.ts`, and `src/core/relief/` as starting points.
-  `texture-relief.ts` already has area/region weighting helpers; examine
-  their suitability rather than assuming all selection work is implemented.
-- Add unit and browser smoke coverage for the selected and unselected cases,
-  boundary continuity, preserved outside geometry/paint and Undo/Redo.
+Check main before assigning the next release version.
 
 ### 0.18.6: Refine and Simplify on selection (item 10, step 3)
 
