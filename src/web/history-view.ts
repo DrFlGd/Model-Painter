@@ -65,9 +65,9 @@ export function paintStepIcon(label: string): IconName {
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const STATE_TIP: Record<HistoryRow['state'], string> = {
   current: 'The work is at this step now',
-  done: 'Go back to the work right after this step',
-  undone: 'Undone: go forward to the work after this step again',
-  saved: 'Done before the project was opened: Undo reaches back to when it was opened',
+  done: 'Return to this step',
+  undone: 'Redo through this step',
+  saved: 'Saved with the project. Undo covers changes since opening it.',
 };
 
 export class HistoryPanel {
@@ -107,7 +107,7 @@ export class HistoryPanel {
     const rows = this.host.rows();
     this.currentRows = new Map(rows.map((r) => [r.key, r]));
     if (!rows.length) {
-      this.list.replaceChildren(h('li', { class: 'muted small' }, 'Open a model and each step you take shows here.'));
+      this.list.replaceChildren(h('li', { class: 'muted small' }, 'Open a model to start its History.'));
       if (this.info) this.info.textContent = '';
       return;
     }
@@ -126,7 +126,7 @@ export class HistoryPanel {
       r.thumb ? h('img', { src: r.thumb, alt: '', width: '32', height: '32' }) : h('span', { class: 'history-blank' }));
       const remove = r.remove;
       const x = remove ? h('button', {
-        type: 'button', class: 'history-x', title: remove.blocked ?? 'Take this step away, keeping what came after it', 'aria-label': 'Take this step away',
+        type: 'button', class: 'history-x', title: remove.blocked ?? 'Remove this step and keep later changes', 'aria-label': 'Take this step away',
         disabled: remove.blocked ? true : undefined, onclick: () => { const live = this.currentRows.get(r.key)?.remove; if (live && !live.blocked) live.run(); },
       }, icon('close', 14)) : null;
       return h('li', { class: `${r.state}${x ? ' removable' : ''}`, 'data-icon-name': r.icon }, button, x);

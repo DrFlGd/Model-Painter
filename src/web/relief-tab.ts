@@ -37,6 +37,8 @@ import './relief.css';
 import { notify, notifyFailure } from './notices.ts';
 import { lengthWords } from './units.ts';
 
+import { watertightAction } from './watertight-action.ts';
+
 export interface ReliefHost {
   selection(): Uint8Array | null;
   stage: Stage;
@@ -46,7 +48,7 @@ export interface ReliefHost {
   /** whether an edited model was made (shown or not) */
   hasWatertight(): boolean;
   showWatertight(): void;
-  goFinish(): void;
+  makeWatertight(): Promise<void>;
   palette(): RGB[];
   nameOf(i: number): string;
   /** puts a made model in place of the one shown (one step of History); returns the new model's id */
@@ -229,7 +231,9 @@ export class ReliefTab {
     $('relief-area').addEventListener('change', () => this.render());
     for (const id of ['relief-d-vertices', 'relief-d-method', 'relief-d-source']) $(id).addEventListener('change', () => this.render());
     $('relief-d-map-file').addEventListener('change', (e) => { const input = e.target as HTMLInputElement; void this.readMapFile(input.files?.[0] ?? null); input.value = ''; });
-    $('relief-go-finish').onclick = () => (host.hasWatertight() ? host.showWatertight() : host.goFinish());
+    for (const id of ['relief-go-finish', 'relief-bump-finish']) {
+      $(id).onclick = () => void watertightAction(host.hasWatertight(), host).run();
+    }
     // each tool's job runs, and its preview is applied or put away, on the Apply bar over the view (apply-bar.ts)
     const tool = (id: string, name: string, icon: IconName, make: () => Promise<void>) => { $(id).onclick = () => { applyBar.using(name, icon); void make(); }; };
     tool('relief-colours-run', 'Colour relief', 'relief', () => this.makeColours());
@@ -314,10 +318,12 @@ export class ReliefTab {
     // only raised colours and texture relief need the watertight model
     $('relief-need').classList.toggle('hidden', !t || !!w);
     $('relief-texture-need').classList.toggle('hidden', !t || !!w);
-    $('relief-need-text').textContent = this.host.hasWatertight()
-      ? 'Colour-based texture and Bump mesh are made on the edited model: show it to use them.'
-      : 'Colour-based texture and Bump mesh are made on the edited model: Make watertight on Repair makes it.';
-    $('relief-go-finish').textContent = this.host.hasWatertight() ? 'Show the edited model' : 'To Repair';
+    const action = watertightAction(this.host.hasWatertight(), this.host);
+    for (const id of ['relief-go-finish', 'relief-bump-finish']) {
+      const button = $<HTMLButtonElement>(id);
+      button.textContent = action.label;
+      button.disabled = this.host.jobs.busy;
+    }
     for (const id of ['relief-colours-run', 'relief-texture-run']) $<HTMLButtonElement>(id).disabled = !w;
     // Refine mesh, Displace and Simplify work on the model shown, as opened or edited
     for (const id of ['relief-refine-run', 'relief-simplify-run']) $<HTMLButtonElement>(id).disabled = !t;

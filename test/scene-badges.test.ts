@@ -28,7 +28,7 @@ test('open or overused edges: not watertight yet, a button to Make watertight', 
 });
 
 test('the edited model says it was made watertight; an unknown check says nothing', () => {
-  assert.match(sceneBadges(facts({ edited: true }))[0].title, /made watertight on Repair/);
+  assert.equal(sceneBadges(facts({ edited: true }))[0].title, 'Make watertight joined the model into a closed solid.');
   assert.deepEqual(said(facts({ closed: null })), ["ok:Fits the printer's bed"]);
 });
 

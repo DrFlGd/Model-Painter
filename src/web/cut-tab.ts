@@ -480,8 +480,8 @@ export class CutTab {
     this.applyShow();
     $('cut-what').textContent = !s ? 'Open a model first.'
       : s.model.pieces?.length ? `It cuts the cut model again: each of its ${plural(s.model.pieces.length, 'piece')} is cut on its own.`
-      : s.watertight ? 'It cuts the edited model (made watertight on Repair), keeping its paint.'
-      : 'There is no edited model yet: Cut it makes it watertight first, with the settings on Repair, then cuts it.';
+      : s.watertight ? 'Cut the watertight model into pieces. Each piece keeps its paint.'
+      : 'Cut it uses your Make watertight settings before cutting the pieces.';
     for (const btn of $('cut-add').querySelectorAll<HTMLButtonElement>('button')) btn.disabled = !s;
     this.renderCard();
     if (!quick) this.renderList();
@@ -517,7 +517,7 @@ export class CutTab {
       const j = c.joint;
       const eye = h('button', {
         type: 'button', class: 'icon cut-row-eye', 'aria-pressed': String(!c.hidden), 'aria-label': `${c.hidden ? 'Show' : 'Hide'} the plane of cut ${i + 1}`,
-        title: c.hidden ? 'Hidden in the view: click to show its plane (it is still cut)' : 'Hide its plane in the view (it is still cut)',
+        title: c.hidden ? 'Show the cut plane. The cut stays active.' : 'Hide the cut plane. The cut stays active.',
         onclick: (e: Event) => { e.stopPropagation(); c.hidden = !c.hidden; this.render(); },
       }, icon(c.hidden ? 'eyeOff' : 'eye', 18));
       const li = h('li', { role: 'option', 'aria-selected': String(i === this.selected), class: [i === this.selected ? 'selected' : '', c.hidden ? 'off' : ''].filter(Boolean).join(' ') || undefined, 'data-cut': String(i), 'data-dir': c.dir },
@@ -636,7 +636,7 @@ export class CutTab {
     $('cut-result').classList.toggle('hidden', !pieces);
     $('cut-run-note').textContent = this.oldPieces && !pieces
       ? 'This project was cut by an older Model Workshop: its pieces were not part of the model. Cut it makes them again, as a step in History.'
-      : 'Cut it is a step in History: the pieces become parts of the model, so you can still paint, texture, remesh and repair it. Undo takes it back.';
+      : 'Choose Cut it to make each piece a part you can paint or repair. Undo restores the uncut model.';
     if (!pieces) return;
     for (const btn of $('cut-show').querySelectorAll<HTMLButtonElement>('button')) btn.classList.toggle('active', btn.dataset.show === this.showing);
     const painted = !!this.host.source()?.paint;

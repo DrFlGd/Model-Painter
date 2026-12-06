@@ -76,7 +76,7 @@ export class SideBySide {
       type: 'button', class: 'split-handle', id: 'split-handle', role: 'separator', 'aria-orientation': 'vertical',
       'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '50', 'aria-valuetext': 'Half and half',
       'aria-label': 'Divider: the textured model on the left, its paint on the right',
-      title: 'Drag to wipe between the textured model and its paint · Double-click: back to the middle · Arrow keys move it',
+      title: 'Drag or use the arrow keys to compare texture and paint. Double-click to centre the divider.',
       'data-icon': 'drag', 'data-icon-size': '16',
     });
     this.labels = [h('span', { class: 'split-label split-label-left', id: 'split-label-left' }, 'Textured'), h('span', { class: 'split-label split-label-right', id: 'split-label-right' }, 'Painted')];
@@ -180,7 +180,7 @@ export class SideBySide {
     this.handle.setAttribute('aria-label', `Divider: ${pair ? l : 'the textured model'} on the left, ${pair ? r : 'its paint'} on the right`);
     this.handle.title = pair
       ? `Drag to wipe between ${l} and ${r} · Double-click: back to the middle · Arrow keys move it`
-      : 'Drag to wipe between the textured model and its paint · Double-click: back to the middle · Arrow keys move it';
+      : 'Drag or use the arrow keys to compare texture and paint. Double-click to centre the divider.';
     if (pair) {
       stage.split = { at: () => this.at * stage.width, ...pair.draw };
     } else if (want) {

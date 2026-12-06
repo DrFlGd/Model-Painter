@@ -61,7 +61,7 @@ export function sceneBadges(f: SceneFacts): Badge[] {
     if (!open && !overused) {
       out.push({
         id: 'watertight', tone: 'ok', icon: 'watertight', text: 'Watertight',
-        title: f.edited ? 'The edited model, made watertight on Repair: one closed solid.' : 'Its surface is closed. Make watertight on Repair still joins parts that cross inside it into one solid.',
+        title: f.edited ? 'Make watertight joined the model into a closed solid.' : 'The surface is closed. Use Make watertight to join overlapping parts.',
       });
     } else {
       const what = [open ? plural(open, 'open edge') : '', overused ? `${plural(overused, 'edge')} where more than two triangles meet` : ''].filter(Boolean).join(' and ');

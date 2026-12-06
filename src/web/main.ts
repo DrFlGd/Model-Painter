@@ -1161,7 +1161,7 @@ function renderPlan() {
   if (!want) { box.replaceChildren(); info.textContent = 'There is nothing to paint from: choose a texture for a material above, or paint it by hand on Paint.'; return; }
   if (!ready) {
     box.replaceChildren(h('span', { class: 'small muted plan-choosing' }, planError ? '' : mixing ? `Choosing ${num('tex-mix-count')} mixes…` : 'Choosing colours…'));
-    info.textContent = planError || 'The colours are chosen from the textures, by how much of the model each covers.';
+    info.textContent = planError || 'Larger areas of the texture have more influence on the palette.';
     return;
   }
   box.replaceChildren(...colourChips({
@@ -1702,7 +1702,7 @@ function redoAny(quiet = false): boolean {
 }
 /** Goes back or forward to just after `target` (null: the model as opened, or as the project was opened), a click in History. */
 function historyGo(target: HistoryStep | null) {
-  if (applyBar.open || jobs.busy || stroke) { status('Finish what is under way first (Apply or Cancel over the view).'); return; }
+  if (applyBar.open || jobs.busy || stroke) { status('Choose Apply or Cancel above the view to finish the current tool.'); return; }
   let guard = timeline.length + 2;
   const at = () => (target ? timeline.steps.indexOf(target) + 1 : 0);
   while (guard-- > 0) {
@@ -1752,6 +1752,7 @@ function takeIn(s: Slot, which: 'original' | 'finished') {
   renderPalette();
   updatePaintInfo();
   renderFinish();
+  reliefTab.render();
   cut.render();
   updateButtons();
   setMouse();
@@ -1983,9 +1984,9 @@ function renderFinish() {
   const stale = changed || madeWithOthers(finishInfo);
   $('finish-stale').classList.toggle('hidden', !stale);
   $('finish-stale').textContent = changed
-    ? 'The original changed since this was made (its size, rotation or paint): make it again to take that in.'
-    : 'Made with other settings than these: make it again to see the change.';
-  if (finishedWork) $('finish-stale').textContent += ' What you did on the edited model itself would be lost.';
+    ? 'The original has changed. Choose Make watertight again to include those changes.'
+    : 'Choose Make watertight again to use these settings.';
+  if (finishedWork) $('finish-stale').textContent += ' Making it again replaces your changes to the watertight model.';
   const f = shown === 'finished' ? loaded : other?.loaded;
   const P = f?.model.mesh.positions;
   let size = '';
@@ -2046,7 +2047,7 @@ async function runFinish() {
   if (!loaded || jobs.busy) return;
   // it is made again from the original: what was done on the watertight model goes
   const lost = finishedWorkLost();
-  if (lost && !(await ask('Make it watertight again?', `The edited model is made again from the original, so what you did on the edited model is replaced: ${lost}. Undo brings it back.`, 'Make it again', 'finish-again'))) return;
+  if (lost && !(await ask('Make it watertight again?', `Making the original watertight again replaces ${lost}. Undo restores your work.`, 'Make it again', 'finish-again'))) return;
   if (!loaded || jobs.busy) return;
   const before = holdWork();
   const t0 = performance.now();
@@ -2063,7 +2064,7 @@ async function runFinish() {
       undo: undoNext(),
     });
   } catch (e) {
-    if (e instanceof Cancelled) status('Making it watertight stopped.');
+    if (e instanceof Cancelled) status('Make watertight cancelled.');
     else notifyFailure("It couldn't be made watertight.", e, { text: 'The model is as it was.' });
   } finally {
     // the edited model made before stays the one worked on
@@ -2138,7 +2139,7 @@ function renderRepairs() {
     b.disabled = !loaded || jobs.busy;
     const when = $(b.id.replace(/-run$/, '-when'));
     when.classList.toggle('hidden', !loaded || fin);
-    when.textContent = `There is no edited model yet: this first makes it watertight, with the settings under Make watertight, then ${REPAIR_THEN[b.dataset.repair ?? ''] ?? 'repairs it'}, in one go.`;
+    when.textContent = `This uses your Make watertight settings, then ${REPAIR_THEN[b.dataset.repair ?? ''] ?? 'repairs it'}.`;
   }
 }
 
@@ -2202,7 +2203,7 @@ async function applyRepair(op: RepairOp): Promise<boolean> {
     return true;
   } catch (e) {
     const why = errorText(e);
-    if (e instanceof Cancelled) status(first && !made ? 'Making it watertight stopped.' : made ? 'Made watertight; the repair stopped.' : 'The repair stopped: the edited model is as it was.');
+    if (e instanceof Cancelled) status(first && !made ? 'Make watertight cancelled.' : made ? 'Made watertight; the repair stopped.' : 'Repair cancelled. Your model is unchanged.');
     else notifyFailure(first && !made ? "It couldn't be made watertight." : made ? "Made watertight, but the repair couldn't be made." : "The repair couldn't be made.", e, { text: made ? undefined : 'The model is as it was.', log: first && !made ? `It couldn't be made watertight: ${why}` : made ? `Made watertight, but the repair couldn't be made: ${why}` : `The repair couldn't be made: ${why}` });
     return false;
   } finally {
@@ -2304,7 +2305,7 @@ async function applyCut(settings: CutSettings, cuts: CutAsMade[]): Promise<strin
     return out.notes;
   } catch (e) {
     const why = errorText(e);
-    if (e instanceof Cancelled) status(first && !made ? 'Making it watertight stopped.' : made ? 'Made watertight; cutting stopped.' : 'Cutting stopped: the model is as it was.');
+    if (e instanceof Cancelled) status(first && !made ? 'Make watertight cancelled.' : made ? 'Made watertight; cutting stopped.' : 'Cut cancelled. Your model is unchanged.');
     else notifyFailure(first && !made ? "It couldn't be made watertight." : "It couldn't be cut.", e, { text: 'The model is as it was.', log: first && !made ? `It couldn't be made watertight: ${why}` : `It couldn't be cut: ${why}` });
     return null;
   } finally {
@@ -2399,8 +2400,8 @@ const reliefTab: ReliefTab = new ReliefTab({
   stage, jobs,
   target: () => (loaded ? { id: loaded.id, model: loaded.model, paint, stamps: stamps.stackOf(paint), watertight: shown === 'finished' } : null),
   hasWatertight: () => !!finishedSlot(),
-  showWatertight: () => { show('finished'); reliefTab.render(); },
-  goFinish: () => setTab('repair'),
+  showWatertight: () => show('finished'),
+  makeWatertight: runFinish,
   palette: () => palette,
   nameOf,
   replace: (m, what) => {
@@ -2519,7 +2520,7 @@ const tools = new PaintTools({
 const sources = new SourceControl({
   stage, view, status, progress: (text, fraction) => progress(text, fraction),
   model: () => (loaded && shown === 'original' ? loaded : null),
-  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'Pose, Repair and leaving parts out change the original, and the edited model is made from it: use Start from original under History, on the right, first, then make it watertight again.' : null),
+  blocked: () => (!loaded ? 'Open a model first.' : shown !== 'original' ? 'Choose Start from original in History before changing the pose or parts. Then choose Make watertight again.' : null),
   original: () => originalSlot()?.source ?? null,
   cutModel: () => (loaded && shown === 'finished' && loaded.model.pieces?.length ? { model: loaded.model, pieces: loaded.model.pieces } : null),
   session: () => (loaded && shown === 'original' ? (loaded.source ??= freshSession(loaded.model, loaded.original)) : null),
@@ -2847,7 +2848,7 @@ function renderChain() {
   $<HTMLButtonElement>('finish-compare').disabled = !hasSteps();
   $<HTMLButtonElement>('finish-back').disabled = !fin || !loaded;
   $('compare-info').textContent = !loaded ? 'Open a model first.'
-    : `Original under the view shows the model as you opened it; Edited shows it after every step below.${fin ? ' Start from original puts the watertight model away, to pose or repair the model it was made from; Make watertight makes it again.' : ''}`;
+    : `Choose Original to see the model you opened. Choose Edited to see your changes.${fin ? ' Start from original puts the watertight model away, to pose or repair the model it was made from; Make watertight makes it again.' : ''}`;
   const back = restartable(), b = $<HTMLButtonElement>('history-restart');
   b.classList.toggle('hidden', !back);
   if (back) {
@@ -3541,7 +3542,7 @@ onRightClick(view, (cx, cy) => {
     { id: 'cut', label: 'Cut here', run: action(() => { stopTools(); setTab('cut'); cut.addAt(hit.point); }) },
     ...(tab === 'paint' ? [{ id: 'fill', label: 'Fill with current colour', run: action(() => {
       const selected = selectTool.selection();
-      if (selected && !selected[hit.face]) { status('Click inside the selection to fill it, or clear the selection first.'); return; }
+      if (selected && !selected[hit.face]) { notify('Click inside the selection to fill it.', { tone: 'warn', buttons: [{ label: 'Clear selection', run: () => selectTool.clear() }] }); return; }
       stopTools();
       if (!selected) selectTool.selectAtFace(hit.face, 'surface');
       ensurePaint(); tools.fillSelection();
@@ -3769,7 +3770,7 @@ function showTextInfo(t: TextShape) {
   const notes: string[] = [];
   if (t.missing.length) notes.push(`This font has no ${t.missing.join(' ')}; ${t.missing.length > 1 ? 'they are' : 'it is'} left out.`);
   if (t.turn > 360) notes.push('The text goes more than once round the circle: make the radius bigger or the letters smaller.');
-  $('text-info').textContent = notes.length ? notes.join(' ') : 'Move over the model to see where it goes, click to place it. Letter height is the height of a capital.';
+  $('text-info').textContent = notes.length ? notes.join(' ') : 'Move the pointer to preview the text. Click to place it. Letter height sets the height of a capital letter.';
 }
 for (const id of ['text-align', 'text-curve', 'text-outline']) for (const b of $(id).querySelectorAll<HTMLButtonElement>('button')) b.addEventListener('click', () => {
   for (const o of $(id).querySelectorAll('button')) o.classList.toggle('active', o === b);

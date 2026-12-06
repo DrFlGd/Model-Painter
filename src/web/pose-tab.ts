@@ -338,7 +338,7 @@ export class PoseTab {
     const rig = this.rig();
     const list = rig ? this.savedList() : [];
     $('pose-saved').replaceChildren(...list.map((p) => {
-      const use = h('button', { type: 'button', title: 'Pose the model so' }, 'Use');
+      const use = h('button', { type: 'button', title: 'Apply this pose' }, 'Use');
       use.onclick = () => void this.commit(poseOf(p, rig!.names, rig!.animations.map((a) => a.name)), `Posing it as ${p.name}`);
       const del = h('button', { type: 'button', title: 'Forget this pose', 'aria-label': 'Forget this pose' }, '×');
       del.onclick = () => {
@@ -371,7 +371,7 @@ export class PoseTab {
     const place: Place = { ...emptyPlace(), bone: rig && this.selected >= 0 ? rig.names[this.selected] : null };
     const a: Attachment = { id: `a${Date.now().toString(36)}${slot}`, label: model.name || file.name, slot, place, model: plain, fit: fitOf(model, s.base) };
     await this.control.commit({ ...st, attachments: [...st.attachments, a] }, `Attaching ${a.label}`);
-    this.control.host.status(`${a.label} is attached${place.bone ? ` to ${place.bone}` : ''}: move it with the numbers under Attached models.`);
+    this.control.host.status(`${a.label} is attached${place.bone ? ` to ${place.bone}` : ''}. Use Attached models to adjust its position.`);
   }
 
   private setPlace(id: string, place: Place, what: string) {
@@ -384,7 +384,7 @@ export class PoseTab {
     const st = this.control.host.blocked() ? null : this.state(), rig = this.rig(), m = this.control.host.model();
     const k = m?.scale ?? 1;
     $('attach-list').replaceChildren(...(st?.attachments ?? []).map((a) => {
-      const bone = h('select', { title: 'The bone it is on: it moves with it' }, h('option', { value: '' }, 'No bone (the model\'s origin)'), ...(rig?.names ?? []).map((n) => h('option', { value: n }, n)));
+      const bone = h('select', { title: 'Choose the bone this attachment follows' }, h('option', { value: '' }, 'No bone (the model\'s origin)'), ...(rig?.names ?? []).map((n) => h('option', { value: n }, n)));
       bone.value = a.place.bone ?? '';
       bone.onchange = () => this.setPlace(a.id, { ...a.place, bone: bone.value || null }, `Putting ${a.label} on ${bone.value || 'the origin'}`);
       const number = (value: number, step: number, title: string, set: (v: number) => Place) => {
@@ -420,7 +420,7 @@ export class PoseTab {
     if (blocked) say.textContent = blocked;
     else if (!s) say.textContent = 'Open a model first.';
     else if (!rig) say.textContent = 'This model has no skeleton, so it can\'t be posed. Models can still be attached to it below.';
-    else if (!this.posable()) say.textContent = 'It has a skeleton but no bone weights, so it is shown as it is and can\'t be posed. (Dark STL gives the weights only to the original model: export that one for posing.)';
+    else if (!this.posable()) say.textContent = 'The bones are not linked to the surface. For a Dark STL model, export the original to adjust its pose.';
     else say.textContent = `${plural(rig.names.length, 'bone')}${rig.animations.length ? `, ${plural(rig.animations.length, 'animation')}` : ''}. Turn a bone with the rings on the model or the sliders; click the model to pick the bone that holds it.`;
     $('pose-controls').classList.toggle('hidden', !rig || !this.posable());
     if (this.selected >= (rig?.names.length ?? 0)) this.selected = -1;

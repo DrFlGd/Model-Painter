@@ -491,7 +491,7 @@ await page.goto(url);
   check(hint.hint && !hint.shown && /Adaptive subdivision only adds vertices/.test(hint.tip), `Refine's explanations are hidden in the panel and are the tips of their controls: ${JSON.stringify(hint)}`);
   await page.click('#tool-help');
   const help = await page.textContent('#tool-help-pop');
-  check(await page.isVisible('#tool-help-pop') && /^Refine mesh/.test(help) && /Method\. Adaptive subdivision only adds vertices/.test(help) && /Round off curved surfaces\. New vertices follow the curve/.test(help) && !/Split the model with planes|The usual repair in one go/.test(help) && (await page.evaluate(() => document.getElementById("tool-help-pop").parentElement === document.body)), `the ? shows Refine's help alone, over the view's bars: ${help.slice(0, 160)}`);
+  check(await page.isVisible('#tool-help-pop') && /^Refine mesh/.test(help) && /Method\. Adaptive subdivision only adds vertices/.test(help) && /Round off curved surfaces\. Smooth curved surfaces/.test(help) && !/Cut the model into pieces that fit|Remove hidden parts and duplicate faces/.test(help) && (await page.evaluate(() => document.getElementById("tool-help-pop").parentElement === document.body)), `the ? shows Refine's help alone, over the view's bars: ${help.slice(0, 160)}`);
   await page.keyboard.press('Escape');
   check(await page.isHidden('#tool-help-pop'), 'Escape shuts the help');
   await page.click('#menu-help-button');
@@ -727,7 +727,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   const asked = await page.textContent('dialog#finish-again');
   await page.click('#finish-again-no');
   const kept = await page.evaluate(() => Array.from(window.modelPainter.paint.faceMaterial).join(''));
-  check(/is replaced/.test(asked) && /the repair \(round base added, 2 mm thick, 3 mm past the feet\)/.test(asked) && kept === own && /Base kept/.test(await page.textContent('#status')), `making it watertight again asks before losing what was done on it, the base named, and Cancel keeps it: ${asked}`);
+  check(/Making the original watertight again replaces/.test(asked) && /the repair \(round base added, 2 mm thick, 3 mm past the feet\)/.test(asked) && kept === own && /Base kept/.test(await page.textContent('#status')), `making it watertight again asks before losing what was done on it, the base named, and Cancel keeps it: ${asked}`);
   // the model as opened, to compare: shown only while Compare is held; the model after every step stays the one painted and saved
   const seen = () => page.evaluate(() => {
     const mp = window.modelPainter;
@@ -860,7 +860,7 @@ for (const [label, files] of [['OBJ', ['cube.obj', 'cube.mtl', 'quarters.png']],
   });
   const waitCut = () => page.waitForFunction(() => /^Cut into|couldn't|stopped/.test(document.getElementById('status').textContent), null, { timeout: 120000 });
   await goTab(page, 'cut');
-  check(/edited model/.test(await page.textContent('#cut-what')), `the Cut tab cuts the edited model shown: ${await page.textContent('#cut-what')}`);
+  check((await page.textContent('#cut-what')) === 'Cut the watertight model into pieces. Each piece keeps its paint.', `the Cut tab cuts the edited model shown: ${await page.textContent('#cut-what')}`);
   const z = await zOf();
   await page.click('#cut-add button[data-axis="z"]');
   check((await page.locator('#cut-list li').count()) === 1 && new RegExp(`Z at ${z.mid.toFixed(1)} mm · Pegs, 0\\.20 mm clearance`).test(await page.textContent('#cut-list')),
@@ -2165,7 +2165,7 @@ await smokeTexture({ page, check, open, out, unzip });
   check((await page.getAttribute('#repair-tab-button', 'aria-selected')) === 'true' && await page.isVisible('#finish-hollow-wall') && await page.isVisible('#finish-drain-holes') && await page.isVisible('#finish-drain-d')
     && (await page.evaluate(() => document.activeElement?.id)) === 'finish-hollow-wall', 'Hollow it goes to Repair, its wall thickness, drain holes and their diameter showing');
   const hollowWhen = await page.textContent('#repair-hollow-when');
-  check(await page.isVisible('#repair-hollow-when') && /no edited model yet: this first makes it watertight, with the settings under Make watertight, then hollows it out/.test(hollowWhen), `with no edited model yet, the section says it is made watertight first: ${hollowWhen}`);
+  check(await page.isVisible('#repair-hollow-when') && /^This uses your Make watertight settings, then hollows it out\.$/.test(hollowWhen), `with no edited model yet, the section says it is made watertight first: ${hollowWhen}`);
   await page.fill('#finish-hollow-wall', '3');
   await page.dispatchEvent('#finish-hollow-wall', 'change');
   // one progress line from start to end: it goes away once, at the end, and is past half way when the hollowing starts
@@ -2304,7 +2304,7 @@ await smokeTexture({ page, check, open, out, unzip });
   await paintAndSave('relief-cube', 4);
   await goTab(page, 'relief');
   await page.click('#rail-map .rail-btn[data-section="remesh-colours"]');
-  check(await page.isVisible('#relief-need') && /Make watertight on Repair/.test(await page.textContent('#relief-need-text')), `the Remesh tab asks for the edited model first: ${await page.textContent('#relief-need-text')}`);
+  check(await page.isVisible('#relief-need') && (await page.textContent('#relief-need-text')) === 'Colour relief and Bump need a watertight model.', `the Remesh tab asks for the edited model first: ${await page.textContent('#relief-need-text')}`);
   // on the model as opened, with no Finish: Mesh only, Simplify and the walls measured; Textures, Paint, Save and Finish on the result; undone
   const relief = () => page.evaluate(() => {
     const mp = window.modelPainter, m = mp.loaded.model;
@@ -2315,6 +2315,16 @@ await smokeTexture({ page, check, open, out, unzip });
   const waitPreview = (timeout = 120000) => page.waitForFunction(() => document.getElementById('apply-bar').dataset.state === 'preview' || /failed/.test(document.getElementById('status').textContent), null, { timeout });
   check(await page.isDisabled('#relief-colours-run') && await page.isDisabled('#relief-texture-run') && !(await page.isDisabled('#relief-simplify-run')) && !(await page.isDisabled('#relief-thickness-run')),
     'on the model as opened, Simplify and Show thickness work; raised colours and texture wait for the edited model');
+  for (const [section, id] of [['remesh-colours', 'relief-go-finish'], ['remesh-bump', 'relief-bump-finish']]) {
+    await page.click(`#rail-map .rail-btn[data-section="${section}"]`);
+    check(await page.isVisible('#' + id) && await page.textContent('#' + id) === 'Make watertight', section + ' offers Make watertight');
+    await page.click('#' + id);
+    await page.waitForFunction(() => window.modelPainter.shown === 'finished');
+    const action = section === 'remesh-colours' ? '#relief-colours-run' : '#relief-texture-run';
+    check(await page.isVisible(action) && await page.isEnabled(action) && await page.isEnabled('#relief-texture-run'), section + ' stays open and ready after Make watertight');
+    await page.click('#undo');
+    await page.waitForFunction(() => window.modelPainter.shown === 'original');
+  }
   const why = await page.textContent('#relief-displace-why');
   check(await page.isDisabled('#relief-displace-run') && /no normal or height maps/.test(why) && /Dark STL/.test(why) && /choose a picture/.test(why), `Displace says beside its button what is missing and how to get it: ${why}`);
   const opened = await relief();

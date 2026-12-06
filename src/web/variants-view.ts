@@ -237,7 +237,7 @@ export class VariantsPanel {
   /** Starts comparing: the work now (or the variant open) against the newest other variant, unless sides are given. */
   async compare(a?: string, b?: string): Promise<void> {
     if (!this.host.facts()) return;
-    if (!this.list.length) { this.host.status('Keep a variant first: Keep as a variant keeps the work as it is, to compare with what you do next.'); return; }
+    if (!this.list.length) { this.host.status('Choose Keep as a variant to save this version for comparison.'); return; }
     const others = this.list.filter((v) => v.id !== this.current || this.changed);
     a ??= NOW;
     b ??= (others.at(-1) ?? this.list.at(-1)!).id;

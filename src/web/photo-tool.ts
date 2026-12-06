@@ -431,7 +431,7 @@ export class PhotoTool {
     if (!mesh) { this.host.status('Open a model first.'); return false; }
     const ready = this.ready();
     if (!ready.length) {
-      this.host.status(this.photos.length ? 'Line a photo up with the model first: Use this line-up, or match points and Solve.' : 'Add a photo first.');
+      this.host.status(this.photos.length ? 'Align the photo and choose Use this line-up, or match points and choose Solve.' : 'Add a photo first.');
       return false;
     }
     if (this.busy) return false;
