@@ -3,7 +3,7 @@
 Jerred tested Model Workshop 0.17.4 and sent a list of bugs, issues and
 features (items 1 to 24). This file is the handoff for any agent picking the
 work up, so it can carry on without the original conversation. Last updated
-2026-12-06, with main and the latest published release at 0.18.5.
+2026-12-06, with main and the latest published release at 0.18.6.
 
 The full list, with Jerred's own words, how each thing worked and the agreed
 suggestion, is a Claude Doc (https://claude.ai/artifact/QM8oNSXhSyRSe4FBMAAqfG)
@@ -54,12 +54,13 @@ items are reproduced below so the next agent can proceed without that chat.
 | 0.18.3 | 24, 5 (Orientation half) | Notices over the view with Undo, Details and Go to, a Messages list in the status bar, Rotate/Flip/Mirror as pictures, inches everywhere, Displace names its materials |
 | 0.18.4 | 19 | Model and Scene right-click menus, right-drag preserved, keyboard shortcuts, stable Scene and History interactions |
 | 0.18.5 | 10 (step 2) | Paint from textures, Bump and Displace use the shared selection. The displacement preview follows the selection and relief fades to the connected border. |
+| 0.18.6 | 10 (step 3) | Refine and Simplify use the shared selection and keep the surrounding faces and border connected. |
 
 ## In progress
 
-[v0.18.5](https://github.com/DrFlGd/Model-Painter/releases/tag/v0.18.5) shipped with its Windows installer and portable ZIP. [PR #49](https://github.com/DrFlGd/Model-Painter/pull/49) passed typecheck, unit tests, the production build, the full browser smoke suite and the Windows build. [PR checks](https://github.com/DrFlGd/Model-Painter/actions/runs/47521311417) · [Release workflow](https://github.com/DrFlGd/Model-Painter/actions/runs/47646524847).
+[v0.18.6](https://github.com/DrFlGd/Model-Painter/releases/tag/v0.18.6) shipped with its Windows installer and portable ZIP. [PR #50](https://github.com/DrFlGd/Model-Painter/pull/50) passed typecheck, unit tests, the production build, the full browser smoke suite and the Windows build. [PR checks](https://github.com/DrFlGd/Model-Painter/actions/runs/47646682372) · [Release workflow](https://github.com/DrFlGd/Model-Painter/actions/runs/47647422798).
 
-Item 10, step 3 is in [PR #50](https://github.com/DrFlGd/Model-Painter/pull/50). Its browser and Windows checks are running. Keep the regression check that verifies History actions belong to the reopened project.
+Item 16 is in [PR #51](https://github.com/DrFlGd/Model-Painter/pull/51). Its local browser tests confirmed that Make watertight leaves both Remesh panels open and ready to use. The PR includes the before-and-after wording review.
 
 During 0.18.4 testing, delayed History rendering could scroll the shared
 Scene sidebar away from a hovered row or interfere with a click. History
@@ -71,15 +72,6 @@ Keep these regression checks.
 ## Not started (approved; build in this order)
 
 Check main before assigning the next release version.
-
-### 0.18.6: Refine and Simplify on selection (item 10, step 3)
-
-Refine and Simplify change only the selected area, with the edge staying
-joined to its surroundings. These are the harder operations because mesh
-topology changes while the border must stay matched. With no selection,
-retain the whole-model behaviour. Name the action buttons accordingly.
-Test boundary connectivity, unchanged outside geometry and face data, the
-resulting triangle counts, and Undo/Redo and saved-project behaviour.
 
 ### 0.18.7: Plain-language pass (item 16)
 
