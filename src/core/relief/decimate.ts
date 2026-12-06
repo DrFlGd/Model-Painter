@@ -24,6 +24,8 @@ export interface DecimateInput {
 }
 
 export interface DecimateOptions {
+  /** Vertices on faces outside the editable area. */
+  fixed?: Uint8Array;
   /** triangles wanted */
   target: number;
   /** creases sharper than this (degrees) are kept; 0 or less for none */
@@ -177,6 +179,7 @@ export function decimate(input: DecimateInput, opts: DecimateOptions): Decimated
   const best: [number, number, number] = [0, 0, 0];
   /** the cost and place of collapsing the edge a–b, into `plan`: false when it is not allowed */
   const planFor = (a: number, b: number): boolean => {
+    if (opts.fixed?.[a] || opts.fixed?.[b]) return false;
     const ka = featureDegree(a), kb = featureDegree(b);
     for (let i = 0; i < 10; i++) sum[i] = Q[a * 10 + i] + Q[b * 10 + i];
     plan.cost = Infinity;

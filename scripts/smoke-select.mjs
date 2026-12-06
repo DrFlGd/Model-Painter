@@ -294,7 +294,10 @@ export async function smokeSelect({ page, check, open, out, png }) {
 
   // a project keeps the part and the steps
   const bytes = await page.evaluate(async () => Array.from(await window.modelPainter.projectFile()));
-  await page.evaluate(async (b) => { await window.modelPainter.openProject(Uint8Array.from(b), 'house.mpaint'); }, bytes);
+  await page.evaluate(async (b) => { await window.modelPainter.openProject(Uint8Array.from(b), 'house.mpaint');
+    const rows = [...document.querySelectorAll('#history li.removable .history-step')];
+    if (rows.length !== 2 || rows.some((r) => !r.dataset.key.startsWith('saved-'))) throw new Error('Reopened History still shows actions from the previous project.');
+  }, bytes);
   await page.waitForFunction(() => /as it was saved|couldn't/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   await goTab(page, 'model');
   const reopened = await partRows(page);

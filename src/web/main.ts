@@ -1234,6 +1234,7 @@ let texturePaintEdits = -1;
 async function paintFromTextures() {
   if (!loaded || !anyPaintSource()) return;
   const l = loaded;
+  const selection = selectTool.selection()?.slice();
   const t0 = performance.now();
   $<HTMLButtonElement>('paint-textures').disabled = true;
   try {
@@ -1241,6 +1242,7 @@ async function paintFromTextures() {
     const p = await readyPlan();
     if (loaded !== l) return;
     if (!p) { status(planError || 'There is nothing to paint from.'); return; }
+    if (selection) { await paintTextureArea(p, selection); return; }
     progress('Painting from the textures…', 0.02, () => jobs.cancel());
     const r = await jobs.paint(p.settings, null, (f, m) => progress(m, f));
     if (loaded !== l) return;
@@ -1306,7 +1308,7 @@ async function editMaterial(m: number) {
   if (loaded !== l) return;
   materialPlans.set(m, got);
   edited();
-  await paintMaterial(m, got);
+  await paintTextureArea(got, materialFaces(l.model.faceMaterial, [m]), m);
 }
 
 /** True when the paint on the model is more than colour 1 everywhere. */
@@ -1317,22 +1319,21 @@ const paintedAtAll = () => !!paint && (paint.codes.size > 0 || paint.faceMateria
  * alone, merged into the paint on the model (the other faces keep theirs
  * exactly, the palettes merged): one step of undo.
  */
-async function paintMaterial(m: number, p: TexturePlan) {
+async function paintTextureArea(p: TexturePlan, chosen: Uint8Array, m?: number) {
   if (!loaded) return;
   const l = loaded;
-  const what = l.model.materials[m]?.name || `Material ${m + 1}`;
-  const result = $('tex-custom-result');
+  const what = m === undefined ? 'Selection' : l.model.materials[m]?.name || `Material ${m + 1}`;
+  const result = $(m === undefined ? 'paint-result' : 'tex-custom-result');
   const t0 = performance.now();
   progress(`Painting ${what} from its texture…`, 0.02, () => jobs.cancel());
   try {
-    const r = await jobs.paint(p.settings, null, (f, msg) => progress(msg, f), [m]);
+    const r = await jobs.paint(p.settings, null, (f, msg) => progress(msg, f), m === undefined ? null : [m]);
     if (loaded !== l) return;
-    const chosen = materialFaces(l.model.faceMaterial, [m]);
     const part = { faceMaterial: r.faceMaterial, codes: r.codes, palette: r.palette, names: p.mixing ? planNames(p.entries).slice(0, r.palette.length) : [] };
     // nothing painted yet: the other faces keep the colour they show (colour 1), or with mixes take the first mix
-    const base = paintedAtAll()
+    const base = paint && (m === undefined || paintedAtAll())
       ? { faceMaterial: paint!.faceMaterial, codes: paint!.codes, palette, names }
-      : p.mixing ? null : { faceMaterial: new Uint8Array(chosen.length), codes: new Map<number, string>(), palette: [palette[0]], names: [names[0] ?? ''] };
+      : p.mixing && m !== undefined ? null : { faceMaterial: new Uint8Array(chosen.length), codes: new Map<number, string>(), palette: [palette[0]], names: [names[0] ?? ''] };
     let merged: ReturnType<typeof mergePaint>;
     try {
       merged = mergePaint(base, part, chosen);
@@ -1361,7 +1362,7 @@ async function paintMaterial(m: number, p: TexturePlan) {
     updateHistory();
     const secs = (performance.now() - t0) / 1000;
     const colours = merged.mixing ? plural(r.palette.length, 'colour mix', 'colour mixes') : plural(r.palette.length, 'colour');
-    let text = `${what} painted in ${colours} (${secs.toFixed(1)} s): ${plural(merged.faces, 'triangle')}, the other materials' paint as it was. `
+    let text = `${what} painted in ${colours} (${secs.toFixed(1)} s): ${plural(merged.faces, 'triangle')}, the surrounding paint stayed as it was. `
       + `The palette has ${plural(palette.length, merged.mixing ? 'colour mix' : 'colour', merged.mixing ? 'colour mixes' : 'colours')} now${merged.added.length ? `, ${merged.added.length} of them new` : ''}${merged.reused.length ? `; ${plural(merged.reused.length, 'colour')} already on the model ${merged.reused.length === 1 ? 'was' : 'were'} shared` : ''}.`;
     if (merged.notes.length) text += ' ' + merged.notes.join(' ');
     if (stampsGone) text += ` ${plural(stampsGone, 'stamp')} on it went: Undo brings ${stampsGone === 1 ? 'it' : 'them'} back.`;
@@ -2393,6 +2394,7 @@ function unstamped(p: PaintView, under: Map<number, FaceState>): { colour: Uint8
 /** Whether a stamp is raised or sunk (its layers or border), so relief made it part of the shape. */
 const hasRelief = (r: StampRecord) => !!r.relief?.some((x) => x !== 0) || !!r.border?.relief;
 const reliefTab: ReliefTab = new ReliefTab({
+  selection: () => selectTool.selection(),
   undoNext,
   stage, jobs,
   target: () => (loaded ? { id: loaded.id, model: loaded.model, paint, stamps: stamps.stackOf(paint), watertight: shown === 'finished' } : null),
@@ -2471,8 +2473,9 @@ function restartable(): ModelStep | null {
 }
 // Displace's Show on the model: the maps, or the relief they make, drawn on the model shown (displace-view.ts)
 const displaceView = new DisplaceView({
+  selection: () => selectTool.selection(),
   stage,
-  shown: () => (loaded ? { id: loaded.id, model: loaded.model, geometry: loaded.textured.geometry } : null),
+  shown: () => (loaded ? { id: loaded.id, model: loaded.model, geometry: loaded.textured.geometry, order: loaded.textured.order } : null),
   inputs: () => reliefTab.displaceInputs(),
   hideModel,
 });
@@ -2553,7 +2556,10 @@ function selectionChanged() {
   el.title = text ? `${text}. Paint, Texture and Remesh keep to the selection.` : '';
   el.classList.toggle('hidden', !text);
   $('bucket-selection-row').classList.toggle('hidden', !n);
-  // Texture and Remesh name what they work on (stage 3); the view's hint follows
+  $('relief-displace-run').textContent = n ? 'Displace selection' : 'Preview displace';
+  $('relief-texture-run').textContent = n ? 'Bump selection' : 'Preview bump mesh';
+  if (displaceView.shown) displaceView.changed(false);
+  $('paint-textures').textContent = n ? 'Paint selection from textures' : 'Paint from textures';
   renderHint();
 }
 /** The faces hidden in the view (null: none): the textured and painted views, and what Measure can click, leave them out. */
@@ -4713,6 +4719,8 @@ async function openProject(p: Project, variant = false) {
   updateButtons();
   setMouse();
   stage.render();
+  // Replace callbacks bound to the previous project before input resumes.
+  historyPanel.render();
   progress(null);
 }
 
