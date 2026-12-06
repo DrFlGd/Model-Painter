@@ -74,7 +74,7 @@ export async function smokeScene({ page, check, open }) {
   check((await page.locator('#clean-parts li').count()) === 3 && (await page.textContent('#scene-parts-count')) === '3' && (await page.locator('#clean-parts li .eye[aria-pressed="true"]').count()) === 3,
     `Scene lists the 3 parts, each with its eye open: ${await page.textContent('#clean-parts')}`);
   const cape = '#clean-parts li[data-part="2"]';
-  check(/^Hide /.test(await page.getAttribute(`${cape} .eye`, 'aria-label')) && /hide it in the view/.test(await page.getAttribute(`${cape} .eye`, 'title')), `the eye says what it does: ${await page.getAttribute(`${cape} .eye`, 'title')}`);
+  check(/^Hide /.test(await page.getAttribute(`${cape} .eye`, 'aria-label')) && (await page.getAttribute(`${cape} .eye`, 'title')) === 'Hide this part in the view', `the eye says what it does: ${await page.getAttribute(`${cape} .eye`, 'title')}`);
   // the eye hides the part in the view only: the model keeps it
   await page.click(`${cape} .eye`);
   const hidden = await page.evaluate(() => ({ n: window.modelPainter.selectTool.hiddenCount(), stats: document.getElementById('select-stats').textContent }));
