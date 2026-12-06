@@ -1172,7 +1172,7 @@ export class PaintTools {
   fillSelection(): number {
     const paint = this.host.paint();
     const faces = this.selectionFaces();
-    if (!paint || !faces.length) { this.host.status('Select something first: a way to select is on the bar over the view, or pick a part.'); return 0; }
+    if (!paint || !faces.length) { this.host.status('Select faces above the view or pick a part in Scene.'); return 0; }
     paint.snapshot();
     const n = paintField(paint, solidField(this.host.active()), { faces, allow: this.allow() });
     this.host.painted();
@@ -1265,7 +1265,7 @@ export class PaintTools {
     applyColourChange(p, change);
     this.locked = new Set([...this.locked].map((c) => change.map[c]));
     this.host.paletteChanged();
-    this.host.status('The colours are in order of how much each covers (colour 1 stays first).');
+    this.host.status('Colours are sorted by painted area. Colour 1 stays first.');
   }
 }
 

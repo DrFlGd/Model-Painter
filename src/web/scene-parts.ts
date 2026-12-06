@@ -305,7 +305,7 @@ export class PartsList {
     const eye = h('button', {
       type: 'button', class: 'icon eye', tabindex: '-1', 'aria-pressed': String(!hidden),
       'aria-label': `${hidden ? 'Show' : 'Hide'} ${name}`,
-      title: hidden ? 'Hidden in the view: click to show it again' : 'Shown: click to hide it in the view (the model keeps it)',
+      title: hidden ? 'Show this part again' : 'Hide this part in the view',
     }, icon(hidden ? 'eyeOff' : 'eye', 18));
     // the keys stay with the list
     eye.onmousedown = (e) => { e.preventDefault(); list.focus({ preventScroll: true }); };

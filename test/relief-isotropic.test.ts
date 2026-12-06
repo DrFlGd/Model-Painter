@@ -429,7 +429,7 @@ test('seams too many to follow at the count (every triangle its own UV island) a
     const out = isotropicRemesh(src, target, { notes });
     assert.equal(out.positions.length / 3, target);
     assert.ok(isClosed(out.triangles, target));
-    assert.ok(notes.some((t) => /UV seams/.test(t)), notes.join(' '));
+    assert.ok(notes.includes('Some triangles may cross texture seams. Increase the vertex count to keep more seams.'), notes.join(' '));
     let widest = 0;
     for (let f = 0; f < out.triangles.length / 3; f++) {
       const U = out.uvs!.subarray(f * 6, f * 6 + 6);

@@ -119,7 +119,7 @@ export function readableMap<M extends { pic: Picture }>(map: M | undefined, what
   if (!map) return undefined;
   const r = readableNormal(map.pic);
   if (r.unreadable) {
-    notes.push(`${what} doesn't read as a normal map: most of it leans steeply one way, where a normal map is mostly flat. Its red channel likely holds something else (models exported by Dark STL before 0.63.1 can have this). ${left} Choose another map for it, or export the model again from a newer Dark STL.`);
+    notes.push(`${what} doesn't read as a normal map. ${left} Choose another map or export the model again with Dark STL 0.63.1 or later.`);
     return undefined;
   }
   return r.swizzled ? { ...map, pic: r.pic } : map;
@@ -345,7 +345,7 @@ export function displaceModel(input: FinishSource, maps: Map<number, DecodedMaps
     progress?.(0.75, 'Keeping thin parts from passing through themselves');
     const k = keepThinParts(carrier, heights, normals, s.thinRoom, sub(0.75, 0.85));
     heights = k.heights; normals = k.normals; thin = k.info;
-    if (thin.capped) notes.push(`Thin parts: the relief of ${thin.capped.toLocaleString('en')} vertices was lowered (by up to ${thin.maxReduction.toFixed(2)} mm) to keep it from passing through the surface behind or beside it.`);
+    if (thin.capped) notes.push(`Relief was reduced by up to ${thin.maxReduction.toFixed(2)} mm to protect thin walls.`);
   }
   const P = carrier.positions.slice();
   let most = 0;

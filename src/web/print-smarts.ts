@@ -201,7 +201,7 @@ export function installPrintSmarts(host: SmartsHost) {
       host.openSection(wall);
       $('repair-hollow-run').scrollIntoView({ block: 'nearest' });
       wall.focus();
-      host.status('Set the walls and drain holes, then Hollow it out: the inside of the edited model comes out hollow.');
+      host.status('Set the wall thickness and drain holes, then choose Hollow it out.');
     },
     openPlate: plate,
     copy: (text, what) => void copy(text, what),
@@ -235,10 +235,10 @@ export function installPrintSmarts(host: SmartsHost) {
     status: host.status,
   });
   $('filaments').after(h('div', { class: 'row filament-tools', id: 'filament-tools' },
-    h('button', { type: 'button', id: 'fil-open', title: 'The filaments you have: typed in, from the catalogue, or read from Bambu Studio and OrcaSlicer', onclick: open('mine') }, 'My filaments…'),
-    h('button', { type: 'button', id: 'fil-open-match', title: 'Each palette colour snapped to its nearest filament, its name going into the 3MF', onclick: open('match') }, 'Match…'),
-    h('button', { type: 'button', id: 'fil-open-shop', title: 'Filaments to buy for colours none of yours comes close to', onclick: open('shop') }, 'Shopping list…'),
-    h('button', { type: 'button', id: 'pal-open', title: 'Palettes of 4 to 8 filaments for this model, shown on it before you choose', onclick: suggest }, 'Suggest a palette…')));
+    h('button', { type: 'button', id: 'fil-open', title: 'Add filaments by hand, choose from the catalogue or import slicer presets', onclick: open('mine') }, 'My filaments…'),
+    h('button', { type: 'button', id: 'fil-open-match', title: 'Match each colour to a filament and save its name in the 3MF', onclick: open('match') }, 'Match…'),
+    h('button', { type: 'button', id: 'fil-open-shop', title: 'Find filaments for colours you cannot match', onclick: open('shop') }, 'Shopping list…'),
+    h('button', { type: 'button', id: 'pal-open', title: 'Preview 4 to 8 filaments on the model', onclick: suggest }, 'Suggest a palette…')));
 
   return {
     orient, print,

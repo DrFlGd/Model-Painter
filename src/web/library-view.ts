@@ -143,7 +143,7 @@ export class Library {
           url ? h('div', { class: 'lib-thumb' }, h('img', { src: url, alt: 'Thumbnail' })) : null,
           h('div', { class: 'lib-save-fields' }, h('label', null, 'Name', name), h('label', null, 'Tags', tags, h('span', { class: 'small muted block' }, 'Separate with commas')))),
         h('label', null, 'Notes', desc),
-        h('p', { class: 'small muted' }, 'The library keeps the model as it came, its textures, the edited model, the cuts and pieces, all the paint and the settings, so it opens again as it is now. The picture is the view as it is.'));
+        h('p', { class: 'small muted' }, 'Save your model, textures, paint, cuts and settings together. The current view becomes the project thumbnail.'));
       const done = () => {
         const v = name.value.trim();
         if (!v) { name.focus(); return; }
@@ -236,7 +236,7 @@ export class Library {
     if (!this.projects.length) {
       this.els.grid.replaceChildren(h('div', { class: 'lib-empty' },
         h('h3', null, 'Nothing saved yet'),
-        h('p', { class: 'muted small' }, 'Save to library (Ctrl+S) keeps the model, its textures, the edited model, the cuts, the paint and every setting, to open again here. Autosave keeps the work open here too, every so often, so it is not lost.')));
+        h('p', { class: 'muted small' }, 'Choose Save to library or press Ctrl+S to save a project here. Autosave also keeps recent work.')));
       return;
     }
     if (!list.length) { this.els.grid.replaceChildren(h('div', { class: 'lib-empty' }, h('p', { class: 'muted' }, `Nothing matches "${this.query}".`))); return; }
@@ -280,7 +280,7 @@ export class Library {
     for (const x of [name, tags, desc]) x.addEventListener('change', () => void commit());
     const history = [...m.history].reverse();
     const info: [string, string][] = [
-      ['Model', m.sourceName || '—'],
+      ['Model', m.sourceName || 'Unknown'],
       ['Triangles', m.triangles.toLocaleString()],
       ['Made watertight', m.watertight ? 'Yes' : 'No'],
       ['Pieces', m.pieces ? String(m.pieces) : 'Not cut'],
@@ -291,7 +291,7 @@ export class Library {
       this.thumbBox(m, 'large'),
       h('div', { class: 'row lib-actions' },
         h('button', { type: 'button', id: 'lib-open', class: 'primary', onclick: () => void this.openProject(m) }, 'Open'),
-        h('button', { type: 'button', id: 'lib-export', title: 'Save its .mpaint file, to keep or pass on', onclick: () => void this.exportProject(m) }, 'Save file…'),
+        h('button', { type: 'button', id: 'lib-export', title: 'Save a project file to keep or share', onclick: () => void this.exportProject(m) }, 'Save file…'),
         h('button', { type: 'button', id: 'lib-delete', class: 'danger', onclick: () => this.confirmDelete(m) }, 'Delete')),
       h('label', null, 'Name', name),
       h('label', null, 'Tags', tags),

@@ -510,7 +510,7 @@ export class SelectTool {
     const m = this.model();
     if (!m) return;
     const sel = this.selection();
-    if (!sel) { this.control.host.status('Select something to hide first: a way to select is on the bar over the view.'); return; }
+    if (!sel) { this.control.host.status('Select the faces you want to hide.'); return; }
     const next = (this.hiddenFaces() ?? new Uint8Array(sel.length)).slice();
     const n = this.count();
     for (let f = 0; f < sel.length; f++) if (sel[f]) next[f] = 1;
@@ -521,7 +521,7 @@ export class SelectTool {
   /** Show only this (Shift+V): every face but those selected leaves the view. */
   showOnly(): void {
     const sel = this.selection();
-    if (!sel) { this.control.host.status('Select what to show first: a way to select is on the bar over the view.'); return; }
+    if (!sel) { this.control.host.status('Select the faces you want to show.'); return; }
     const next = new Uint8Array(sel.length);
     for (let f = 0; f < sel.length; f++) next[f] = sel[f] ? 0 : 1;
     this.setHidden(next);
@@ -647,7 +647,7 @@ export class SelectTool {
   /** Why the selection can't be removed, made a part or kept now (the edited model shown), else null. */
   private refused(): string | null {
     const why = this.control.host.blocked();
-    if (why) this.control.host.status(this.control.host.model() || !this.model() ? why : 'Remove, Make it a part and Keep only this change the original model: use Start from original under History, on the right, first.');
+    if (why) this.control.host.status(this.control.host.model() || !this.model() ? why : 'Choose Start from original in History before using Remove, Make part or Keep only.');
     return why;
   }
 

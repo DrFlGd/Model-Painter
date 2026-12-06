@@ -1021,7 +1021,7 @@ export function isotropicRemesh(input: RMesh, target: number, opts: IsotropicOpt
   if (!m.triangles.length) return input;
   const want = Math.max(Math.trunc(target), 4);
   let L = edgeForVertexCount(surfaceArea(m.positions, m.triangles), want);
-  progress?.(0, 'Remeshing: reading the surface');
+  progress?.(0, 'Reading the surface');
   // the surface bent round first (its edges no longer than the spacing), and that the one remeshed and put back on
   const surface = smooth > 0 && m.normals ? subdivideMaxEdge(m, (4 / 3) * L, { smooth }) : m;
   // features that would take too much of the count (a model cut into many UV islands, many small creases) are let go: seams first, then creases
@@ -1029,11 +1029,11 @@ export function isotropicRemesh(input: RMesh, target: number, opts: IsotropicOpt
   let ref = new Reference(surface, crease, { seams: true, creases: true }, opts.fixed);
   if (load(ref) > FEATURE_SHARE * want && ref.m.uvs) {
     ref = new Reference(surface, crease, { seams: false, creases: true }, opts.fixed);
-    opts.notes?.push(`The model's UV seams are too many to follow at ${want.toLocaleString('en')} vertices, so triangles may cross them; each corner's UV is read on its own triangle's side.`);
+    opts.notes?.push(`Some triangles may cross texture seams. Increase the vertex count to keep more seams.`);
   }
   if (load(ref) > FEATURE_SHARE * want) {
     ref = new Reference(surface, crease, { seams: false, creases: false }, opts.fixed);
-    opts.notes?.push(`The model's sharp edges are too many to keep at ${want.toLocaleString('en')} vertices, so they may be rounded off; more vertices keep them.`);
+    opts.notes?.push(`Some sharp edges may become rounded. Increase the vertex count to keep more edges.`);
   }
   ref.eps2 = (1e-9 * L) ** 2;
   const work = new Work(ref, want, crease);
@@ -1041,7 +1041,7 @@ export function isotropicRemesh(input: RMesh, target: number, opts: IsotropicOpt
   const mean2 = (L * L * Math.sqrt(3)) / 4;
   work.minArea2 = (1e-6 * mean2) ** 2;
   for (let r = 0; r < rounds; r++) {
-    progress?.(0.05 + (0.8 * r) / rounds, `Remeshing: round ${r + 1} of ${rounds}, ${work.count.toLocaleString('en')} vertices`);
+    progress?.(0.05 + (0.8 * r) / rounds, `Reshaping the surface (pass ${r + 1} of ${rounds}, ${work.count.toLocaleString('en')} vertices)`);
     // Long, fixed selection borders cannot be bisected. Bound the temporary
     // vertices created along them before the collapse and relaxation passes.
     work.splitLong((4 / 3) * L, opts.fixed ? Math.max(want, work.count) + Math.ceil(want / 4) : Infinity);
@@ -1052,14 +1052,14 @@ export function isotropicRemesh(input: RMesh, target: number, opts: IsotropicOpt
     if (r + 1 < rounds) L *= Math.min(1.25, Math.max(0.8, Math.sqrt(work.count / want)));
   }
   if (opts.exact ?? ISOTROPIC_DEFAULTS.exact) {
-    progress?.(0.86, `Remeshing: ${work.count.toLocaleString('en')} vertices to ${want.toLocaleString('en')}`);
+    progress?.(0.86, `Adjusting the vertex count from ${work.count.toLocaleString('en')} to ${want.toLocaleString('en')}`);
     work.exactly(want, (4 / 3) * L);
     work.flipEdges();
     work.relax();
   }
-  progress?.(0.92, 'Remeshing: carrying the UVs and materials');
+  progress?.(0.92, 'Restoring textures and materials');
   const out = work.output(opts.vertexMap);
-  if ((opts.exact ?? ISOTROPIC_DEFAULTS.exact) && work.count !== want) opts.notes?.push(`Remeshing came to ${work.count.toLocaleString('en')} vertices of the ${want.toLocaleString('en')} asked for: the model's borders and corners hold it there.`);
+  if ((opts.exact ?? ISOTROPIC_DEFAULTS.exact) && work.count !== want) opts.notes?.push(`Keeping the borders and corners gave ${work.count.toLocaleString('en')} vertices. You requested ${want.toLocaleString('en')}.`);
   return out;
 }
 

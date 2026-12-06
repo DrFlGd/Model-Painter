@@ -98,7 +98,7 @@ export function renderStampsPanel(root: HTMLElement, tool: StampTool, host: Pane
       h('div', { class: 'field' }, h('span', null, 'Border'), numberBox('stamp-edit-border', r.border?.width ?? 0, 0.5, 0, 30, 'mm', async (v) => change(await withBorder(r, v, r.border?.round ?? 1, r.border?.colour ?? 0), v > 0 ? `${r.name} with a ${lengthWords(v)} border` : `${r.name} without a border`))),
       r.border ? h('div', { class: 'field' }, h('span', null, 'Rounding'), numberBox('stamp-edit-round', r.border.round, 0.5, 0, 30, 'mm', async (v) => change(await withBorder(r, r.border!.width, v, r.border!.colour), `${r.name}'s border rounded ${lengthWords(v)}`))) : null,
       r.border ? h('div', { class: 'field' }, h('span', null, 'Border colour'), colourSelect(palette, r.border.colour, 'Border colour', (v) => change({ ...r, border: { ...r.border!, colour: v } }, `${r.name}'s border recoloured`))) : null,
-      r.border ? h('div', { class: 'field' }, h('span', { title: 'The border raised (+) or sunk (−) as a patch by Colour-based texture on Remesh' }, 'Border relief'),
+      r.border ? h('div', { class: 'field' }, h('span', { title: 'Set the border height for Colour relief. Negative values sink the border.' }, 'Border relief'),
         numberBox('stamp-edit-border-relief', r.border.relief ?? 0, 0.1, -10, 10, 'mm', (v) => change({ ...r, border: { ...r.border!, relief: v } }, `${r.name}'s border ${v > 0 ? `raised ${lengthWords(v)}` : v < 0 ? `sunk ${lengthWords(-v)}` : 'flush'}`))) : null,
       r.border ? h('label', { class: 'check', title: 'Its top (or floor) one flat plane square to the stamp, rather than following the surface' },
         h('input', { type: 'checkbox', id: 'stamp-edit-border-flat', checked: !!r.border.flat, onchange: (e: Event) => change({ ...r, border: { ...r.border!, flat: (e.target as HTMLInputElement).checked || undefined } }, `${r.name}'s border ${(e.target as HTMLInputElement).checked ? 'laid flat' : 'following the surface'}`) }), ' Border relief flat') : null,
@@ -106,6 +106,6 @@ export function renderStampsPanel(root: HTMLElement, tool: StampTool, host: Pane
     parts.push(edits);
   }
   parts.push(h('div', { class: 'row' },
-    h('button', { type: 'button', id: 'stamps-bake', disabled: !records.length, title: 'Keep the paint as it is and stop keeping the stamps as stamps', onclick: () => { stack?.bake(); tool.select(null); host.changed(); host.status('The stamps are part of the paint now (Ctrl+Z keeps them as stamps again).'); } }, 'Bake into paint')));
+    h('button', { type: 'button', id: 'stamps-bake', disabled: !records.length, title: 'Keep the paint and stop editing stamps individually', onclick: () => { stack?.bake(); tool.select(null); host.changed(); host.status('Stamps are now paint. Press Ctrl+Z to edit them as stamps again.'); } }, 'Bake into paint')));
   root.replaceChildren(...parts.filter((p): p is Node => !!p));
 }

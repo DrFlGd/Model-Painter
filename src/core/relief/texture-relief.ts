@@ -149,7 +149,7 @@ export function textureRelief(src: FinishSource, pattern: Grid, area: ((face: nu
     progress?.(0.6, 'Keeping thin parts from passing through themselves');
     const k = keepThinParts(m, heights, normals, 0.8, sub(0.6, 0.8));
     heights = k.heights; normals = k.normals; thin = k.info;
-    if (thin.capped) notes.push(`Thin parts: the relief of ${thin.capped.toLocaleString('en')} vertices was lowered (by up to ${thin.maxReduction.toFixed(2)} mm) to keep it from passing through the surface behind.`);
+    if (thin.capped) notes.push(`Relief was reduced by up to ${thin.maxReduction.toFixed(2)} mm to protect thin walls.`);
   }
   const P = m.positions.slice();
   let most = 0;

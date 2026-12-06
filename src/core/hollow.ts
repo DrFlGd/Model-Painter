@@ -83,7 +83,7 @@ export function hollowOf(m: ManifoldToplevel, solid: Manifold, s: HollowSettings
   let h = wall / 3;
   const cells = (hh: number) => size.reduce((p, x) => p * (Math.ceil(x / hh) + 4), 1);
   while (cells(h) > MAX_HOLLOW_CELLS) h *= 1.15;
-  if (h > wall / 1.5) notes.push(`The model is big for a ${wall} mm wall: the hollow is made on ${h.toFixed(2)} mm cells, so the wall may be up to ${(h / 2).toFixed(1)} mm off.`);
+  if (h > wall / 1.5) notes.push(`On a model this large, wall thickness can vary by up to ${(h / 2).toFixed(1)} mm from the requested ${wall} mm.`);
   const lo = [0, 1, 2].map((d) => bb.min[d] - 2 * h);
   const [nx, ny, nz] = size.map((x) => Math.ceil(x / h) + 4);
   const mesh = solid.getMesh();
