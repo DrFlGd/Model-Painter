@@ -1752,6 +1752,7 @@ function takeIn(s: Slot, which: 'original' | 'finished') {
   renderPalette();
   updatePaintInfo();
   renderFinish();
+  reliefTab.render();
   cut.render();
   updateButtons();
   setMouse();
@@ -2399,7 +2400,7 @@ const reliefTab: ReliefTab = new ReliefTab({
   stage, jobs,
   target: () => (loaded ? { id: loaded.id, model: loaded.model, paint, stamps: stamps.stackOf(paint), watertight: shown === 'finished' } : null),
   hasWatertight: () => !!finishedSlot(),
-  showWatertight: () => { show('finished'); reliefTab.render(); },
+  showWatertight: () => show('finished'),
   makeWatertight: runFinish,
   palette: () => palette,
   nameOf,

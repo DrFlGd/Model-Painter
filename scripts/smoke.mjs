@@ -2320,7 +2320,8 @@ await smokeTexture({ page, check, open, out, unzip });
     check(await page.isVisible('#' + id) && await page.textContent('#' + id) === 'Make watertight', section + ' offers Make watertight');
     await page.click('#' + id);
     await page.waitForFunction(() => window.modelPainter.shown === 'finished');
-    check(await page.isVisible('#rail-map .rail-btn[data-section="' + section + '"]') && !(await page.isDisabled('#relief-texture-run')), 'Make watertight leaves Remesh ready to use');
+    const action = section === 'remesh-colours' ? '#relief-colours-run' : '#relief-texture-run';
+    check(await page.isVisible(action) && await page.isEnabled(action) && await page.isEnabled('#relief-texture-run'), section + ' stays open and ready after Make watertight');
     await page.click('#undo');
     await page.waitForFunction(() => window.modelPainter.shown === 'original');
   }
