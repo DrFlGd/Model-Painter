@@ -3,7 +3,7 @@
 Jerred tested Model Workshop 0.17.4 and sent a list of bugs, issues and
 features (items 1 to 24). This file is the handoff for any agent picking the
 work up, so it can carry on without the original conversation. Last updated
-2026-12-06, with main and the latest published release at 0.18.6.
+2026-12-06, with main and the latest published release at 0.18.7.
 
 The full list, with Jerred's own words, how each thing worked and the agreed
 suggestion, is a Claude Doc (https://claude.ai/artifact/QM8oNSXhSyRSe4FBMAAqfG)
@@ -53,14 +53,15 @@ items are reproduced below so the next agent can proceed without that chat.
 | 0.18.2 | 13 (second half), 20 | One History list with Ctrl+Z for every kind of step, Edited lit after any step, Original always the model as opened, projects keep their steps |
 | 0.18.3 | 24, 5 (Orientation half) | Notices over the view with Undo, Details and Go to, a Messages list in the status bar, Rotate/Flip/Mirror as pictures, inches everywhere, Displace names its materials |
 | 0.18.4 | 19 | Model and Scene right-click menus, right-drag preserved, keyboard shortcuts, stable Scene and History interactions |
-| 0.18.5 | 10 (step 2) | Paint from textures, Bump and Displace use the shared selection. The displacement preview follows the selection and relief fades to the connected border. |
-| 0.18.6 | 10 (step 3) | Refine and Simplify use the shared selection and keep the surrounding faces and border connected. |
+| [0.18.5](https://github.com/DrFlGd/Model-Painter/releases/tag/v0.18.5) | 10 (step 2) | Paint from textures, Bump and Displace use the shared selection. The displacement preview follows the selection and relief fades to the connected border. |
+| [0.18.6](https://github.com/DrFlGd/Model-Painter/releases/tag/v0.18.6) | 10 (step 3) | Refine and Simplify use the shared selection and keep the surrounding faces and border connected. |
+| [0.18.7](https://github.com/DrFlGd/Model-Painter/releases/tag/v0.18.7) | 16 | Plain-language review, direct Make watertight actions in Colour relief and Bump, and a before-and-after wording document. |
 
-## In progress
+## Latest release
 
-[v0.18.6](https://github.com/DrFlGd/Model-Painter/releases/tag/v0.18.6) shipped with its Windows installer and portable ZIP. [PR #50](https://github.com/DrFlGd/Model-Painter/pull/50) passed typecheck, unit tests, the production build, the full browser smoke suite and the Windows build. [PR checks](https://github.com/DrFlGd/Model-Painter/actions/runs/47646682372) · [Release workflow](https://github.com/DrFlGd/Model-Painter/actions/runs/47647422798).
+[v0.18.7](https://github.com/DrFlGd/Model-Painter/releases/tag/v0.18.7) shipped with its Windows installer and portable ZIP. [PR #51](https://github.com/DrFlGd/Model-Painter/pull/51) passed typecheck, unit tests, the production build, the full browser smoke suite and the Windows build. [PR checks](https://github.com/DrFlGd/Model-Painter/actions/runs/47647815610) · [Release workflow](https://github.com/DrFlGd/Model-Painter/actions/runs/47648559585).
 
-Item 16 is in [PR #51](https://github.com/DrFlGd/Model-Painter/pull/51). Its local browser tests confirmed that Make watertight leaves both Remesh panels open and ready to use. The PR includes the before-and-after wording review.
+[Review the before-and-after wording changes](https://github.com/DrFlGd/Model-Painter/blob/v0.18.7/docs/WORDING-0.18.7.md). Both local and GitHub browser suites verified the in-place Make watertight actions and Undo.
 
 During 0.18.4 testing, delayed History rendering could scroll the shared
 Scene sidebar away from a hovered row or interfere with a click. History
@@ -69,36 +70,17 @@ are preserved, Rename cancellation restores the label, and global shortcuts
 work from the context menu. The full smoke suite passed with these fixes.
 Keep these regression checks.
 
-## Not started (approved; build in this order)
+## Remaining work
 
-Check main before assigning the next release version.
+All approved stages have shipped. Item 23 remains intentionally skipped.
 
-### 0.18.7: Plain-language pass (item 16)
+## Release verification
 
-- Change the Colour relief / Bump note to exactly "Colour relief and Bump
-  need a watertight model." Add a "Make watertight" button beside it that
-  runs that step and returns here, without a trip to Repair.
-- Review every hint, note, tooltip, warning and status message in the app.
-  Say what to do in a short sentence, name things exactly as on screen,
-  avoid internal terminology, and offer a button where one click would
-  solve it. No em-dashes.
-- Write a before-and-after wording file for Jerred to review.
-- Do this last, after the geometry/selection releases, since it touches
-  strings everywhere.
-
-## How to finish
-
-Read `docs/RELEASING.md`. Use a separate branch, PR and release per
-remaining stage. Implement the feature and tests, run `npm run typecheck`,
-`npm test`, and `npm run smoke` without skipping tests, review the diff,
-and confirm CI is green before squash-merging. Verify that the main workflow
-publishes the expected release and both Windows assets. Update this handoff
-after each confirmed release, moving its item to Done. Report results and
-any blockers to Jerred; ask only for decisions genuinely needed. If checks
-fail, do not merge or release; diagnose the failure and report any blocker.
-Use an agent with a working checkout and Node version matching the repo so
-it can run tests directly. The prior ChatGPT environment could not clone
-the repo or run the full tests locally and had to rely on GitHub Actions.
+| Version | Pull request | Unit tests | Browser smoke, typecheck and production build | Published Windows assets |
+| --- | --- | ---: | --- | --- |
+| 0.18.5 | [#49](https://github.com/DrFlGd/Model-Painter/pull/49) | 442 | [Passed](https://github.com/DrFlGd/Model-Painter/actions/runs/47521311417) | [Installer and portable ZIP](https://github.com/DrFlGd/Model-Painter/actions/runs/47646524847) |
+| 0.18.6 | [#50](https://github.com/DrFlGd/Model-Painter/pull/50) | 445 | [Passed](https://github.com/DrFlGd/Model-Painter/actions/runs/47646682372) | [Installer and portable ZIP](https://github.com/DrFlGd/Model-Painter/actions/runs/47647422798) |
+| 0.18.7 | [#51](https://github.com/DrFlGd/Model-Painter/pull/51) | 446 | [Passed](https://github.com/DrFlGd/Model-Painter/actions/runs/47647815610) | [Installer and portable ZIP](https://github.com/DrFlGd/Model-Painter/actions/runs/47648559585) |
 
 ## Known leftovers
 
